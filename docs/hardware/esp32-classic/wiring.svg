@@ -1,0 +1,279 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1620" height="1240" viewBox="0 0 1620 1240">
+  <rect width="1620" height="1240" fill="#f8fafc"/>
+  <rect x="16" y="16" width="1588" height="74" rx="10" fill="#0f172a"/>
+  <text x="34" y="47" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="700">DeskFlow ESP32 Classic — Detailed Pin-to-Pin Wiring Diagram</text>
+  <text x="34" y="71" fill="#94a3b8" font-family="DejaVu Sans, Arial, sans-serif" font-size="13">MCU: ESP32-WROOM-32 / NodeMCU | Source: firmware-esp32/khkt/khkt.ino &amp; hardware_config.h</text>
+  <rect x="1316" y="31" width="272" height="42" rx="8" fill="#0284c7"/>
+  <text x="1452.0" y="57" text-anchor="middle" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="12.5" font-weight="700">CORE VERIFIED / EXPANSION UNTESTED</text>
+  <rect x="430" y="108" width="760" height="96" rx="10" fill="#ffffff" stroke="#dc2626" stroke-width="2"/>
+  <rect x="430" y="108" width="760" height="46" rx="10" fill="#dc2626"/>
+  <rect x="430" y="142" width="760" height="12" fill="#dc2626"/>
+  <text x="444" y="128" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.5" font-weight="700">Power Supply, Back-Power Prevention &amp; Decoupling</text>
+  <text x="444" y="145" fill="#e2e8f0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11">Never Power Speaker Amp or 24x LEDs From DevKit 3.3V LDO</text>
+  <text x="448" y="173" text-anchor="start" fill="#991b1b" font-family="DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="700">5V External (&gt;=2A) -&gt; LED Ring 5V + MAX98357A VIN (+470uF + 100nF) [Keep PC USB 5V isolated unless board has VBUS diode!]</text>
+  <text x="448" y="193" text-anchor="start" fill="#1e293b" font-family="DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="400">3.3V Regulator -&gt; ST7789 VCC+BLK &amp; MicroSD VCC (+10uF + 100nF) | Star GND connects Power-, Amp GND, LED GND, MCU GND</text>
+  <rect x="540" y="224" width="540" height="792" rx="10" fill="#ffffff" stroke="#0f172a" stroke-width="2"/>
+  <rect x="540" y="224" width="540" height="46" rx="10" fill="#0f172a"/>
+  <rect x="540" y="258" width="540" height="12" fill="#0f172a"/>
+  <text x="554" y="244" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.5" font-weight="700">ESP32-WROOM-32 DevKit</text>
+  <text x="554" y="261" fill="#e2e8f0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11">Standard 3.3V Logic | 4 MB Flash | No PSRAM</text>
+  <text x="810" y="294" text-anchor="middle" fill="#b91c1c" font-family="DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="700">GPIO6-11 FORBIDDEN (Internal Flash) | GPIO12 MTDI UNUSED</text>
+  <text x="810" y="313" text-anchor="middle" fill="#475569" font-family="DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="400">GPIO1 / GPIO3 Reserved for UART0 USB-Serial Console &amp; Flashing</text>
+  <rect x="554" y="333" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="593.0" y="348.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO18</text>
+  <text x="640" y="348" text-anchor="start" fill="#2563eb" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">VSPI_SCK</text>
+  <rect x="554" y="361" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="593.0" y="376.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO23</text>
+  <text x="640" y="376" text-anchor="start" fill="#2563eb" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">VSPI_MOSI</text>
+  <rect x="554" y="389" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="593.0" y="404.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO21</text>
+  <text x="640" y="404" text-anchor="start" fill="#2563eb" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">TFT_CS</text>
+  <rect x="554" y="417" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="593.0" y="432.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO19</text>
+  <text x="640" y="432" text-anchor="start" fill="#2563eb" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">TFT_DC</text>
+  <rect x="554" y="445" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="593.0" y="460.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO4</text>
+  <text x="640" y="460" text-anchor="start" fill="#ea580c" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">TFT_RST</text>
+  <rect x="554" y="473" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="593.0" y="488.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">3V3</text>
+  <text x="640" y="488" text-anchor="start" fill="#dc2626" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">TFT 3.3V (VCC/BLK)</text>
+  <rect x="554" y="501" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="593.0" y="516.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GND</text>
+  <text x="640" y="516" text-anchor="start" fill="#1e293b" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">TFT GND</text>
+  <rect x="554" y="595" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="593.0" y="610.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO14</text>
+  <text x="640" y="610" text-anchor="start" fill="#ea580c" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">BTN_PLAY</text>
+  <rect x="554" y="623" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="593.0" y="638.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO27</text>
+  <text x="640" y="638" text-anchor="start" fill="#ea580c" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">BTN_NEXT</text>
+  <rect x="554" y="651" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="593.0" y="666.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO26</text>
+  <text x="640" y="666" text-anchor="start" fill="#ea580c" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">BTN_PREV</text>
+  <rect x="554" y="679" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="593.0" y="694.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GND</text>
+  <text x="640" y="694" text-anchor="start" fill="#1e293b" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">BTN COMMON GND</text>
+  <rect x="554" y="767" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="593.0" y="782.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO2</text>
+  <text x="640" y="782" text-anchor="start" fill="#ea580c" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">LED_PIN</text>
+  <rect x="554" y="797" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="593.0" y="812.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO32</text>
+  <text x="640" y="812" text-anchor="start" fill="#ea580c" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">BUZZER_PIN</text>
+  <rect x="554" y="899" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="593.0" y="914.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO34</text>
+  <text x="640" y="914" text-anchor="start" fill="#64748b" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">ADC1_CH6</text>
+  <rect x="554" y="937" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="593.0" y="952.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GND</text>
+  <text x="640" y="952" text-anchor="start" fill="#1e293b" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">ADC STAR GND</text>
+  <rect x="988" y="333" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="1027.0" y="348.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO18</text>
+  <text x="980" y="348" text-anchor="end" fill="#2563eb" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">SD_SCK (shared)</text>
+  <rect x="988" y="361" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="1027.0" y="376.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO23</text>
+  <text x="980" y="376" text-anchor="end" fill="#2563eb" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">SD_MOSI (shared)</text>
+  <rect x="988" y="389" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="1027.0" y="404.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO13</text>
+  <text x="980" y="404" text-anchor="end" fill="#2563eb" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">SD_MISO</text>
+  <rect x="988" y="417" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="1027.0" y="432.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO5</text>
+  <text x="980" y="432" text-anchor="end" fill="#2563eb" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">SD_CS (Strap)</text>
+  <rect x="988" y="445" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="1027.0" y="460.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">3V3</text>
+  <text x="980" y="460" text-anchor="end" fill="#dc2626" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">SD 3.3V VCC</text>
+  <rect x="988" y="473" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="1027.0" y="488.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GND</text>
+  <text x="980" y="488" text-anchor="end" fill="#1e293b" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">SD GND</text>
+  <rect x="988" y="589" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="1027.0" y="604.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO33</text>
+  <text x="980" y="604" text-anchor="end" fill="#7c3aed" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">I2S_BCLK</text>
+  <rect x="988" y="621" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="1027.0" y="636.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO25</text>
+  <text x="980" y="636" text-anchor="end" fill="#7c3aed" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">I2S_LRCLK</text>
+  <rect x="988" y="653" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="1027.0" y="668.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO22</text>
+  <text x="980" y="668" text-anchor="end" fill="#7c3aed" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">I2S_DOUT</text>
+  <rect x="988" y="685" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="1027.0" y="700.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GPIO17</text>
+  <text x="980" y="700" text-anchor="end" fill="#ea580c" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">AMP_EN (SD_MODE)</text>
+  <rect x="988" y="717" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="1027.0" y="732.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">5V</text>
+  <text x="980" y="732" text-anchor="end" fill="#dc2626" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">AMP 5V VIN</text>
+  <rect x="988" y="749" width="78" height="22" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>
+  <text x="1027.0" y="764.0" text-anchor="middle" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GND</text>
+  <text x="980" y="764" text-anchor="end" fill="#1e293b" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">AMP STAR GND</text>
+  <rect x="36" y="276" width="360" height="256" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+  <rect x="36" y="276" width="360" height="46" rx="10" fill="#2563eb"/>
+  <rect x="36" y="310" width="360" height="12" fill="#2563eb"/>
+  <text x="50" y="296" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.5" font-weight="700">ST7789 240x320 IPS TFT</text>
+  <text x="50" y="313" fill="#e2e8f0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11">SPI Write-Only (Core Verified, BLK Tied 3.3V)</text>
+  <text x="52" y="348" text-anchor="start" fill="#2563eb" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">SCL / SCK</text>
+  <text x="382" y="348" text-anchor="end" fill="#475569" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.5" font-weight="400">80 MHz (40 MHz if SD=1)</text>
+  <path d="M 396,344 L 540,344" fill="none" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="396" cy="344" r="3.5" fill="#2563eb"/>
+  <circle cx="540" cy="344" r="3.5" fill="#2563eb"/>
+  <text x="52" y="376" text-anchor="start" fill="#2563eb" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">SDA / MOSI</text>
+  <text x="382" y="376" text-anchor="end" fill="#475569" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.5" font-weight="400">Data In</text>
+  <path d="M 396,372 L 540,372" fill="none" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="396" cy="372" r="3.5" fill="#2563eb"/>
+  <circle cx="540" cy="372" r="3.5" fill="#2563eb"/>
+  <text x="52" y="404" text-anchor="start" fill="#2563eb" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">CS</text>
+  <text x="382" y="404" text-anchor="end" fill="#475569" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.5" font-weight="400">Chip Select</text>
+  <path d="M 396,400 L 540,400" fill="none" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="396" cy="400" r="3.5" fill="#2563eb"/>
+  <circle cx="540" cy="400" r="3.5" fill="#2563eb"/>
+  <text x="52" y="432" text-anchor="start" fill="#2563eb" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">DC / RS</text>
+  <text x="382" y="432" text-anchor="end" fill="#475569" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.5" font-weight="400">Data / Command</text>
+  <path d="M 396,428 L 540,428" fill="none" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="396" cy="428" r="3.5" fill="#2563eb"/>
+  <circle cx="540" cy="428" r="3.5" fill="#2563eb"/>
+  <text x="52" y="460" text-anchor="start" fill="#ea580c" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">RES / RST</text>
+  <text x="382" y="460" text-anchor="end" fill="#475569" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.5" font-weight="400">Hardware Reset</text>
+  <path d="M 396,456 L 540,456" fill="none" stroke="#ea580c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="396" cy="456" r="3.5" fill="#ea580c"/>
+  <circle cx="540" cy="456" r="3.5" fill="#ea580c"/>
+  <text x="52" y="488" text-anchor="start" fill="#dc2626" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">VCC &amp; BLK -&gt; 3.3V</text>
+  <text x="382" y="488" text-anchor="end" fill="#475569" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.5" font-weight="400">Fixed 3.3V Backlight</text>
+  <path d="M 396,484 L 540,484" fill="none" stroke="#dc2626" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="396" cy="484" r="3.5" fill="#dc2626"/>
+  <circle cx="540" cy="484" r="3.5" fill="#dc2626"/>
+  <text x="52" y="516" text-anchor="start" fill="#1e293b" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GND -&gt; GND</text>
+  <text x="382" y="516" text-anchor="end" fill="#475569" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.5" font-weight="400">Display Return</text>
+  <path d="M 396,512 L 540,512" fill="none" stroke="#1e293b" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="396" cy="512" r="3.5" fill="#1e293b"/>
+  <circle cx="540" cy="512" r="3.5" fill="#1e293b"/>
+  <rect x="36" y="542" width="360" height="168" rx="10" fill="#ffffff" stroke="#ea580c" stroke-width="2"/>
+  <rect x="36" y="542" width="360" height="46" rx="10" fill="#ea580c"/>
+  <rect x="36" y="576" width="360" height="12" fill="#ea580c"/>
+  <text x="50" y="562" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.5" font-weight="700">3x Tactile Buttons (Active LOW)</text>
+  <text x="50" y="579" fill="#e2e8f0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11">Internal INPUT_PULLUP Enabled (Core Verified)</text>
+  <text x="52" y="610" text-anchor="start" fill="#ea580c" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">PLAY SW -&gt; GPIO14</text>
+  <path d="M 396,606 L 540,606" fill="none" stroke="#ea580c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="396" cy="606" r="3.5" fill="#ea580c"/>
+  <circle cx="540" cy="606" r="3.5" fill="#ea580c"/>
+  <text x="52" y="638" text-anchor="start" fill="#ea580c" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">NEXT SW -&gt; GPIO27</text>
+  <path d="M 396,634 L 540,634" fill="none" stroke="#ea580c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="396" cy="634" r="3.5" fill="#ea580c"/>
+  <circle cx="540" cy="634" r="3.5" fill="#ea580c"/>
+  <text x="52" y="666" text-anchor="start" fill="#ea580c" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">PREV SW -&gt; GPIO26</text>
+  <path d="M 396,662 L 540,662" fill="none" stroke="#ea580c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="396" cy="662" r="3.5" fill="#ea580c"/>
+  <circle cx="540" cy="662" r="3.5" fill="#ea580c"/>
+  <text x="52" y="694" text-anchor="start" fill="#1e293b" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">Common Switch GND</text>
+  <path d="M 396,690 L 540,690" fill="none" stroke="#1e293b" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="396" cy="690" r="3.5" fill="#1e293b"/>
+  <circle cx="540" cy="690" r="3.5" fill="#1e293b"/>
+  <rect x="36" y="718" width="360" height="116" rx="10" fill="#ffffff" stroke="#ea580c" stroke-width="2"/>
+  <rect x="36" y="718" width="360" height="46" rx="10" fill="#ea580c"/>
+  <rect x="36" y="752" width="360" height="12" fill="#ea580c"/>
+  <text x="50" y="738" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.5" font-weight="700">24x WS2812B LED Ring + Buzzer</text>
+  <text x="50" y="755" fill="#e2e8f0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11">LEDs=5V Rail | Buzzer Idles HIGH (Core Verified)</text>
+  <text x="52" y="782" text-anchor="start" fill="#ea580c" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.8" font-weight="700">WS2812B DIN (330-470R opt) | External 5V+GND</text>
+  <text x="52" y="812" text-anchor="start" fill="#ea580c" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.8" font-weight="700">Buzzer I/O (Transistor+flyback if magnetic coil)</text>
+  <path d="M 396,778 L 540,778" fill="none" stroke="#ea580c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="396" cy="778" r="3.5" fill="#ea580c"/>
+  <circle cx="540" cy="778" r="3.5" fill="#ea580c"/>
+  <path d="M 396,808 L 540,808" fill="none" stroke="#ea580c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="396" cy="808" r="3.5" fill="#ea580c"/>
+  <circle cx="540" cy="808" r="3.5" fill="#ea580c"/>
+  <rect x="36" y="844" width="360" height="170" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="2"/>
+  <rect x="36" y="844" width="360" height="46" rx="10" fill="#64748b"/>
+  <rect x="36" y="878" width="360" height="12" fill="#64748b"/>
+  <text x="50" y="864" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.5" font-weight="700">1S Li-Ion Battery Divider (&lt;=4.20V)</text>
+  <text x="50" y="881" fill="#e2e8f0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11">2:1 Equal Divider (R1=R2, Core Verified)</text>
+  <text x="52" y="914" text-anchor="start" fill="#0f172a" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">VBAT+ --[ R1 ]--+--[ R2 (R1=R2) ]-- GND</text>
+  <text x="52" y="934" text-anchor="start" fill="#475569" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.8" font-weight="400">Midpoint -&gt; GPIO34 (&lt;=2.1V into 3.3V ADC1_CH6)</text>
+  <text x="52" y="954" text-anchor="start" fill="#1e293b" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.8" font-weight="400">Common GND Return (Star-grounded away from Amp)</text>
+  <text x="52" y="988" text-anchor="start" fill="#b91c1c" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.8" font-weight="700">NEVER exceed 1S 4.2V (GPIO34 abs max = 3.6V)</text>
+  <path d="M 396,910 L 540,910" fill="none" stroke="#64748b" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="396" cy="910" r="3.5" fill="#64748b"/>
+  <circle cx="540" cy="910" r="3.5" fill="#64748b"/>
+  <path d="M 396,948 L 540,948" fill="none" stroke="#1e293b" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="396" cy="948" r="3.5" fill="#1e293b"/>
+  <circle cx="540" cy="948" r="3.5" fill="#1e293b"/>
+  <rect x="1224" y="276" width="360" height="242" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="2" stroke-dasharray="7,5"/>
+  <rect x="1224" y="276" width="360" height="46" rx="10" fill="#2563eb"/>
+  <rect x="1224" y="310" width="360" height="12" fill="#2563eb"/>
+  <text x="1238" y="296" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.5" font-weight="700">MicroSD Card Module (3.3V SPI)</text>
+  <text x="1238" y="313" fill="#e2e8f0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11">Reserved / NOT Bench-Validated (Flag=0 Default)</text>
+  <text x="1240" y="348" text-anchor="start" fill="#2563eb" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">SCK  &lt;- GPIO18 (Shared w/ TFT)</text>
+  <path d="M 1080,344 L 1224,344" fill="none" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6,4"/>
+  <circle cx="1080" cy="344" r="3.5" fill="#2563eb"/>
+  <circle cx="1224" cy="344" r="3.5" fill="#2563eb"/>
+  <text x="1240" y="376" text-anchor="start" fill="#2563eb" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">MOSI &lt;- GPIO23 (Shared w/ TFT)</text>
+  <path d="M 1080,372 L 1224,372" fill="none" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6,4"/>
+  <circle cx="1080" cy="372" r="3.5" fill="#2563eb"/>
+  <circle cx="1224" cy="372" r="3.5" fill="#2563eb"/>
+  <text x="1240" y="404" text-anchor="start" fill="#2563eb" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">MISO -&gt; GPIO13 (+10k PU to 3V3)</text>
+  <path d="M 1080,400 L 1224,400" fill="none" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6,4"/>
+  <circle cx="1080" cy="400" r="3.5" fill="#2563eb"/>
+  <circle cx="1224" cy="400" r="3.5" fill="#2563eb"/>
+  <text x="1240" y="432" text-anchor="start" fill="#2563eb" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">CS   &lt;- GPIO5  (+10k PU to 3V3!)</text>
+  <path d="M 1080,428 L 1224,428" fill="none" stroke="#2563eb" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6,4"/>
+  <circle cx="1080" cy="428" r="3.5" fill="#2563eb"/>
+  <circle cx="1224" cy="428" r="3.5" fill="#2563eb"/>
+  <text x="1240" y="460" text-anchor="start" fill="#dc2626" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">VCC &lt;- 3.3V (+10uF//100nF)</text>
+  <path d="M 1080,456 L 1224,456" fill="none" stroke="#dc2626" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6,4"/>
+  <circle cx="1080" cy="456" r="3.5" fill="#dc2626"/>
+  <circle cx="1224" cy="456" r="3.5" fill="#dc2626"/>
+  <text x="1240" y="488" text-anchor="start" fill="#1e293b" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GND -&gt; Common GND</text>
+  <path d="M 1080,484 L 1224,484" fill="none" stroke="#1e293b" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6,4"/>
+  <circle cx="1080" cy="484" r="3.5" fill="#1e293b"/>
+  <circle cx="1224" cy="484" r="3.5" fill="#1e293b"/>
+  <rect x="1112.0" y="383" width="80" height="15" rx="3" fill="#ffffff" fill-opacity="0.95" stroke="#2563eb" stroke-width="0.9"/>
+  <text x="1152" y="394" text-anchor="middle" fill="#2563eb" font-family="DejaVu Sans Mono, monospace" font-size="10" font-weight="700">10k PU-&gt;3V3</text>
+  <rect x="1112.0" y="411" width="80" height="15" rx="3" fill="#ffffff" fill-opacity="0.95" stroke="#dc2626" stroke-width="0.9"/>
+  <text x="1152" y="422" text-anchor="middle" fill="#dc2626" font-family="DejaVu Sans Mono, monospace" font-size="10" font-weight="700">10k PU-&gt;3V3</text>
+  <rect x="1224" y="536" width="360" height="312" rx="10" fill="#ffffff" stroke="#7c3aed" stroke-width="2" stroke-dasharray="7,5"/>
+  <rect x="1224" y="536" width="360" height="46" rx="10" fill="#7c3aed"/>
+  <rect x="1224" y="570" width="360" height="12" fill="#7c3aed"/>
+  <text x="1238" y="556" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="13.5" font-weight="700">MAX98357A Class-D + 4Ω Speaker</text>
+  <text x="1238" y="573" fill="#e2e8f0" font-family="DejaVu Sans, Arial, sans-serif" font-size="11">Reserved / NOT Bench-Validated (Flags=0)</text>
+  <text x="1240" y="604" text-anchor="start" fill="#7c3aed" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">BCLK &lt;- GPIO33 (GPIO Matrix)</text>
+  <path d="M 1080,600 L 1224,600" fill="none" stroke="#7c3aed" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6,4"/>
+  <circle cx="1080" cy="600" r="3.5" fill="#7c3aed"/>
+  <circle cx="1224" cy="600" r="3.5" fill="#7c3aed"/>
+  <text x="1240" y="636" text-anchor="start" fill="#7c3aed" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">LRC  &lt;- GPIO25 (Word Select)</text>
+  <path d="M 1080,632 L 1224,632" fill="none" stroke="#7c3aed" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6,4"/>
+  <circle cx="1080" cy="632" r="3.5" fill="#7c3aed"/>
+  <circle cx="1224" cy="632" r="3.5" fill="#7c3aed"/>
+  <text x="1240" y="668" text-anchor="start" fill="#7c3aed" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">DIN  &lt;- GPIO22 (I2S Data Out)</text>
+  <path d="M 1080,664 L 1224,664" fill="none" stroke="#7c3aed" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6,4"/>
+  <circle cx="1080" cy="664" r="3.5" fill="#7c3aed"/>
+  <circle cx="1224" cy="664" r="3.5" fill="#7c3aed"/>
+  <text x="1240" y="700" text-anchor="start" fill="#ea580c" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">SD   &lt;- GPIO17 (+100k PD-&gt;GND)</text>
+  <path d="M 1080,696 L 1224,696" fill="none" stroke="#ea580c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6,4"/>
+  <circle cx="1080" cy="696" r="3.5" fill="#ea580c"/>
+  <circle cx="1224" cy="696" r="3.5" fill="#ea580c"/>
+  <text x="1240" y="732" text-anchor="start" fill="#dc2626" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">VIN &lt;- 5V (+470uF + 100nF)</text>
+  <path d="M 1080,728 L 1224,728" fill="none" stroke="#dc2626" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6,4"/>
+  <circle cx="1080" cy="728" r="3.5" fill="#dc2626"/>
+  <circle cx="1224" cy="728" r="3.5" fill="#dc2626"/>
+  <text x="1240" y="764" text-anchor="start" fill="#1e293b" font-family="DejaVu Sans Mono, monospace" font-size="11" font-weight="700">GND -&gt; Star GND Return</text>
+  <path d="M 1080,760 L 1224,760" fill="none" stroke="#1e293b" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6,4"/>
+  <circle cx="1080" cy="760" r="3.5" fill="#1e293b"/>
+  <circle cx="1224" cy="760" r="3.5" fill="#1e293b"/>
+  <text x="1240" y="802" text-anchor="start" fill="#7c3aed" font-family="DejaVu Sans Mono, monospace" font-size="12" font-weight="700">OUT+/OUT- ---&gt; [ 4Ω Speaker ]</text>
+  <text x="1240" y="826" text-anchor="start" fill="#475569" font-family="DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="400">GAIN float (9dB) / VIN (6dB) / GND (12dB)</text>
+  <rect x="1109.0" y="679" width="86" height="15" rx="3" fill="#ffffff" fill-opacity="0.95" stroke="#ea580c" stroke-width="0.9"/>
+  <text x="1152" y="690" text-anchor="middle" fill="#ea580c" font-family="DejaVu Sans Mono, monospace" font-size="10" font-weight="700">100k PD-&gt;GND</text>
+  <rect x="36" y="1032" width="1548" height="122" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.6"/>
+  <text x="50" y="1053" text-anchor="start" fill="#9a3412" font-family="DejaVu Sans, Arial, sans-serif" font-size="12" font-weight="700">Electrical Safety &amp; Verification Status (Classic ESP32-WROOM-32)</text>
+  <text x="50" y="1073" text-anchor="start" fill="#334155" font-family="DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="400">1. Core pins (solid wires) match khkt.ino; MicroSD &amp; MAX98357A (dashed) match hardware_config.h &amp; host-stub tests, but are NOT yet physically bench-tested.</text>
+  <text x="50" y="1091" text-anchor="start" fill="#334155" font-family="DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="400">2. SD_CS (GPIO5) is a strapping pin: use a passive 3.3V SD card module (external 10 kΩ pull-up to 3.3V, NO pull-down, NO TXS0108E shifters or 5V inputs).</text>
+  <text x="50" y="1109" text-anchor="start" fill="#334155" font-family="DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="400">3. SD_MODE (GPIO17) MUST have a 100 kΩ pull-down to GND. Power MAX98357A VIN &amp; 24x LEDs from 5V without back-powering PC USB VBUS.</text>
+  <text x="50" y="1127" text-anchor="start" fill="#334155" font-family="DejaVu Sans, Arial, sans-serif" font-size="11" font-weight="400">4. Never drive a speaker directly from any GPIO; keep 1S Li-Ion cell &lt;= 4.20V so GPIO34 stays safely within 3.3V ADC limits.</text>
+  <rect x="36" y="1172" width="1548" height="44" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <line x1="52" y1="1194" x2="76" y2="1194" stroke="#dc2626" stroke-width="4" stroke-linecap="round"/>
+  <text x="82" y="1198" text-anchor="start" fill="#1e293b" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.8" font-weight="700">Power (5V / 3.3V / VBAT)</text>
+  <line x1="268" y1="1194" x2="292" y2="1194" stroke="#1e293b" stroke-width="4" stroke-linecap="round"/>
+  <text x="298" y="1198" text-anchor="start" fill="#1e293b" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.8" font-weight="700">Ground (GND)</text>
+  <line x1="485" y1="1194" x2="509" y2="1194" stroke="#2563eb" stroke-width="4" stroke-linecap="round"/>
+  <text x="515" y="1198" text-anchor="start" fill="#1e293b" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.8" font-weight="700">SPI Bus (TFT + MicroSD)</text>
+  <line x1="701" y1="1194" x2="725" y2="1194" stroke="#16a34a" stroke-width="4" stroke-linecap="round"/>
+  <text x="731" y="1198" text-anchor="start" fill="#1e293b" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.8" font-weight="700">I2C (Reserved Expansion)</text>
+  <line x1="918" y1="1194" x2="942" y2="1194" stroke="#ea580c" stroke-width="4" stroke-linecap="round"/>
+  <text x="948" y="1198" text-anchor="start" fill="#1e293b" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.8" font-weight="700">GPIO / Control / LED / Buzzer</text>
+  <line x1="1134" y1="1194" x2="1158" y2="1194" stroke="#7c3aed" stroke-width="4" stroke-linecap="round"/>
+  <text x="1164" y="1198" text-anchor="start" fill="#1e293b" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.8" font-weight="700">I2S Audio / Speaker</text>
+  <line x1="1351" y1="1194" x2="1375" y2="1194" stroke="#64748b" stroke-width="4" stroke-linecap="round"/>
+  <text x="1381" y="1198" text-anchor="start" fill="#1e293b" font-family="DejaVu Sans, Arial, sans-serif" font-size="10.8" font-weight="700">Analog / USB / UART (Dashed=Opt.)</text>
+</svg>

@@ -127,6 +127,12 @@ def main() -> int:
             f'#define DESKFLOW_FW_VERSION "{ver}"',
             0,
         ),
+        (
+            ROOT / "firmware-esp32/deskflow_s3/deskflow_s3.ino",
+            r'#define DESKFLOW_FW_VERSION\s+"[^"]+"',
+            f'#define DESKFLOW_FW_VERSION "{ver}"',
+            0,
+        ),
     ]
 
     changed = []
