@@ -11,6 +11,9 @@
 
 #define DESKFLOW_FW_VERSION "2.4.11"
 
+// Centralized GPIO & expansion feature flags (SDCard & I2S Audio disabled by default)
+#include "hardware_config.h"
+
 // Thanh ghi ngắt Brownout để chống crash khi tụt áp
 #include "soc/soc.h"
 #include "soc/rtc_cntl_reg.h"
@@ -25,25 +28,19 @@
 #include "melody.h"
 #include "i18n.h"
 #include "alarm_tune.h"
-
-#define TFT_CS   21
-#define TFT_DC   19
-#define TFT_RST  4
-#define TFT_MOSI 23
-#define TFT_SCLK 18
+#include "storage_manager.h"
+#include "audio_manager.h"
 
 Adafruit_ST7789* hwTft = nullptr;
 Adafruit_GFX* tft = nullptr;
 
-#define PIN_BATTERY 34
-#define BTN_PLAY    14
-#define BTN_NEXT    27
-#define BTN_PREV    26
-#define LED_PIN     2
-#define BUZZER_PIN  32
-#define NUM_LEDS    24
-
 Adafruit_NeoPixel strip(NUM_LEDS, LED_PIN, NEO_GRB + NEO_KHZ800);
+
+// Hardware expansion managers (no-op unless DESKFLOW_ENABLE_* flags are enabled)
+SdCardDriver sdCardDriver;
+StorageManager storageManager(sdCardDriver);
+I2sAudioDriver i2sAudioDriver;
+AudioManager audioManager(i2sAudioDriver);
 
 // Dynamic Theme Color Palette RGB565 (Initialized to Dark Mode)
 uint16_t themeBg     = 0x0863;  // #0b0f19
@@ -5040,7 +5037,15 @@ void setup() {
   digitalWrite(TFT_RST, HIGH);
   delay(50);
 
+#if DESKFLOW_ENABLE_SDCARD
+  pinMode(TFT_CS, OUTPUT);
+  digitalWrite(TFT_CS, HIGH);
+  pinMode(SD_CS_PIN, OUTPUT);
+  digitalWrite(SD_CS_PIN, HIGH);
+  SPI.begin(TFT_SCLK, SD_MISO_PIN, TFT_MOSI, -1);
+#else
   SPI.begin(TFT_SCLK, -1, TFT_MOSI, TFT_CS);
+#endif
   hwTft = new Adafruit_ST7789(&SPI, TFT_CS, TFT_DC, TFT_RST);
   tft = hwTft;
   prefs.begin("deskflow", false);
@@ -5050,11 +5055,21 @@ void setup() {
 
   if (hwTft) {
     hwTft->init(240, 320);
+#if DESKFLOW_ENABLE_SDCARD
+    hwTft->setSPISpeed(40000000);
+#else
     hwTft->setSPISpeed(80000000);
+#endif
     hwTft->invertDisplay(false);
     hwTft->setRotation(0);
     drawCustomBootLogo();
   }
+
+  // Expansion initialization (both no-ops when flags remain disabled by default)
+  if (storageManager.begin(SPI)) {
+    addLog("SD", "MicroSD mounted (" + String((unsigned long)(storageManager.totalBytes() / (1024ULL * 1024ULL))) + " MB)");
+  }
+  audioManager.begin();
 
   WiFi.mode(WIFI_AP_STA);
   WiFi.setAutoReconnect(true);
@@ -5165,6 +5180,8 @@ void setup() {
 void loop() {
   server.handleClient();
   handleHardwareButtons();
+  storageManager.update();
+  audioManager.update();
 
   // 1. Math Alarm: dedicated "DeskFlow Alert" tune + red LED strobe until solved
   if (isAlarmActive) {

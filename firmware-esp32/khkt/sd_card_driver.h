@@ -1,0 +1,60 @@
+#ifndef DESKFLOW_SD_CARD_DRIVER_H
+#define DESKFLOW_SD_CARD_DRIVER_H
+
+#include <Arduino.h>
+#include <SPI.h>
+#include "hardware_config.h"
+
+enum class SdCardState : uint8_t {
+  Disabled = 0,
+  Uninitialized = 1,
+  NoCard = 2,
+  MountFailed = 3,
+  Mounted = 4,
+  IoError = 5
+};
+
+enum class SdCardKind : uint8_t {
+  Unknown = 0,
+  None = 1,
+  Mmc = 2,
+  Sdsc = 3,
+  Sdhc = 4
+};
+
+struct SdCardInfo {
+  SdCardState state = SdCardState::Disabled;
+  SdCardKind kind = SdCardKind::Unknown;
+  uint64_t totalBytes = 0;
+  uint64_t usedBytes = 0;
+  int lastErrorCode = 0;
+};
+
+/**
+ * Low-level SPI MicroSD FATFS driver abstraction.
+ *
+ * Strictly decoupled from UI and application state.
+ * When DESKFLOW_ENABLE_SDCARD == 0, no SPI pins or SD card hardware are touched.
+ */
+class SdCardDriver {
+ public:
+  SdCardDriver() = default;
+
+  bool begin(SPIClass& spiBus);
+  void end();
+
+  bool isMounted() const { return _info.state == SdCardState::Mounted; }
+  SdCardState state() const { return _info.state; }
+  SdCardInfo info() const { return _info; }
+
+  bool exists(const char* path) const;
+  bool mkdir(const char* path) const;
+  bool refreshStats(bool includeUsageScan = false);
+
+  static const char* stateName(SdCardState state);
+
+ private:
+  SdCardInfo _info;
+};
+
+#endif  // DESKFLOW_SD_CARD_DRIVER_H
