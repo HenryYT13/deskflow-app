@@ -3,7 +3,8 @@
 - **Board File:** [deskflow-touch-panel.kicad_pcb](../../deskflow-touch-panel/deskflow-touch-panel.kicad_pcb)
 - **Schematic:** [deskflow-touch-panel.kicad_sch](../../deskflow-touch-panel/deskflow-touch-panel.kicad_sch) ([PDF](../../deskflow-touch-panel/DeskFlow_Touch_Panel_Schematic.pdf))
 - **Dimensions:** `84.0 × 33.0 mm`, **2-Layer `1.0 mm` FR-4 (`1 oz` Cu)** — thinner `1.0 mm` substrate reduces backside capacitance slightly and allows compact flush mounting behind a `1–2 mm` solid plastic bezel
-- **Visual Previews:** [Top Sensing Side](../../deskflow-touch-panel/renders/touch_panel_top.png) | [Bottom Electronics Side](../../deskflow-touch-panel/renders/touch_panel_bottom.png) | [Composite](../../deskflow-touch-panel/renders/touch_panel_composite.png)
+- **Visual Previews (2D):** [Top Sensing Side](../../deskflow-touch-panel/renders/touch_panel_top.png) | [Bottom Electronics Side](../../deskflow-touch-panel/renders/touch_panel_bottom.png) | [Composite](../../deskflow-touch-panel/renders/touch_panel_composite.png)
+- **Visual Previews (3D):** [Top 3D](../../deskflow-touch-panel/renders/touch_3d_top.png) | [Bottom 3D](../../deskflow-touch-panel/renders/touch_3d_bottom.png) | [Isometric 3D](../../deskflow-touch-panel/renders/touch_3d_angled.png) | [Combined 2-Board Assembly](renders/combined_assembly_3d.png)
 
 ---
 

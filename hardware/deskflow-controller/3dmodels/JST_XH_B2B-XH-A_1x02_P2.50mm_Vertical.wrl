@@ -1,0 +1,6 @@
+#VRML V2.0 utf8
+# DeskFlow 3D Model: JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical (KiCad native scale: 1 unit = 2.54 mm)
+Transform { translation 0.00000 -0.17717 1.37795 children [ Shape { appearance Appearance { material Material { diffuseColor 0.910 0.890 0.820 specularColor 0.150 0.150 0.150 shininess 0.25 } } geometry Box { size 2.91339 2.26378 2.75591 } } ] }
+Transform { translation 0.00000 -0.17717 2.04724 children [ Shape { appearance Appearance { material Material { diffuseColor 0.720 0.700 0.640 specularColor 0.150 0.150 0.150 shininess 0.25 } } geometry Box { size 2.28346 1.61417 1.49606 } } ] }
+Transform { translation -0.49213 0.00000 1.22047 children [ Shape { appearance Appearance { material Material { diffuseColor 0.720 0.620 0.300 specularColor 0.588 0.548 0.420 shininess 0.25 } } geometry Box { size 0.25197 0.25197 2.44094 } } ] }
+Transform { translation 0.49213 0.00000 1.22047 children [ Shape { appearance Appearance { material Material { diffuseColor 0.720 0.620 0.300 specularColor 0.588 0.548 0.420 shininess 0.25 } } geometry Box { size 0.25197 0.25197 2.44094 } } ] }

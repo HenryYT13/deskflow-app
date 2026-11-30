@@ -1,6 +1,6 @@
 # DeskFlow Custom Hardware — Schematic ERC & Structural Validation Report (Rev 2.0)
 
-- **Main Schematic Project:** [deskflow-controller.kicad_sch](../deskflow-controller.kicad_sch) (`9` sheets, `143` schematic items)
+- **Main Schematic Project:** [deskflow-controller.kicad_sch](../deskflow-controller.kicad_sch) (`9` sheets, `168` schematic items)
 - **Touch Panel Schematic Project:** [deskflow-touch-panel.kicad_sch](../../deskflow-touch-panel/deskflow-touch-panel.kicad_sch) (`1` sheet, `25` schematic items)
 - **Backup Preserved:** Pre-touch Stage 3 files preserved unmodified in `hardware/deskflow-controller/backup_stage3_pre_touch/`
 - **Validation Date:** 2026-11-30
@@ -15,19 +15,19 @@
 
 What **was** executed and verified directly against both generated schematic projects and PDFs:
 1. Automated Python S-expression balance checking, unique designator verification, footprint resolution checking, pin-level connectivity closure, hierarchy sheet-pin <-> label parity (`01_MCU`–`08_DEBUG_EXPANSION`), PSRAM/strapping `no_connect` enforcement, and power-rail driver validation across **all 10 schematic sheets + both custom `.kicad_sym` libraries**.
-2. Vector PDF generation (`DeskFlow_Controller_Schematic.pdf` — 9 pages; `DeskFlow_Touch_Panel_Schematic.pdf` — 1 page) followed by rasterized PNG inspection.
+2. Vector PDF generation (`DeskFlow_Controller_Schematic.pdf` — 9 pages; `DeskFlow_Touch_Panel_Schematic.pdf` — 1 page) followed by rasterized PNG inspection (including `A2` `594×420 mm` expanded Sheet `05_POWER_5V`).
 
 ---
 
 ## 2. Automated Python Validation Results
 
-### Board 1 — `deskflow-controller` (Main Controller Rev 2.0)
+### Board 1 — `deskflow-controller` (Main Controller Rev 2.0 + 5V Hold-Up)
 | Check Category | Result | Verified Metric |
 |---|---|---|
 | **Sheets Validated** | PASS | `9` (`Root + 01..08`) |
-| **Unique Physical Components** | PASS | `143` (`81 SMT-Basic`, `42 SMT-Extended`, `9 THT-Manual`, `10 TP_*`, `1 VIRTUAL JP_BLK`) |
+| **Unique Physical Components** | PASS | `168` (`93 SMT-Basic`, `50 SMT-Extended`, `11 THT-Manual`, `13 TP_*`, `1 VIRTUAL JP_BLK`) |
 | **Unconnected Pins** | PASS | `0` across all symbols |
-| **Driven Power Rails** | PASS | `8` (`+3V3`, `+5V`, `+5V_AUX`, `+5V_LED`, `GND`, `VBAT`, `VBUS`, `VSYS`) — `0` undriven |
+| **Driven Power Rails** | PASS | `10` (`+3V3`, `+5V`, `+5V_AUX`, `+5V_BOOST`, `+5V_LED`, `GND`, `VBAT`, `VBUS`, `VSYS`, `V_SCAP`) — `0` undriven |
 | **PSRAM & Strapping Isolation** | PASS | `IO35/36/37` & `IO3/45/46` + retired `IO39` have explicit `no_connect (X)` markers |
 | **Hierarchy Pin Parity** | PASS | `true` — all child `hierarchical_label` names match root sheet pins 1:1 |
 | **Balanced KiCad S-Expressions** | PASS | Depth `0` across `.kicad_sym` + all `9` `.kicad_sch` files |

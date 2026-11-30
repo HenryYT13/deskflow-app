@@ -1,0 +1,6 @@
+#VRML V2.0 utf8
+# DeskFlow 3D Model: D_SMA (KiCad native scale: 1 unit = 2.54 mm)
+Transform { translation 0.00000 0.00000 0.45276 children [ Shape { appearance Appearance { material Material { diffuseColor 0.130 0.140 0.160 specularColor 0.150 0.150 0.150 shininess 0.25 } } geometry Box { size 1.69291 1.02362 0.84646 } } ] }
+Transform { translation -0.61024 0.00000 0.88189 children [ Shape { appearance Appearance { material Material { diffuseColor 0.850 0.850 0.820 specularColor 0.150 0.150 0.150 shininess 0.25 } } geometry Box { size 0.17717 1.00394 0.01969 } } ] }
+Transform { translation -0.88583 0.00000 0.17717 children [ Shape { appearance Appearance { material Material { diffuseColor 0.780 0.800 0.840 specularColor 0.612 0.620 0.636 shininess 0.25 } } geometry Box { size 0.35433 0.55118 0.31496 } } ] }
+Transform { translation 0.88583 0.00000 0.17717 children [ Shape { appearance Appearance { material Material { diffuseColor 0.780 0.800 0.840 specularColor 0.612 0.620 0.636 shininess 0.25 } } geometry Box { size 0.35433 0.55118 0.31496 } } ] }

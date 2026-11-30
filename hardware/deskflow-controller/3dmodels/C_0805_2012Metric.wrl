@@ -1,0 +1,5 @@
+#VRML V2.0 utf8
+# DeskFlow 3D Model: C_0805_2012Metric (KiCad native scale: 1 unit = 2.54 mm)
+Transform { translation 0.00000 0.00000 0.25394 children [ Shape { appearance Appearance { material Material { diffuseColor 0.640 0.450 0.280 specularColor 0.150 0.150 0.150 shininess 0.25 } } geometry Box { size 0.43307 0.49213 0.49213 } } ] }
+Transform { translation -0.30512 0.00000 0.25394 children [ Shape { appearance Appearance { material Material { diffuseColor 0.780 0.800 0.840 specularColor 0.612 0.620 0.636 shininess 0.70 } } geometry Box { size 0.17717 0.50197 0.50689 } } ] }
+Transform { translation 0.30512 0.00000 0.25394 children [ Shape { appearance Appearance { material Material { diffuseColor 0.780 0.800 0.840 specularColor 0.612 0.620 0.636 shininess 0.70 } } geometry Box { size 0.17717 0.50197 0.50689 } } ] }

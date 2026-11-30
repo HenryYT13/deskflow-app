@@ -2,12 +2,14 @@
 
 - **Power Sources:** Single-cell Li-Ion (`3.0–4.2 V` on `J_BATT`) & USB-C `VBUS` (`5.0 V` nominal)
 - **Charger & Power Path:** `BQ24072RGTR` (`U2`) + Hardware `LM393DR` (`U5`) USB-C CC Detector
-- **Regulators:** `TPS63020DSJR` (`3.300 V` Buck-Boost) & `TPS61088RHLR` (`5.074 V` Boost)
-- **Output Current Limiters:** Dual `TPS2553DBVR` (`+5V_LED` @ `1.09 A` nom; `+5V_AUX` @ `0.51 A` nom)
+- **Regulators:** `TPS63020DSJR` (`3.300 V` Buck-Boost) & `TPS61088RHLR` (`5.074 V` Boost -> `+5V_BOOST`)
+- **5V Hold-Up & Power Mux:** `U10 TPS2553DBVR` (`160 mA` nom CC charger) + `2S` Balanced Supercaps (`2× VINATech VEC3R0335QG` -> `1.65 F @ 6.0 V, 210 mΩ`) + `U11 TPS2116DRLR` (`V_fall = 4.607 V`, `V_rise = 4.983 V`, `376 mV` hysteresis -> `+5V`)
+- **Output Current Limiters:** Dual `TPS2553DBVR` (`+5V_LED` @ `1.09 A` nom; `+5V_AUX` @ `0.51 A` nom + `C51 220 µF`)
+- **Detailed Hold-Up Analysis:** See [SUPERCAPACITOR_HOLDUP_DESIGN.md](SUPERCAPACITOR_HOLDUP_DESIGN.md)
 
 ---
 
-## 1. Power Rail Tree
+## 1. Power Rail Tree (Before vs After 5V Hold-Up Revision)
 
 ```text
 J_USB (5V VBUS) ──► D2 TVS (SMAJ5.0A) ──► U2 BQ24072 IN (ILIM = 100mA -> 500mA / 1.41A)
@@ -17,17 +19,26 @@ J_BATT (3.0–4.2V) ─► Q_REV (AO3401A) ─► F_BAT ──┼─► VBAT (<=
                                               ▼
                                             VSYS (3.0–4.4V Power-Path Bus)
                                               │
-            ┌─────────────────────────────────┴─────────────────────────────────┐
-            ▼                                                                   ▼
-   U3 TPS63020DSJR (3.300V)                                            U4 TPS61088RHLR (5.074V)
-   [Enabled always on VSYS]                                            [Enabled by PWR_3V3_PG]
-            │                                                                   │
-            ▼                                                    ┌──────────────┴──────────────┐
-          +3V3                                                   ▼                             ▼
-   - ESP32-S3 (U1)                                       U8 TPS2553 (+5V_LED)          U9 TPS2553 (+5V_AUX)
-   - J_TFT & J_SD_SPI                                    EN = GPIO47 (LED_PWR_EN)      EN = PWR_3V3_PG
-   - J_TOUCH (3x TTP223-BA6 <0.1mA)                      ILIM = R36 (22.0k -> 1.09A)   ILIM = R38 (47.0k -> 0.51A)
-   - J_I2C, J_UART, VREF/PU                              U7 + J_LED (24x WS2812B)      J_I2S, J_BUZZER, J_EXP
+            ┌─────────────────────────────────┴────────────────────────────────────────┐
+            ▼                                                                          ▼
+   U3 TPS63020DSJR (3.300V)                                                   U4 TPS61088RHLR (5.074V)
+   [Enabled always on VSYS]                                                   [Enabled by PWR_3V3_PG -> +5V_BOOST]
+            │                                                                          │
+            ▼                                                          ┌───────────────┴───────────────┐
+          +3V3                                                         ▼                               ▼
+   - ESP32-S3 (U1)                                            U11 TPS2116DRLR VIN1            U10 TPS2553 (160mA CC)
+   - J_TFT & J_SD_SPI                                         (Priority Mux w/ 376mV hyst)     EN = PWR_3V3_PG
+   - J_TOUCH (3x TTP223-BA6 <0.1mA)                                    ▲                               │
+   - J_I2C, J_UART, VREF/PU                                            │ VIN2                          ▼
+                                                                       └────────────── V_SCAP (2x VEC3R0335QG + DZ1/DZ2)
+                                                                       │
+                                                                      +5V
+                                                       ┌───────────────┴───────────────┐
+                                                       ▼                               ▼
+                                               U8 TPS2553 (+5V_LED)            U9 TPS2553 (+5V_AUX)
+                                               EN = GPIO47 (LED_PWR_EN)        EN = PWR_3V3_PG
+                                               ILIM = R36 (22.0k -> 1.09A)     ILIM = R38 (47.0k -> 0.51A)
+                                               U7 + J_LED (24x WS2812B)        C51 (220uF) + J_I2S, J_BUZZER, J_EXP
 ```
 
 ---
@@ -52,13 +63,13 @@ J_BATT (3.0–4.2V) ─► Q_REV (AO3401A) ─► F_BAT ──┼─► VBAT (<=
 | 24 LEDs @ ~70–75% White | `~950 mA` | Nominal max operating point | Within `1.00–1.18 A` current-limit accuracy band |
 | Startup (`EN` rising) / Shorted Strip | Clamped `~1.09 A` | Current-limiting / `FAULT#` LOW | `C38 (220 µF) + C39 (22 µF)` soft-charge in `~1.11 ms` (`3.0 mJ`) without sagging `+5V` |
 
-### Rail 3: `+5V_AUX` (`TPS2553DBVR` `U9`, Hard-Limited at `0.51 A` Nominal)
+### Rail 3: `+5V_AUX` (`TPS2553DBVR` `U9`, Hard-Limited at `0.51 A` Nominal + `220 µF` Audio Buffer `C51`)
 | Load | Typical | Peak | Notes |
 |---|---|---|---|
-| `MAX98357A` I2S Audio Amp (`J_I2S`) | `~15 mA` (idle/LOW `EN`: `~0 mA`) | `~350–450 mA` (audio peaks on 4 Ω / 8 Ω speaker) | High-crest-factor audio transients buffered by `C42 (22 µF)` |
+| `MAX98357A` I2S Audio Amp (`J_I2S`) | `~15 mA` (idle/LOW `EN`: `~0 mA`) | `~350–450 mA` (audio peaks on 4 Ω / 8 Ω speaker) | High-crest-factor audio transients buffered by `C51 (220 µF)` + `C42 (22 µF)` |
 | Passive Buzzer (`J_BUZZER`) | `0 mA` | `~30–60 mA` | Short alert chimes |
 | Expansion (`J_EXP` Pin 3) | User-dependent | Strictly `<= 500 mA` total shared w/ audio | Protected by `U9` `0.51 A` (`R38 = 47.0 kΩ`) hardware clamp |
-| **Total `+5V_AUX` Limit** | **`~20 mA`** | **`<= 510 mA` Clamped** | Hardware isolation prevents audio/expansion faults from tripping `+5V_LED` |
+| **Total `+5V_AUX` Limit** | **`~20 mA`** | **`<= 510 mA` Clamped** | Hardware isolation prevents audio/expansion faults from tripping `+5V_LED`; `2S` supercap bank holds `+5V` `1,407 ms @ 0.5 A` / `331 ms @ 1.2 A` to `4.50 V` |
 
 ---
 

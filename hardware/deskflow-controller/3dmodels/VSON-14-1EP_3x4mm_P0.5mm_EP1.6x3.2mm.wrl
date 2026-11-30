@@ -1,0 +1,4 @@
+#VRML V2.0 utf8
+# DeskFlow 3D Model: VSON-14-1EP_3x4mm_P0.5mm_EP1.6x3.2mm (KiCad native scale: 1 unit = 2.54 mm)
+Transform { translation 0.00000 0.00000 0.17717 children [ Shape { appearance Appearance { material Material { diffuseColor 0.130 0.140 0.160 specularColor 0.150 0.150 0.150 shininess 0.25 } } geometry Box { size 1.18110 1.57480 0.33465 } } ] }
+Transform { translation -0.41339 0.61024 0.35039 rotation 1 0 0 1.5707963 children [ Shape { appearance Appearance { material Material { diffuseColor 0.850 0.850 0.820 specularColor 0.150 0.150 0.150 shininess 0.35 } } geometry Cylinder { radius 0.08661 height 0.01181 } } ] }

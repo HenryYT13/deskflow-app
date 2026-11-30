@@ -1,0 +1,7 @@
+#VRML V2.0 utf8
+# DeskFlow 3D Model: CP_Elec_6.3x7.7 (KiCad native scale: 1 unit = 2.54 mm)
+Transform { translation 0.00000 0.00000 0.17717 children [ Shape { appearance Appearance { material Material { diffuseColor 0.150 0.160 0.180 specularColor 0.150 0.150 0.150 shininess 0.25 } } geometry Box { size 2.59843 2.59843 0.35433 } } ] }
+Transform { translation 0.00000 0.00000 1.69291 rotation 1 0 0 1.5707963 children [ Shape { appearance Appearance { material Material { diffuseColor 0.760 0.780 0.810 specularColor 0.604 0.612 0.624 shininess 0.75 } } geometry Cylinder { radius 1.24016 height 2.67717 } } ] }
+Transform { translation 0.55118 0.00000 3.03937 children [ Shape { appearance Appearance { material Material { diffuseColor 0.130 0.140 0.160 specularColor 0.150 0.150 0.150 shininess 0.25 } } geometry Box { size 0.82677 1.49606 0.02362 } } ] }
+Transform { translation -0.94488 0.00000 0.04724 children [ Shape { appearance Appearance { material Material { diffuseColor 0.780 0.800 0.840 specularColor 0.612 0.620 0.636 shininess 0.25 } } geometry Box { size 0.62992 0.35433 0.07087 } } ] }
+Transform { translation 0.94488 0.00000 0.04724 children [ Shape { appearance Appearance { material Material { diffuseColor 0.780 0.800 0.840 specularColor 0.612 0.620 0.636 shininess 0.25 } } geometry Box { size 0.62992 0.35433 0.07087 } } ] }

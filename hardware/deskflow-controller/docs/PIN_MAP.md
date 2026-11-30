@@ -124,3 +124,20 @@ Both `deskflow-controller-main` (`J_TOUCH`) and `deskflow-touch-panel` (`JT1`) u
 ### `J_UART` & `J_EXP` — Recovery UART & Expansion (`Sheet 08`)
 - `J_UART` (`1x3`): `1: GND`, `2: UART0_TX (IO43)`, `3: UART0_RX (IO44)`
 - `J_EXP` (`1x10`): `1: +3V3`, `2: +3V3`, `3: +5V_AUX`, `4: GND`, `5: GND`, `6: EXP_IO38`, `7: EXP_IO48`, `8: TOUCH_INT (IO42)`, `9: I2C_SDA (IO8)`, `10: I2C_SCL (IO9)`
+
+---
+
+## 5. 5V Supercapacitor Hold-Up, Charger & Priority Power Mux (`Sheet 05`)
+
+### `U10` — `TPS2553DBVR` Supercapacitor Charger (`SOT-23-6`, `160 mA` nom CC)
+`1: IN (+5V_BOOST)` | `2: GND` | `3: EN (PWR_3V3_PG w/ R58 100k PD)` | `4: FAULT# (R59 10k PU to +3V3)` | `5: ILIM (R54 150k to GND)` | `6: OUT (V_SCAP)`
+
+### `U11` — `TPS2116DRLR` Priority Power Mux (`SOT-583`, `LCSC C3235557`)
+`1: GND` | `2: VOUT (+5V)` | `3: VIN1 (+5V_BOOST)` | `4: PR1 (R55 39k / R56 10k + R62 470k to ST)` | `5: MODE (GND -> priority/VREF comparator)` | `6: VIN2 (V_SCAP)` | `7: VOUT (+5V)` | `8: ST (open-drain status, R57 10k PU to +3V3)`
+
+### `SC1, SC2` — `2S` Balanced Supercapacitor Bank (`2× VINATech VEC3R0335QG`)
+- `SC1` (`1: V_SCAP`, `2: V_SC_MID`) + `R60 (22k 1%) // DZ1 (BZT52C2V7WS)`
+- `SC2` (`1: V_SC_MID`, `2: GND`) + `R61 (22k 1%) // DZ2 (BZT52C2V7WS)`
+
+### Test Points (`13 × TestPoint_Pad_D1.5mm`, `Sheet 08 & 05`)
+`TP_VBUS`, `TP_VSYS`, `TP_VBAT`, `TP_3V3`, `TP_5V_BST` (`+5V_BOOST`), `TP_5V` (`+5V` mux output), `TP_SCAP` (`V_SCAP`), `TP_SC_MID` (`V_SC_MID`), `TP_5V_LED`, `TP_5V_AUX`, `TP_GND1`, `TP_ADC`, `TP_TX`.

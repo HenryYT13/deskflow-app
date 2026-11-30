@@ -1,0 +1,5 @@
+#VRML V2.0 utf8
+# DeskFlow 3D Model: L_4020 (KiCad native scale: 1 unit = 2.54 mm)
+Transform { translation 0.00000 0.00000 0.39370 children [ Shape { appearance Appearance { material Material { diffuseColor 0.240 0.250 0.280 specularColor 0.150 0.150 0.150 shininess 0.25 } } geometry Box { size 1.57480 1.57480 0.76772 } } ] }
+Transform { translation -0.64961 0.00000 0.13780 children [ Shape { appearance Appearance { material Material { diffuseColor 0.780 0.800 0.840 specularColor 0.612 0.620 0.636 shininess 0.25 } } geometry Box { size 0.29528 1.25984 0.25591 } } ] }
+Transform { translation 0.64961 0.00000 0.13780 children [ Shape { appearance Appearance { material Material { diffuseColor 0.780 0.800 0.840 specularColor 0.612 0.620 0.636 shininess 0.25 } } geometry Box { size 0.29528 1.25984 0.25591 } } ] }

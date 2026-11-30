@@ -666,6 +666,29 @@
       (pin passive line (at 1.270 -12.700 90) (length 5.080) (name "SHIELD2" (effects (font (size 1.016 1.016)))) (number "MP2" (effects (font (size 1.016 1.016)))))
     )
   )
+  (symbol "TPS2116DRLR"
+    (pin_numbers )
+    (pin_names (offset 1.016))
+    (exclude_from_sim no) (in_bom yes) (on_board yes)
+    (property "Reference" "U" (at 0 2.54 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "TPS2116DRLR" (at 0 -2.54 0) (effects (font (size 1.27 1.27))))
+    (property "Footprint" "Package_TO_SOT_SMD:Package_SOT-583_TPS2116" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+    (property "Datasheet" "https://www.ti.com/lit/ds/symlink/tps2116.pdf" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+    (property "Description" "2.5A 1.6-5.5V Low-IQ Auto-Switchover Power Mux (LCSC C3235557)" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+    (symbol "TPS2116DRLR_0_1"
+      (rectangle (start -11.430 6.350) (end 11.430 -6.350) (stroke (width 0.254) (type default)) (fill (type background)))
+    )
+    (symbol "TPS2116DRLR_1_1"
+      (pin power_in line (at -16.510 3.810 0) (length 5.080) (name "VIN1" (effects (font (size 1.016 1.016)))) (number "3" (effects (font (size 1.016 1.016)))))
+      (pin power_in line (at -16.510 1.270 0) (length 5.080) (name "VIN2" (effects (font (size 1.016 1.016)))) (number "6" (effects (font (size 1.016 1.016)))))
+      (pin input line (at -16.510 -1.270 0) (length 5.080) (name "MODE" (effects (font (size 1.016 1.016)))) (number "5" (effects (font (size 1.016 1.016)))))
+      (pin input line (at -16.510 -3.810 0) (length 5.080) (name "PR1" (effects (font (size 1.016 1.016)))) (number "4" (effects (font (size 1.016 1.016)))))
+      (pin power_out line (at 16.510 2.540 180) (length 5.080) (name "VOUT" (effects (font (size 1.016 1.016)))) (number "2" (effects (font (size 1.016 1.016)))))
+      (pin power_out line (at 16.510 0.000 180) (length 5.080) (name "VOUT" (effects (font (size 1.016 1.016)))) (number "7" (effects (font (size 1.016 1.016)))))
+      (pin open_collector line (at 16.510 -2.540 180) (length 5.080) (name "~{ST}" (effects (font (size 1.016 1.016)))) (number "8" (effects (font (size 1.016 1.016)))))
+      (pin power_in line (at 0.000 -11.430 90) (length 5.080) (name "GND" (effects (font (size 1.016 1.016)))) (number "1" (effects (font (size 1.016 1.016)))))
+    )
+  )
   (symbol "+3V3"
     (power)
     (pin_numbers (hide yes))
@@ -682,6 +705,42 @@
     )
     (symbol "+3V3_1_1"
       (pin power_in line (at 0.000 0.000 90) (length 0.000) (name "+3V3" (effects (font (size 1.016 1.016)))) (number "1" (effects (font (size 1.016 1.016)))))
+    )
+  )
+  (symbol "+5V_BOOST"
+    (power)
+    (pin_numbers (hide yes))
+    (pin_names (offset 1.016) (hide yes))
+    (exclude_from_sim no) (in_bom no) (on_board no)
+    (property "Reference" "#PWR" (at 0 2.54 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "+5V_BOOST" (at 0 -2.54 0) (effects (font (size 1.27 1.27))))
+    (property "Footprint" "" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+    (property "Datasheet" "~" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+    (property "Description" "" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+    (symbol "+5V_BOOST_0_1"
+      (polyline (pts (xy 0.000 0.000) (xy 0.000 2.540)) (stroke (width 0.254) (type default)) (fill (type none)))
+      (polyline (pts (xy -1.270 2.540) (xy 1.270 2.540)) (stroke (width 0.254) (type default)) (fill (type none)))
+    )
+    (symbol "+5V_BOOST_1_1"
+      (pin power_in line (at 0.000 0.000 90) (length 0.000) (name "+5V_BOOST" (effects (font (size 1.016 1.016)))) (number "1" (effects (font (size 1.016 1.016)))))
+    )
+  )
+  (symbol "V_SCAP"
+    (power)
+    (pin_numbers (hide yes))
+    (pin_names (offset 1.016) (hide yes))
+    (exclude_from_sim no) (in_bom no) (on_board no)
+    (property "Reference" "#PWR" (at 0 2.54 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "V_SCAP" (at 0 -2.54 0) (effects (font (size 1.27 1.27))))
+    (property "Footprint" "" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+    (property "Datasheet" "~" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+    (property "Description" "" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+    (symbol "V_SCAP_0_1"
+      (polyline (pts (xy 0.000 0.000) (xy 0.000 2.540)) (stroke (width 0.254) (type default)) (fill (type none)))
+      (polyline (pts (xy -1.270 2.540) (xy 1.270 2.540)) (stroke (width 0.254) (type default)) (fill (type none)))
+    )
+    (symbol "V_SCAP_1_1"
+      (pin power_in line (at 0.000 0.000 90) (length 0.000) (name "V_SCAP" (effects (font (size 1.016 1.016)))) (number "1" (effects (font (size 1.016 1.016)))))
     )
   )
   (symbol "+5V"
