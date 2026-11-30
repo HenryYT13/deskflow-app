@@ -1,0 +1,457 @@
+** Drc report for deskflow-controller-option-a-prototype.kicad_pcb **
+** Created on 2026-11-30T22:51:13 **
+** Report includes: Errors, Warnings, Exclusions **
+
+** Found 119 DRC violations **
+[silk_edge_clearance]: Silkscreen clipped by board edge
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(0.0000 mm, 0.0000 mm): Hình chữ nhật trên Edge.Cuts
+    @(80.0000 mm, 0.0000 mm): Hình chữ nhật trên F.Silkscreen
+[lib_footprint_issues]: Cấu hình hiện tại không bao gồm thư viện dấu chân 'Prototype'
+    Local override; warning
+    @(10.0000 mm, 8.0000 mm): Dấu chân J_USB1
+[lib_footprint_mismatch]: Dấu chân 'ESP32-S3-WROOM-1' không khớp với bản sao trong thư viện 'RF_Module'
+    Local override; warning
+    @(96.0000 mm, 19.0000 mm): Dấu chân U1
+[lib_footprint_issues]: Cấu hình hiện tại không bao gồm thư viện dấu chân 'Prototype'
+    Local override; warning
+    @(107.0000 mm, 37.0000 mm): Dấu chân J_TFT1
+[lib_footprint_issues]: Cấu hình hiện tại không bao gồm thư viện dấu chân 'Prototype'
+    Local override; warning
+    @(92.0000 mm, 60.0000 mm): Dấu chân J_TOUCH1
+[lib_footprint_issues]: Cấu hình hiện tại không bao gồm thư viện dấu chân 'Prototype'
+    Local override; warning
+    @(14.0000 mm, 70.0000 mm): Dấu chân J_LED1
+[lib_footprint_issues]: Cấu hình hiện tại không bao gồm thư viện dấu chân 'Prototype'
+    Local override; warning
+    @(26.0000 mm, 70.0000 mm): Dấu chân J_BUZ1
+[lib_footprint_issues]: Cấu hình hiện tại không bao gồm thư viện dấu chân 'Prototype'
+    Local override; warning
+    @(40.0000 mm, 70.0000 mm): Dấu chân J_UART1
+[lib_footprint_issues]: Cấu hình hiện tại không bao gồm thư viện dấu chân 'Prototype'
+    Local override; warning
+    @(54.0000 mm, 70.0000 mm): Dấu chân J_I2C1
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.7000 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(59.0000 mm, 85.3000 mm): Văn bản PCB '118 x 88 mm • ALL DASHED MODULE ZONES ARE PROVISIONAL' trên F.Silkscreen
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.6500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(99.0000 mm, 4.0000 mm): Văn bản PCB 'ESP32 ANTENNA KEEP-OUT / NO COPPER / MODULES' trên F.Silkscreen
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.7500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(35.0000 mm, 22.1000 mm): Văn bản PCB 'PROVISIONAL 34 x 22 mm ENVELOPE' trên F.Silkscreen
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.5500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(35.0000 mm, 30.6000 mm): Văn bản PCB 'PROTOTYPE / MEASURE BEFORE DESIGN' trên F.Silkscreen
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.7500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(41.0000 mm, 53.6000 mm): Văn bản PCB 'PROVISIONAL 46 x 25 mm ENVELOPE' trên F.Silkscreen
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.5500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(41.0000 mm, 63.6000 mm): Văn bản PCB 'PROTOTYPE / MEASURE BEFORE DESIGN' trên F.Silkscreen
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.7500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(78.5000 mm, 49.1000 mm): Văn bản PCB 'PROVISIONAL 19 x 18 mm' trên F.Silkscreen
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.5500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(78.5000 mm, 55.6000 mm): Văn bản PCB 'PROTOTYPE / MEASURE BEFORE DESIGN' trên F.Silkscreen
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.7500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(78.5000 mm, 71.1000 mm): Văn bản PCB 'PROVISIONAL 19 x 18 mm' trên F.Silkscreen
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.5500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(78.5000 mm, 77.6000 mm): Văn bản PCB 'PROTOTYPE / MEASURE BEFORE DESIGN' trên F.Silkscreen
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.6500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(20.0000 mm, 76.5000 mm): Văn bản PCB '5V HIGH-CURRENT PERIPHERAL EDGE' trên F.Silkscreen
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.6000 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(43.0000 mm, 67.3000 mm): Văn bản PCB '3V3 LOGIC DISTRIBUTION: ESP32 / TFT / TOUCH / SD / BUZZER' trên F.Silkscreen
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.6000 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(28.0000 mm, 34.2000 mm): Văn bản PCB 'USB-C DATA: GPIO19 D- / GPIO20 D+ — PROVISIONAL' trên F.Silkscreen
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.5500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(59.0000 mm, 82.2000 mm): Văn bản PCB 'ALL MODULE ZONES: NO FOOTPRINT/PINOUT ASSERTED' trên F.Silkscreen
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.7000 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(10.0000 mm, 15.0000 mm): Trường giá trị của J_USB1 (USB-C COMBINED? [PROTOTYPE])
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.6500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(10.0000 mm, 8.0000 mm): Văn bản dấu chân của J_USB1 (VERIFY: 1 PORT OR 2)
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.7000 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(96.0000 mm, 19.0000 mm): Văn bản dấu chân của U1 (RF MODULE — PLACEMENT ONLY)
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.7500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(107.0000 mm, 49.1600 mm): Trường giá trị của J_TFT1 (TFT 1x8 SOCKET)
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.5500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(109.5000 mm, 46.8600 mm): Văn bản dấu chân của J_TFT1 (ST7789)
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.7500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(92.0000 mm, 68.3500 mm): Trường giá trị của J_TOUCH1 (TOUCH FEMALE: 3V3 GND PREV PLAY NEXT)
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.5500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(94.5000 mm, 66.0500 mm): Văn bản dấu chân của J_TOUCH1 (2.54mm)
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.7500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(14.0000 mm, 75.8100 mm): Trường giá trị của J_LED1 (LED 1x3: 5V DATA GND)
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.5500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(16.5000 mm, 73.5100 mm): Văn bản dấu chân của J_LED1 (24 WS2812)
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.7500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(26.0000 mm, 75.8100 mm): Trường giá trị của J_BUZ1 (BUZZER 1x3)
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.5500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(28.5000 mm, 73.5100 mm): Văn bản dấu chân của J_BUZ1 (GPIO17)
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.7500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(40.0000 mm, 77.0800 mm): Trường giá trị của J_UART1 (UART0 1x4)
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.5500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(42.5000 mm, 74.7800 mm): Văn bản dấu chân của J_UART1 (3V3 TX RX GND)
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.7500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(54.0000 mm, 77.0800 mm): Trường giá trị của J_I2C1 (I2C 1x4)
+[text_height]: Chiều cao văn bản ngoài phạm vi (chiều cao văn bản lớp in lụa trong thiết lập bảng mạch chiều cao tối thiểu 0.8000 mm; thực tế 0.5500 mm)
+    Rule: chiều cao văn bản lớp in lụa trong thiết lập bảng mạch; warning
+    @(56.5000 mm, 74.7800 mm): Văn bản dấu chân của J_I2C1 (3V3 GND SDA SCL)
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(80.0000 mm, 0.0000 mm): Hình chữ nhật trên F.Silkscreen
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(80.0000 mm, 0.0000 mm): Hình chữ nhật trên F.Silkscreen
+    @(59.0000 mm, 3.2000 mm): Văn bản PCB 'DESKFLOW REV 2.1 — OPTION A MECHANICAL PROTOTYPE ONLY' trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(59.0000 mm, 3.2000 mm): Văn bản PCB 'DESKFLOW REV 2.1 — OPTION A MECHANICAL PROTOTYPE ONLY' trên F.Silkscreen
+    @(99.0000 mm, 4.0000 mm): Văn bản PCB 'ESP32 ANTENNA KEEP-OUT / NO COPPER / MODULES' trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(43.0000 mm, 67.3000 mm): Văn bản PCB '3V3 LOGIC DISTRIBUTION: ESP32 / TFT / TOUCH / SD / BUZZER' trên F.Silkscreen
+    @(40.0000 mm, 68.0000 mm): Trường tham chiếu của J_UART1
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(38.5500 mm, 68.5500 mm): Hình chữ nhật của J_UART1 trên F.Silkscreen
+    @(40.0000 mm, 68.0000 mm): Trường tham chiếu của J_UART1
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(20.0000 mm, 76.5000 mm): Văn bản PCB '5V HIGH-CURRENT PERIPHERAL EDGE' trên F.Silkscreen
+    @(12.5500 mm, 68.5500 mm): Hình chữ nhật của J_LED1 trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(14.0000 mm, 75.8100 mm): Trường giá trị của J_LED1 (LED 1x3: 5V DATA GND)
+    @(20.0000 mm, 76.5000 mm): Văn bản PCB '5V HIGH-CURRENT PERIPHERAL EDGE' trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(14.0000 mm, 75.8100 mm): Trường giá trị của J_LED1 (LED 1x3: 5V DATA GND)
+    @(12.5500 mm, 68.5500 mm): Hình chữ nhật của J_LED1 trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(12.5500 mm, 68.5500 mm): Hình chữ nhật của J_LED1 trên F.Silkscreen
+    @(14.0000 mm, 68.0000 mm): Trường tham chiếu của J_LED1
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(26.0000 mm, 75.8100 mm): Trường giá trị của J_BUZ1 (BUZZER 1x3)
+    @(20.0000 mm, 76.5000 mm): Văn bản PCB '5V HIGH-CURRENT PERIPHERAL EDGE' trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(20.0000 mm, 76.5000 mm): Văn bản PCB '5V HIGH-CURRENT PERIPHERAL EDGE' trên F.Silkscreen
+    @(24.5500 mm, 68.5500 mm): Hình chữ nhật của J_BUZ1 trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(26.0000 mm, 75.8100 mm): Trường giá trị của J_BUZ1 (BUZZER 1x3)
+    @(24.5500 mm, 68.5500 mm): Hình chữ nhật của J_BUZ1 trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(26.0000 mm, 68.0000 mm): Trường tham chiếu của J_BUZ1
+    @(24.5500 mm, 68.5500 mm): Hình chữ nhật của J_BUZ1 trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(43.0000 mm, 67.3000 mm): Văn bản PCB '3V3 LOGIC DISTRIBUTION: ESP32 / TFT / TOUCH / SD / BUZZER' trên F.Silkscreen
+    @(26.0000 mm, 68.0000 mm): Trường tham chiếu của J_BUZ1
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(14.0000 mm, 75.8100 mm): Trường giá trị của J_LED1 (LED 1x3: 5V DATA GND)
+    @(16.5000 mm, 73.5100 mm): Văn bản dấu chân của J_LED1 (24 WS2812)
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(38.5500 mm, 68.5500 mm): Hình chữ nhật của J_UART1 trên F.Silkscreen
+    @(40.0000 mm, 77.0800 mm): Trường giá trị của J_UART1 (UART0 1x4)
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(18.0000 mm, 10.0000 mm): Hình chữ nhật trên F.Silkscreen
+    @(10.0000 mm, 15.0000 mm): Trường giá trị của J_USB1 (USB-C COMBINED? [PROTOTYPE])
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(92.0000 mm, 68.3500 mm): Trường giá trị của J_TOUCH1 (TOUCH FEMALE: 3V3 GND PREV PLAY NEXT)
+    @(78.5000 mm, 69.0000 mm): Văn bản PCB 'I2S AUDIO MODULE' trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(90.5500 mm, 58.5500 mm): Hình chữ nhật của J_TOUCH1 trên F.Silkscreen
+    @(92.0000 mm, 68.3500 mm): Trường giá trị của J_TOUCH1 (TOUCH FEMALE: 3V3 GND PREV PLAY NEXT)
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(90.5500 mm, 58.5500 mm): Hình chữ nhật của J_TOUCH1 trên F.Silkscreen
+    @(92.0000 mm, 58.0000 mm): Trường tham chiếu của J_TOUCH1
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(92.0000 mm, 68.3500 mm): Trường giá trị của J_TOUCH1 (TOUCH FEMALE: 3V3 GND PREV PLAY NEXT)
+    @(69.0000 mm, 61.0000 mm): Hình chữ nhật trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(40.0000 mm, 77.0800 mm): Trường giá trị của J_UART1 (UART0 1x4)
+    @(42.5000 mm, 74.7800 mm): Văn bản dấu chân của J_UART1 (3V3 TX RX GND)
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(54.0000 mm, 68.0000 mm): Trường tham chiếu của J_I2C1
+    @(43.0000 mm, 67.3000 mm): Văn bản PCB '3V3 LOGIC DISTRIBUTION: ESP32 / TFT / TOUCH / SD / BUZZER' trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(54.0000 mm, 68.0000 mm): Trường tham chiếu của J_I2C1
+    @(52.5500 mm, 68.5500 mm): Hình chữ nhật của J_I2C1 trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(54.0000 mm, 77.0800 mm): Trường giá trị của J_I2C1 (I2C 1x4)
+    @(52.5500 mm, 68.5500 mm): Hình chữ nhật của J_I2C1 trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(54.0000 mm, 77.0800 mm): Trường giá trị của J_I2C1 (I2C 1x4)
+    @(56.5000 mm, 74.7800 mm): Văn bản dấu chân của J_I2C1 (3V3 GND SDA SCL)
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(10.0000 mm, 8.0000 mm): Văn bản dấu chân của J_USB1 (VERIFY: 1 PORT OR 2)
+    @(5.0000 mm, 3.4000 mm): Hình chữ nhật của J_USB1 trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(5.0000 mm, 9.0000 mm): Trường tham chiếu của H1
+    @(5.0000 mm, 3.4000 mm): Hình chữ nhật của J_USB1 trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(5.0000 mm, 12.0000 mm): Tròn của H1 trên F.Silkscreen
+    @(5.0000 mm, 3.4000 mm): Hình chữ nhật của J_USB1 trên F.Silkscreen
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(96.0000 mm, 35.8000 mm): Trường giá trị của U1 (ESP32-S3-WROOM-1-N16R8)
+    @(107.0000 mm, 35.0000 mm): Trường tham chiếu của J_TFT1
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(105.5500 mm, 35.5500 mm): Hình chữ nhật của J_TFT1 trên F.Silkscreen
+    @(107.0000 mm, 35.0000 mm): Trường tham chiếu của J_TFT1
+[silk_overlap]: Silkscreen clearance
+    Rule: ràng buộc lớp in lụa trong thiết lập bảng mạch; warning
+    @(105.5500 mm, 35.5500 mm): Hình chữ nhật của J_TFT1 trên F.Silkscreen
+    @(107.0000 mm, 49.1600 mm): Trường giá trị của J_TFT1 (TFT 1x8 SOCKET)
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(80.0000 mm, 0.0000 mm): Hình chữ nhật trên F.Silkscreen
+    @(104.7500 mm, 8.2000 mm): Điểm hàn 40 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(80.0000 mm, 0.0000 mm): Hình chữ nhật trên F.Silkscreen
+    @(87.2500 mm, 8.2000 mm): Điểm hàn 1 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 8.2000 mm): Điểm hàn 40 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 9.3400 mm): Điểm hàn 39 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 10.4800 mm): Điểm hàn 38 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 11.6200 mm): Điểm hàn 37 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 12.7600 mm): Điểm hàn 36 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 13.9000 mm): Điểm hàn 35 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 15.0400 mm): Điểm hàn 34 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 16.1800 mm): Điểm hàn 33 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 17.3200 mm): Điểm hàn 32 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 18.4600 mm): Điểm hàn 31 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 19.6000 mm): Điểm hàn 30 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 20.7400 mm): Điểm hàn 29 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 21.8800 mm): Điểm hàn 28 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 23.0200 mm): Điểm hàn 27 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 24.1600 mm): Điểm hàn 26 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 25.3000 mm): Điểm hàn 25 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 26.4400 mm): Điểm hàn 24 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 27.5800 mm): Điểm hàn 23 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 28.7200 mm): Điểm hàn 22 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(104.7500 mm, 29.8600 mm): Điểm hàn 21 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 13.9000 mm): Điểm hàn 6 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 15.0400 mm): Điểm hàn 7 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 16.1800 mm): Điểm hàn 8 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 17.3200 mm): Điểm hàn 9 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 18.4600 mm): Điểm hàn 10 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 19.6000 mm): Điểm hàn 11 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 20.7400 mm): Điểm hàn 12 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 21.8800 mm): Điểm hàn 13 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 23.0200 mm): Điểm hàn 14 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 24.1600 mm): Điểm hàn 15 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 8.2000 mm): Điểm hàn 1 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 9.3400 mm): Điểm hàn 2 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 10.4800 mm): Điểm hàn 3 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 11.6200 mm): Điểm hàn 4 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 12.7600 mm): Điểm hàn 5 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 25.3000 mm): Điểm hàn 16 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 26.4400 mm): Điểm hàn 17 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 27.5800 mm): Điểm hàn 18 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 28.7200 mm): Điểm hàn 19 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(87.0000 mm, 6.2500 mm): Hình chữ nhật của U1 trên F.Silkscreen
+    @(87.2500 mm, 29.8600 mm): Điểm hàn 20 [<no net>] của U1 trên F.Cu
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(14.0000 mm, 75.8100 mm): Trường giá trị của J_LED1 (LED 1x3: 5V DATA GND)
+    @(14.0000 mm, 75.0800 mm): Điểm hàn PTH 3 [<no net>] của J_LED1
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(26.0000 mm, 75.8100 mm): Trường giá trị của J_BUZ1 (BUZZER 1x3)
+    @(26.0000 mm, 75.0800 mm): Điểm hàn PTH 3 [<no net>] của J_BUZ1
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(92.0000 mm, 68.3500 mm): Trường giá trị của J_TOUCH1 (TOUCH FEMALE: 3V3 GND PREV PLAY NEXT)
+    @(92.0000 mm, 67.6200 mm): Điểm hàn PTH 4 [<no net>] của J_TOUCH1
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(40.0000 mm, 77.0800 mm): Trường giá trị của J_UART1 (UART0 1x4)
+    @(40.0000 mm, 77.6200 mm): Điểm hàn PTH 4 [<no net>] của J_UART1
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(54.0000 mm, 77.0800 mm): Trường giá trị của J_I2C1 (I2C 1x4)
+    @(54.0000 mm, 77.6200 mm): Điểm hàn PTH 4 [<no net>] của J_I2C1
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(5.0000 mm, 3.4000 mm): Hình chữ nhật của J_USB1 trên F.Silkscreen
+    @(5.0000 mm, 12.0000 mm): Điểm hàn NPTH của H1
+[silk_over_copper]: Silkscreen clipped by solder mask
+    Local override; warning
+    @(107.0000 mm, 49.1600 mm): Trường giá trị của J_TFT1 (TFT 1x8 SOCKET)
+    @(107.0000 mm, 49.7000 mm): Điểm hàn PTH 6 [<no net>] của J_TFT1
+
+** Found 0 unconnected pads **
+
+** Found 0 Footprint errors **
+
+** Ignored checks **
+    - Footprint has no courtyard defined
+    - Track endpoint not centered on via
+    - Tuning profile track geometries
+    - Footprint doesn't match symbol's footprint filters
+    - Footprint component type doesn't match footprint pads
+
+** End of Report **

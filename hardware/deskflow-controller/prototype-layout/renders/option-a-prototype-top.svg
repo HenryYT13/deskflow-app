@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1290" height="990" viewBox="0 0 1290 990">
+<defs><pattern id="grid" width="100" height="100" patternUnits="userSpaceOnUse"><path d="M 100 0 L 0 0 0 100" fill="none" stroke="#ffffff" stroke-opacity=".10" stroke-width="1"/></pattern><pattern id="hatch" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><line x1="0" y1="0" x2="0" y2="12" stroke="#ffa541" stroke-opacity=".32" stroke-width="3"/></pattern></defs>
+<rect width="1290" height="990" fill="#14191f"/>
+<text x="55.0" y="24.0" font-size="22" fill="#eef2f6" text-anchor="start" font-family="Arial, sans-serif">DESKFLOW REV 2.1 — OPTION A MECHANICAL PROTOTYPE</text>
+<text x="55.0" y="44.0" font-size="11" fill="#fab450" text-anchor="start" font-family="Arial, sans-serif">UNROUTED • ALL DASHED MODULE ZONES ARE PROVISIONAL • NOT FOR MANUFACTURE</text>
+<rect x="55" y="55" width="1180.0" height="880.0" rx="12" fill="#164e30" stroke="#efcd49" stroke-width="3"/>
+<rect x="55" y="55" width="1180.0" height="880.0" fill="url(#grid)"/>
+<rect x="855" y="55" width="380" height="80" fill="none" stroke="#f0525a" stroke-width="3"/>
+<text x="1045.0" y="86.0" font-size="10" fill="#ff9ba1" text-anchor="middle" font-family="Arial, sans-serif">ANTENNA KEEP-OUT</text>
+<rect x="235" y="155" width="340" height="220" fill="url(#hatch)" stroke="#ffa541" stroke-width="3" stroke-dasharray="10,6"/>
+<text x="405.0" y="255.0" font-size="11" fill="#ffbc70" text-anchor="middle" font-family="Arial, sans-serif">CHARGER / 5V</text><text x="405.0" y="268.2" font-size="11" fill="#ffbc70" text-anchor="middle" font-family="Arial, sans-serif">34 × 22 mm</text><text x="405.0" y="281.4" font-size="11" fill="#ffbc70" text-anchor="middle" font-family="Arial, sans-serif">PROVISIONAL</text>
+<rect x="235" y="455" width="460" height="250" fill="url(#hatch)" stroke="#ffa541" stroke-width="3" stroke-dasharray="10,6"/>
+<text x="465.0" y="570.0" font-size="11" fill="#ffbc70" text-anchor="middle" font-family="Arial, sans-serif">LM2596S 3V3</text><text x="465.0" y="583.2" font-size="11" fill="#ffbc70" text-anchor="middle" font-family="Arial, sans-serif">46 × 25 mm</text><text x="465.0" y="596.4" font-size="11" fill="#ffbc70" text-anchor="middle" font-family="Arial, sans-serif">PROVISIONAL</text>
+<rect x="745" y="445" width="190" height="180" fill="url(#hatch)" stroke="#ffa541" stroke-width="3" stroke-dasharray="10,6"/>
+<text x="840.0" y="525.0" font-size="11" fill="#ffbc70" text-anchor="middle" font-family="Arial, sans-serif">MICROSD</text><text x="840.0" y="538.2" font-size="11" fill="#ffbc70" text-anchor="middle" font-family="Arial, sans-serif">19 × 18 mm</text><text x="840.0" y="551.4" font-size="11" fill="#ffbc70" text-anchor="middle" font-family="Arial, sans-serif">PROVISIONAL</text>
+<rect x="745" y="665" width="190" height="180" fill="url(#hatch)" stroke="#ffa541" stroke-width="3" stroke-dasharray="10,6"/>
+<text x="840.0" y="745.0" font-size="11" fill="#ffbc70" text-anchor="middle" font-family="Arial, sans-serif">I2S AUDIO</text><text x="840.0" y="758.2" font-size="11" fill="#ffbc70" text-anchor="middle" font-family="Arial, sans-serif">19 × 18 mm</text><text x="840.0" y="771.4" font-size="11" fill="#ffbc70" text-anchor="middle" font-family="Arial, sans-serif">PROVISIONAL</text>
+<rect x="105.0" y="89.0" width="100" height="92.0" fill="#243d46" stroke="#82d2ff" stroke-width="3"/>
+<text x="155.0" y="130.0" font-size="10" fill="#a5defa" text-anchor="middle" font-family="Arial, sans-serif">USB-C</text><text x="155.0" y="142.0" font-size="10" fill="#a5defa" text-anchor="middle" font-family="Arial, sans-serif">PROV</text>
+<rect x="925.0" y="117.5" width="180" height="255.0" fill="#243d46" stroke="#82d2ff" stroke-width="3"/>
+<text x="1015.0" y="240.0" font-size="10" fill="#a5defa" text-anchor="middle" font-family="Arial, sans-serif">ESP32-S3</text><text x="1015.0" y="252.0" font-size="10" fill="#a5defa" text-anchor="middle" font-family="Arial, sans-serif">WROOM-1</text><text x="1015.0" y="264.0" font-size="10" fill="#a5defa" text-anchor="middle" font-family="Arial, sans-serif">N16R8</text>
+<rect x="1105.0" y="410.0" width="40" height="210" fill="#243d46" stroke="#82d2ff" stroke-width="3"/>
+<text x="1125.0" y="510.0" font-size="10" fill="#a5defa" text-anchor="middle" font-family="Arial, sans-serif">TFT</text><text x="1125.0" y="522.0" font-size="10" fill="#a5defa" text-anchor="middle" font-family="Arial, sans-serif">1x8</text>
+<rect x="955.0" y="635.0" width="40" height="140" fill="#243d46" stroke="#82d2ff" stroke-width="3"/>
+<text x="975.0" y="700.0" font-size="10" fill="#a5defa" text-anchor="middle" font-family="Arial, sans-serif">TOUCH</text><text x="975.0" y="712.0" font-size="10" fill="#a5defa" text-anchor="middle" font-family="Arial, sans-serif">1x5</text>
+<rect x="175.0" y="735.0" width="40" height="90" fill="#243d46" stroke="#82d2ff" stroke-width="3"/>
+<text x="195.0" y="775.0" font-size="10" fill="#a5defa" text-anchor="middle" font-family="Arial, sans-serif">LED</text><text x="195.0" y="787.0" font-size="10" fill="#a5defa" text-anchor="middle" font-family="Arial, sans-serif">1x3</text>
+<rect x="295.0" y="735.0" width="40" height="90" fill="#243d46" stroke="#82d2ff" stroke-width="3"/>
+<text x="315.0" y="775.0" font-size="10" fill="#a5defa" text-anchor="middle" font-family="Arial, sans-serif">BUZZ</text><text x="315.0" y="787.0" font-size="10" fill="#a5defa" text-anchor="middle" font-family="Arial, sans-serif">1x3</text>
+<rect x="435.0" y="735.0" width="40" height="120" fill="#243d46" stroke="#82d2ff" stroke-width="3"/>
+<text x="455.0" y="790.0" font-size="10" fill="#a5defa" text-anchor="middle" font-family="Arial, sans-serif">UART</text><text x="455.0" y="802.0" font-size="10" fill="#a5defa" text-anchor="middle" font-family="Arial, sans-serif">1x4</text>
+<rect x="575.0" y="735.0" width="40" height="120" fill="#243d46" stroke="#82d2ff" stroke-width="3"/>
+<text x="595.0" y="790.0" font-size="10" fill="#a5defa" text-anchor="middle" font-family="Arial, sans-serif">I2C</text><text x="595.0" y="802.0" font-size="10" fill="#a5defa" text-anchor="middle" font-family="Arial, sans-serif">1x4</text>
+<circle cx="105" cy="175" r="13" fill="none" stroke="#e6e6e6" stroke-width="3"/>
+<text x="105.0" y="179.0" font-size="10" fill="#eef2f6" text-anchor="middle" font-family="Arial, sans-serif">H1</text>
+<circle cx="1185" cy="175" r="13" fill="none" stroke="#e6e6e6" stroke-width="3"/>
+<text x="1185.0" y="179.0" font-size="10" fill="#eef2f6" text-anchor="middle" font-family="Arial, sans-serif">H2</text>
+<circle cx="105" cy="875" r="13" fill="none" stroke="#e6e6e6" stroke-width="3"/>
+<text x="105.0" y="879.0" font-size="10" fill="#eef2f6" text-anchor="middle" font-family="Arial, sans-serif">H3</text>
+<circle cx="1185" cy="875" r="13" fill="none" stroke="#e6e6e6" stroke-width="3"/>
+<text x="1185.0" y="879.0" font-size="10" fill="#eef2f6" text-anchor="middle" font-family="Arial, sans-serif">H4</text>
+<text x="645.0" y="905.0" font-size="13" fill="#eef2f6" text-anchor="middle" font-family="Arial, sans-serif">118 × 88 mm • M3 holes Ø3.2 mm • TOP VIEW</text>
+</svg>
