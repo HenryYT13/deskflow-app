@@ -21,6 +21,12 @@
 #define DESKFLOW_S3_BOARD_PROFILE DESKFLOW_S3_BOARD_N16R8
 #endif
 
+// Opt-in DeskFlow Custom PCB Rev 2.1 (Module-First) board target.
+// Keep 0 by default so stock ESP32-S3-DevKitC-1 v1.1 builds remain unchanged.
+#ifndef DESKFLOW_CUSTOM_PCB_REV2_1
+#define DESKFLOW_CUSTOM_PCB_REV2_1 0
+#endif
+
 // --- Feature Flags ---
 // Peripherals that require external breakout wiring remain disabled (0) by default
 // so a stock ESP32-S3 N16R8 DevKit compiles and boots cleanly.
@@ -81,7 +87,11 @@
 // Set DESKFLOW_TOUCH_PANEL_TTP223 to 1 for the DeskFlow Custom PCB + TTP223 touch board
 // (momentary Active-HIGH output, AHLB=0, TOG=0, 100k external pull-down on Main PCB).
 #ifndef DESKFLOW_TOUCH_PANEL_TTP223
+#if DESKFLOW_CUSTOM_PCB_REV2_1
+#define DESKFLOW_TOUCH_PANEL_TTP223 1
+#else
 #define DESKFLOW_TOUCH_PANEL_TTP223 0
+#endif
 #endif
 
 #ifndef BTN_PLAY
@@ -168,6 +178,17 @@
 #define I2S_DOUT_PIN 41
 #endif
 
+// --- Power-Loss Early Warning Input (Rev 2.1 Custom PCB Supercap Backup Mux) ---
+// TPS2116DRLR ST (open-drain, pulled up to +3V3_MCU via 10k): LOW = switched to supercap backup (V_SCAP).
+// Firmware can shed LED ring / TFT backlight / audio amp within milliseconds to stretch supercap hold-up.
+#ifndef PWR_FAIL_PIN
+#if DESKFLOW_CUSTOM_PCB_REV2_1
+#define PWR_FAIL_PIN 38
+#else
+#define PWR_FAIL_PIN -1
+#endif
+#endif
+
 // --- Default Audio & Memory Parameters ---
 #ifndef DESKFLOW_AUDIO_SAMPLE_RATE
 #define DESKFLOW_AUDIO_SAMPLE_RATE 22050UL
@@ -201,7 +222,8 @@
 #define DF_S3_IS_VDD_SPI_IO(p)      (((p) == 47) || ((p) == 48))
 #define DF_S3_IS_ADC1_PIN(p)         (((p) >= 1) && ((p) <= 10))
 #define DF_S3_IS_JTAG_HIGH_GLITCH(p) ((p) == 39)
-#define DF_S3_IS_DEVKIT_RGB_V1_1(p)  ((p) == 38)  // DevKitC-1 v1.1 onboard RGB LED
+// DevKitC-1 v1.1 onboard RGB LED occupies GPIO38; on Rev 2.1 custom PCB GPIO38 is free for PWR_FAIL_PIN.
+#define DF_S3_IS_DEVKIT_RGB_V1_1(p)  ((!DESKFLOW_CUSTOM_PCB_REV2_1) && ((p) == 38))
 
 #define DF_S3_PIN_UNSAFE_FOR_PERIPHERAL(p) ( \
     ((p) < 0) || ((p) > 48) || \
@@ -288,6 +310,14 @@
     (SD_CD_PIN == I2S_AMP_EN_PIN) || (SD_CD_PIN == I2S_BCLK_PIN) || (SD_CD_PIN == I2S_LRCLK_PIN) || \
     (SD_CD_PIN == I2S_DOUT_PIN) || (SD_CD_PIN == I2C_SDA_PIN) || (SD_CD_PIN == I2C_SCL_PIN))
 #error "ESP32-S3 SD_CD_PIN conflicts with reserved system or peripheral pins"
+#endif
+
+#if (PWR_FAIL_PIN >= 0) && (DF_S3_PIN_UNSAFE_FOR_PERIPHERAL(PWR_FAIL_PIN) || DF_S3_CONFLICTS_CORE(PWR_FAIL_PIN) || \
+    (PWR_FAIL_PIN == SD_CS_PIN) || (PWR_FAIL_PIN == SD_MISO_PIN) || (PWR_FAIL_PIN == TOUCH_INT_PIN) || \
+    (PWR_FAIL_PIN == I2S_AMP_EN_PIN) || (PWR_FAIL_PIN == I2S_BCLK_PIN) || (PWR_FAIL_PIN == I2S_LRCLK_PIN) || \
+    (PWR_FAIL_PIN == I2S_DOUT_PIN) || (PWR_FAIL_PIN == I2C_SDA_PIN) || (PWR_FAIL_PIN == I2C_SCL_PIN) || \
+    ((SD_CD_PIN >= 0) && (PWR_FAIL_PIN == SD_CD_PIN)))
+#error "ESP32-S3 PWR_FAIL_PIN conflicts with reserved system or peripheral pins"
 #endif
 
 #endif  // DESKFLOW_S3_HARDWARE_CONFIG_H

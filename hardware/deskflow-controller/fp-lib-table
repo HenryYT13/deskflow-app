@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "DeskFlow_Provisional")(type "KiCad")(uri "${KIPRJMOD}/DeskFlow_Provisional.pretty")(options "")(descr "Unverified breakout envelopes requiring physical measurement"))
+)

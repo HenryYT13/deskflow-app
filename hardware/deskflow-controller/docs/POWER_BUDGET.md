@@ -1,87 +1,44 @@
-# DeskFlow Custom Controller — Power Rail Architecture & Current Budget (Rev 2.0 Touch)
+# DeskFlow Controller Rev 2.1 — Updated Power Budget & Rail Constraints
 
-- **Power Sources:** Single-cell Li-Ion (`3.0–4.2 V` on `J_BATT`) & USB-C `VBUS` (`5.0 V` nominal)
-- **Charger & Power Path:** `BQ24072RGTR` (`U2`) + Hardware `LM393DR` (`U5`) USB-C CC Detector
-- **Regulators:** `TPS63020DSJR` (`3.300 V` Buck-Boost) & `TPS61088RHLR` (`5.074 V` Boost -> `+5V_BOOST`)
-- **5V Hold-Up & Power Mux:** `U10 TPS2553DBVR` (`160 mA` nom CC charger) + `2S` Balanced Supercaps (`2× VINATech VEC3R0335QG` -> `1.65 F @ 6.0 V, 210 mΩ`) + `U11 TPS2116DRLR` (`V_fall = 4.607 V`, `V_rise = 4.983 V`, `376 mV` hysteresis -> `+5V`)
-- **Output Current Limiters:** Dual `TPS2553DBVR` (`+5V_LED` @ `1.09 A` nom; `+5V_AUX` @ `0.51 A` nom + `C51 220 µF`)
-- **Detailed Hold-Up Analysis:** See [SUPERCAPACITOR_HOLDUP_DESIGN.md](SUPERCAPACITOR_HOLDUP_DESIGN.md)
+All values below are **[CALCULATED]** from component datasheets and schematic net assignments (`deskflow_s3.ino` firmware profile). None have been measured on fabricated Rev 2.1 hardware yet (**[NOT TESTED]**).
 
 ---
 
-## 1. Power Rail Tree (Before vs After 5V Hold-Up Revision)
+## 1. System Rail Partitioning
 
-```text
-J_USB (5V VBUS) ──► D2 TVS (SMAJ5.0A) ──► U2 BQ24072 IN (ILIM = 100mA -> 500mA / 1.41A)
-                                              │
-J_BATT (3.0–4.2V) ─► Q_REV (AO3401A) ─► F_BAT ──┼─► VBAT (<=494mA Charge / <=4A Discharge)
-                                              │
-                                              ▼
-                                            VSYS (3.0–4.4V Power-Path Bus)
-                                              │
-            ┌─────────────────────────────────┴────────────────────────────────────────┐
-            ▼                                                                          ▼
-   U3 TPS63020DSJR (3.300V)                                                   U4 TPS61088RHLR (5.074V)
-   [Enabled always on VSYS]                                                   [Enabled by PWR_3V3_PG -> +5V_BOOST]
-            │                                                                          │
-            ▼                                                          ┌───────────────┴───────────────┐
-          +3V3                                                         ▼                               ▼
-   - ESP32-S3 (U1)                                            U11 TPS2116DRLR VIN1            U10 TPS2553 (160mA CC)
-   - J_TFT & J_SD_SPI                                         (Priority Mux w/ 376mV hyst)     EN = PWR_3V3_PG
-   - J_TOUCH (3x TTP223-BA6 <0.1mA)                                    ▲                               │
-   - J_I2C, J_UART, VREF/PU                                            │ VIN2                          ▼
-                                                                       └────────────── V_SCAP (2x VEC3R0335QG + DZ1/DZ2)
-                                                                       │
-                                                                      +5V
-                                                       ┌───────────────┴───────────────┐
-                                                       ▼                               ▼
-                                               U8 TPS2553 (+5V_LED)            U9 TPS2553 (+5V_AUX)
-                                               EN = GPIO47 (LED_PWR_EN)        EN = PWR_3V3_PG
-                                               ILIM = R36 (22.0k -> 1.09A)     ILIM = R38 (47.0k -> 0.51A)
-                                               U7 + J_LED (24x WS2812B)        C51 (220uF) + J_I2S, J_BUZZER, J_EXP
-```
+1. **`+5V_IP5306` (`5.0–5.15 V` typ, `IP5306` `2.1 A` cont / `2.4 A` peak):**
+   - Feeds high-surge peripherals **directly without supercap buffering**: `J_LED` (`24× WS2812B`), `MOD_AUDIO` (`MAX98357A`), `MOD_BUCK1`, and `U_SC_LDO` (`1S2P` charger).
+2. **`+3V3_BUCK` (`3.30 V`, `MOD_BUCK1`):**
+   - Feeds `U_MUX` (`TPS2116DRLR` `VIN1`). Must be verified `>= 1.5 A` continuous @ `<= 40 mVpp` ripple (**`Mini-360` thermal limit `~1.0–1.5 A` must be bench-verified; prefer synchronous `>= 2 A` buck if continuous current exceeds `1.0 A`**).
+3. **`+3V3_SCAP` (`3.39 V`, `U_SC_BST` `TPS61023DRLR`):**
+   - Feeds `U_MUX` (`VIN2`) from `1S2P` `V_SCAP`. Supplies backup power automatically whenever `+5V_IP5306 < 4.08 V` (or `0 V`).
+4. **`+3V3_MCU` -> `+3V3_PERIPH` (`JP_SINGLE_BUCK 1-2` DEFAULT Single-Buck):**
+   - Powers `ESP32-S3-N16R8`, Active-LOW `J_BUZZER`, `3× MOD_TTP`, ST7789 `J_TFT`, `3.3 V` `MOD_SD`, and `J_EXP` on **one common backed-up domain**.
 
 ---
 
-## 2. Subsystem Current Budget Breakdown
+## 2. Current Draw & Power Breakdown
 
-### Rail 1: `+3V3` (`TPS63020DSJR`, Rated `>= 2.0 A` continuous across `3.0–4.4 V` `VSYS`)
-| Load | Typical (Active Idle) | Peak Burst | Notes |
-|---|---|---|---|
-| `ESP32-S3-WROOM-1` (Wi-Fi/BLE TX) | `~85 mA` | `~500–700 mA` | `C1 (22 µF) + C2 (10 µF) + C3 (100 nF)` at Pin 2 absorb RF TX spikes |
-| `ST7789` TFT + Backlight (`J_TFT`) | `~55 mA` | `~80 mA` | Includes SPI LCD + white LED backlight (`~40–60 mA`) |
-| `MicroSD` SPI Card (`J_SD_SPI`) | `~15 mA` | `~80–100 mA` | Flash write peak; decoupled by `C45 (100 nF)` |
-| `deskflow-touch-panel` (`3× TTP223-BA6`) | `< 0.01 mA` (`~5 µA` total idle) | `~0.1–0.2 mA` | Fast/slow mode touch scan + `3× 100 kΩ` pull-downs (`33 µA` per pressed key!) |
-| Pull-ups, I2C, `U5` bias | `< 5 mA` | `~15 mA` | Includes `10 kΩ / 4.7 kΩ` bus pull-ups & `U5 LM393` |
-| **Total `+3V3` Load** | **`~160 mA`** (`~0.53 W`) | **`~895 mA`** (`~2.95 W`) | `< 45%` of `TPS63020` `2 A+` output capability -> cool thermal operation |
-
-### Rail 2: `+5V_LED` (`TPS2553DBVR` `U8`, Hard-Limited at `1.09 A` Nominal, `~4.98 V` at `J_LED`)
-| Scenario | LED Load Current | Hardware Switch Status | Notes |
-|---|---|---|---|
-| LEDs Disabled (`GPIO47 = LOW`) | **`0.0 mA`** | `U8 OFF` | Zero quiescent LED strip draw (`24 × ~1 mA` WS2812B idle saved) |
-| DeskFlow Normal RGB UI (8–24 LEDs, firmware cap `<= 50%`) | `~120–550 mA` | Passing (`~95 mΩ` switch) | Normal UI animations |
-| 24 LEDs @ ~70–75% White | `~950 mA` | Nominal max operating point | Within `1.00–1.18 A` current-limit accuracy band |
-| Startup (`EN` rising) / Shorted Strip | Clamped `~1.09 A` | Current-limiting / `FAULT#` LOW | `C38 (220 µF) + C39 (22 µF)` soft-charge in `~1.11 ms` (`3.0 mJ`) without sagging `+5V` |
-
-### Rail 3: `+5V_AUX` (`TPS2553DBVR` `U9`, Hard-Limited at `0.51 A` Nominal + `220 µF` Audio Buffer `C51`)
-| Load | Typical | Peak | Notes |
-|---|---|---|---|
-| `MAX98357A` I2S Audio Amp (`J_I2S`) | `~15 mA` (idle/LOW `EN`: `~0 mA`) | `~350–450 mA` (audio peaks on 4 Ω / 8 Ω speaker) | High-crest-factor audio transients buffered by `C51 (220 µF)` + `C42 (22 µF)` |
-| Passive Buzzer (`J_BUZZER`) | `0 mA` | `~30–60 mA` | Short alert chimes |
-| Expansion (`J_EXP` Pin 3) | User-dependent | Strictly `<= 500 mA` total shared w/ audio | Protected by `U9` `0.51 A` (`R38 = 47.0 kΩ`) hardware clamp |
-| **Total `+5V_AUX` Limit** | **`~20 mA`** | **`<= 510 mA` Clamped** | Hardware isolation prevents audio/expansion faults from tripping `+5V_LED`; `2S` supercap bank holds `+5V` `1,407 ms @ 0.5 A` / `331 ms @ 1.2 A` to `4.50 V` |
+| Load / Rail Item | Idle (`mA`) | Typical (`mA`) | Peak Burst (`mA`) | Source Rail |
+|---|---|---|---|---|
+| **ESP32-S3-N16R8** (CPU + Wi-Fi TX `355 mA` max) | `~45 mA` | `~140 mA` | **`355–420 mA`** | `+3V3_MCU` |
+| **ST7789 240×320 TFT + Backlight** (`3.3 V`) | `~15 mA` | `~65 mA` | **`120 mA`** | `+3V3_PERIPH` |
+| **MicroSD Card** (`SD` SPI read/write bursts) | `< 1 mA` | `~20 mA` | **`100 mA`** | `+3V3_PERIPH` |
+| **3× TTP223 Touch + Buzzer (`+3V3_MCU`) + Pull-ups** | `~2 mA` | `~5 mA` | **`25 mA`** | `+3V3_MCU` |
+| **Subtotal `3.3 V` Backed-Up Domain** | **`~62 mA`** | **`~230 mA`** | **`595 mA`** (Shed Target `<120 mA`) | `+3V3_MCU/PERIPH` |
+| **24× WS2812B LED Ring (`J_LED`)** *(FW `<=60%` req.)* | `~24 mA` | `~250 mA` | **`850–1,440 mA`** *(Clamp in FW!)* | `+5V_IP5306` |
+| **MAX98357A (`MOD_AUDIO`)** (`4 Ω 3 W` chime) | `< 1 mA` | `~180 mA` | **`650–800 mA`** | `+5V_IP5306` |
+| **1S2P Charger (`U_SC_LDO`)** (`66 Ω` limit + `5k` bleed) | `~0.6 mA` | `~5–20 mA` | **`42 mA`** (`0 V` bank) | `+5V_IP5306` |
+| **Estimated `+5V_IP5306` Load** (`MOD_BUCK1` @ ~88% eff) | **`~75 mA`** | **`~610 mA`** | **`~1.85–2.1 A`** *(w/ FW cap)* | `IP5306 VOUT` |
 
 ---
 
-## 3. Worst-Case Primary Input (`VSYS` / `VBAT`) Current Check
+## 3. Critical Bottleneck Warnings [CALCULATED]
 
-Assuming a `3.2 V` nearly-discharged battery (`VSYS = 3.20 V`) with `~88%` conversion efficiency on `TPS63020` and `TPS61088`:
-- **Active Typical (Wi-Fi Idle + TFT + 350 mA LEDs):**
-  - `P_OUT ≈ 0.53 W (+3V3) + 1.75 W (+5V_LED) + 0.10 W (+5V_AUX) ≈ 2.38 W`
-  - `I_BAT ≈ 2.38 W / (3.20 V × 0.88) ≈ 0.85 A` -> ~2.5–3 hours active runtime on `2500 mAh` cell.
-- **Simultaneous Worst-Case Continuous Load (Wi-Fi Peak `0.85 A` @ `3.3 V` + LED Clamped `1.00 A` @ `5 V` + Aux `0.30 A` @ `5 V`):**
-  - `P_OUT_MAX ≈ 2.81 W + 5.00 W + 1.50 W ≈ 9.31 W`
-  - `I_BAT_MAX @ 3.2 V ≈ 9.31 W / (3.20 V × 0.86) ≈ 3.38 A`
-  - Protected cleanly: `< 4 A` `F_BAT` fuse, `Q_REV` (`5.7 A` rated `AO3401A`), `L2` (`12 A` `I_sat`, `TPS61088` `5.95 A` typ / `4.65 A` min switch limit).
-- **USB Charging Envelope:**
-  - USB-C `1.5 A / 3.0 A` adapter (`1.41 A` `BQ24072` `ILIM`) powers `VSYS` loads directly and allocates spare current (up to `494 mA`) to charge; DPPM throttles charge current smoothly before supplementing from the cell during simultaneous maximum peaks.
+1. **`IP5306` (`2.1 A` cont / `2.4 A` peak) & Battery `JST-PH` (`2.0 A`) Limit:**
+   - Simultaneous `100%` all-white WS2812B (`~1.44 A`), `MAX98357A` max chime (`~0.8 A`), AND `Wi-Fi TX + TFT + SD` (`~0.45 A` on `5 V`) reaches **`~2.69 A`**, exceeding `IP5306` (`2.4 A` peak) and pulling `~3.8–4.0 A` from the Li-ion battery (at `3.5 V` / `88%` eff) — far above **`JST-PH` (`2.0 A`)** and `RXEF250` hold ratings (`1.80–2.03 A @ 40–50°C`)!
+   - **Mandatory Firmware Mitigation:** Enforce WS2812B global brightness ceiling (`<= 60–70%` white, `<= 0.85 A`), duck/pause LEDs during chime playback, OR require external USB-C `5 V >= 2.5 A` while also evaluating **`JST-XH` (`3.0 A`)** for `J_BATT` before PCB freeze.
+2. **`IP5306` 32 s Light-Load Shutoff (`45–50 mA`):**
+   - Typical `3.3 V` active idle (`~62–230 mA`) keeps `IP5306` awake (`~75–180 mA` on `5 V`), **unless** deep-sleep is added without wake pulses. Any accidental `IP5306` light-load shutoff is safely caught by `1S2P` `~57–83 s` idle hold-up (`PWR_FAIL_N` triggers graceful save).
+3. **`Mini-360` (`MOD_BUCK1`) Thermal Ceiling:**
+   - Non-heatsinked `Mini-360` (`MP2307`) modules typically tolerate **`~1.0–1.5 A`** continuously. At `230–595 mA` (`3.3 V`), it remains comfortably within thermal limits (`< 0.6 A`).

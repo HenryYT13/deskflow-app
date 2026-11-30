@@ -1,82 +1,49 @@
-# DeskFlow Rev 2.0 — 5V Supercapacitor Hold-Up & Power Mux Architecture
+# DeskFlow Controller Rev 2.1 — 1S2P Supercapacitor Hold-Up Design
 
-- **Affected Schematic:** [05_POWER_5V.kicad_sch](../05_POWER_5V.kicad_sch), [06_LED_POWER_DATA.kicad_sch](../06_LED_POWER_DATA.kicad_sch), [08_DEBUG_EXPANSION.kicad_sch](../08_DEBUG_EXPANSION.kicad_sch)
-- **Affected Board:** [deskflow-controller-main.kicad_pcb](../deskflow-controller-main.kicad_pcb) (`108.0 × 86.0 mm`)
-
----
-
-## 1. Honest Engineering Scope: Why 5 V Hold-Up Matters (3.3 V vs 5 V Distinction)
-
-Before adding capacitance, we audited which DeskFlow subsystems actually run on `+3V3` versus `+5V`:
-- **`+3V3` (`U3 TPS63020DSJR`, buffered directly by `VSYS` / `BQ24072`):** Powers `ESP32-S3-WROOM-1` (`U1`), `ST7789` TFT (`J_TFT`), MicroSD (`J_SD_SPI`), and `deskflow-touch-panel` (`J_TOUCH`). A single-cell Li-Ion (`3.0–4.2 V`) already holds `VSYS` & `+3V3` alive seamlessly when USB-C is unplugged or sags.
-- **`+5V` (`U4 TPS61088RHLR` -> `U11` -> `U8`/`U9`):** Powers **24× WS2812B LEDs** (`+5V_LED` via `U8`), **`MAX98357A` I2S Class-D audio** (`+5V_AUX` via `U9`), **passive buzzer** (`J_BUZZER`), and **`J_EXP` Pin 3** (`+5V_AUX`). Without a hold-up buffer, sudden `TPS61088` shutoff, `VSYS` deep sag, or `MAX98357A` + `24× WS2812B` dynamic peaks collapse `+5V`, causing brownout audio distortion, LED glitching, and abrupt shutdown before graceful power-down signaling completes.
+**Topology:** **1S2P Parallel Bank** — Two `3.3 F / 3.0 V` Eaton `TV0820-3R0335-R` supercapacitors connected strictly in **parallel** (`SC1 // SC2`)  
+**Nominal Bank Specs:** `C_nom = 6.6 F`, `C_tol(-10%) = 5.94 F`, conservative End-of-Life (`0.8× C_nom`) = `5.28 F` | `ESR_nom ~ 42.5 mΩ`, EOL (`2×`) = `85.0 mΩ`  
+**Mandatory Rule:** **ZERO** series cell-balancing resistors or series balancing Zeners (both cells share the exact same `V_SCAP` node).
 
 ---
 
-## 2. Circuit Architecture & Loop-Compensation Isolation
+## 1. Stage-by-Stage Hold-Up Circuit (`04_SUPERCAP_BACKUP.kicad_sch`)
 
-Connecting a multi-farad supercapacitor directly across the `TPS61088` boost output would severely degrade phase margin, overload startup soft-start, and trigger boost short-circuit foldback. Therefore, the revised architecture inserts three strict stages:
+1. **Current- & Voltage-Limited Charger:**
+   - `U_SC_LDO` (`XC6206P332MR`, `C5446` Basic, `3.30 V ± 2%` = `3.234–3.366 V`) powered from `+5V_IP5306` (`C_SCL1`/`C_SCL2` `1 µF`).
+   - `D_SC_CHG` (`1N4148WS`, `C2128` Basic): prevents `V_SCAP` from back-feeding into `U_SC_LDO` (`I_rev <= 0.1 µA` typ @ `25°C`, higher at elevated temp).
+   - `R_SC_CHG1 + R_SC_CHG2 + R_SC_CHG3` (`3 × 22 Ω 1% 0603` = `66.0 Ω` series, `C23345` Basic).
+   - `R_SC_BLEED1 // R_SC_BLEED2` (`2 × 10 kΩ 1%` = `5.0 kΩ`, `C25804` Basic): draws `~540 µA` continuous bleed so `D_SC_CHG` carries forward bias `Vf ~ 0.48–0.57 V` (`25–70°C`), pinning steady-state bank voltage to **`~2.69 V` (`25°C`) / `<= 2.88 V` (`70°C` +2% LDO)**. Note: If enclosure ambient exceeds **`65°C`**, Eaton `TV0820-3R0335-R` requires derating to **`2.5 V`** max; keep internal enclosure thermal rise controlled (`< 65°C`)!
+   - `DZ_OVP` (`BZT52C2V7`, `C10682` Basic): secondary OVP clamp (tolerance note: `BZT52C2V7` Zener knee `2.5–2.9 V` at `5 mA` conducts `µA` near `2.75–2.85 V`, providing mild soft-clamping margin without blowing `66 Ω` resistors).
 
-```text
-U4 TPS61088 (5.074V) ──► +5V_BOOST (C30-C33 low-ESR ceramics only; loop stability preserved)
-                              │
-              ┌───────────────┴───────────────┐
-              ▼                               ▼
-     U11 TPS2116DRLR VIN1            U10 TPS2553DBVR IN
-     (PR1: R55=39k, R56=10k,         (EN = PWR_3V3_PG, R54=150k -> 160mA nom CC charge,
-      R62=470k, R57=10k pullup)       true reverse-current blocking)
-              │                               │
-              │                               ▼
-              │                            V_SCAP (5.059V max)
-              │                      ┌────────┴────────┐
-              │                      ▼                 ▼
-              │                 SC1 (3.3F/3V)    R60 (22k) // DZ1 (BZT52C2V7WS)
-              │                      │                 │
-              │                 V_SC_MID ◄──── TP_SC_MID
-              │                      │                 │
-              │                 SC2 (3.3F/3V)    R61 (22k) // DZ2 (BZT52C2V7WS)
-              │                      ▼                 ▼
-              │                     GND               GND
-              │                               │
-              └──────────► U11 VIN2 ◄─────────┘
-                              │
-                              ▼
-                            +5V (C53 22µF) ──► U8 (+5V_LED 1.09A) & U9 (+5V_AUX 0.51A + C51 220µF)
-```
+2. **Calculated Charge Characteristics [CALCULATED]:**
+   - **0 V Shorted-Bank Inrush Peak:** `(3.366 V - 0.62 V) / 65.34 Ω = 42.03 mA` (`39.09 mA` nominal @ `25°C`).
+   - **Peak Resistor Dissipation:** `I² × 22 Ω = 38.47 mW` worst case per `0603` resistor (`38.5%` of `100 mW @ 70°C` rating — well within continuous thermal margin).
+   - **Charge Time Constant (`τ = R × C`):** `τ_nom = 66 Ω × 6.6 F = 435.6 s` (`7.26 min`). Time to `~95%` (`3τ`): **`21.8 min`** nominal (`19.4–28.6 min` over tolerances).
 
-1. **Isolated Boost Output (`+5V_BOOST`):** Sees **only** `C30–C33` (`3× 22 µF + 100 nF`), plus high-impedance mux sense (`R55`) and `U10` input (`C47 100 nF`). `TPS61088` compensation (`R34 = 15 kΩ`, `C34 = 6.8 nF`, `C35 = 68 pF`) remains unmodified and fast.
-2. **Current-Limited Reverse-Blocking Charger (`U10 TPS2553DBVR`):**
-   - `R54 = 150 kΩ` (`ILIM`) limits charging current into the discharged supercapacitor bank to **`~160 mA` nominal**, well within `BQ24072` `VSYS` USB-C headroom (`~18 s/V` controlled linear precharge; full `0 -> 5.059 V` charge in `~52 s`, or fast top-up during normal use).
-   - `EN` is gated by `PWR_3V3_PG` (`R58 = 100 kΩ` pull-down) so supercaps never draw current before `3.3 V` finishes sequencing; `FAULT#` pulls up via `R59 (10 kΩ)`.
-   - Provides **true reverse blocking** from `V_SCAP` back to `+5V_BOOST` when `U4` shuts down.
-3. **2S Balanced Low-ESR Supercapacitor Bank (`SC1, SC2`):**
-   - **Selected Cell:** `2 × VINATech VEC3R0335QG` (`3.3 F, 3.0 VDC, -10%/+30%`, `LCSC C132757`, `70 mΩ` AC / **`105 mΩ` DC ESR**, `Ø8.0 × 20.0 mm`, `3.5 mm` pitch).
-   - **Series Bank Specs:** **`1.65 F` nominal** (`1.41 F` worst-case `-15%`), **`6.0 V` rating**, **`210 mΩ` total DC ESR**.
-   - **Balancing & Overvoltage Clamp:** Matched `22 kΩ 1%` resistor ladder (`R60, R61`, `115 µA` balance bleed -> `~1.16 mW` total static loss) forces steady-state midpoint symmetry at `~2.53 V/cell`, backed by `BZT52C2V7WS` (`DZ1, DZ2`, `2.7 V` Zeners, `SOD-323`) clamping cell mismatch strictly **`<= 2.75 V/cell`** (`< 3.0 V` rated max). Accessible via `TP_SCAP` and `TP_SC_MID`.
-   - **Mechanical Layout:** Laid horizontally (`CP_Radial_D8.0mm_P3.50mm_Horizontal`) along the bottom front edge of the `108.0 × 86.0 mm` Main PCB -> **`8.50 mm` max Z height**, lower than the `11.00 mm` modular `2.54 mm` pin headers.
-4. **Seamless Priority Power Mux (`U11 TPS2116DRLR`, `LCSC C3235557`, `SOT-583`):**
-   - **Specs:** `2.5 A` switch, `37 mΩ` typ / `55 mΩ` max `Ron`, fast priority switchover (`~2.3 mV/µs`), ideal-diode zero-reverse-current protection.
-   - **Hysteresis Priority Divider (`VREF = 1.00 V` on `PR1`, `MODE` = LOW via internal `VREF` comparison):**
-     - `R55 = 39.0 kΩ`, `R56 = 10.0 kΩ`, `R62 = 470.0 kΩ` (`ST` feedback), `R57 = 10 kΩ` pull-up (`ST` open-drain).
-     - Verified switching thresholds (`+5V_BOOST` = `VIN1` vs `V_SCAP` = `VIN2`):
-       - **Fallover (`VIN1 -> VIN2`):** **`V_fall = 4.607 V`** (immediately switches `+5V` onto `V_SCAP` before downstream devices brown out).
-       - **Recovery (`VIN2 -> VIN1`):** **`V_rise = 4.983 V`** (**`376 mV` hysteresis** eliminates switchover chatter under load!).
-5. **Audio Rail Transient Buffer (`C51`):** Added `220 µF 16V` electrolytic (`LCSC C2887273`) locally on `+5V_AUX` beside `J_I2S` (`MAX98357A`) to supply Class-D bass/speech crest transients without triggering `U9` `0.51 A` current-limit foldback.
+3. **Step-Up Boost Stage (`U_SC_BST`):**
+   - `TPS61023DRLR` (`C919459` Extended, `SOT-563`) + `L_SCAP` (`SWPA4030S1R0NT` `1.0 µH / 4.15 A / 5.7 A I_sat`, `C42193` Extended) + `2× 22 µF 25 V` (`C45783` Basic).
+   - Feedback (`V_REF = 0.595 V ± 2%`): `R_BST_TOP = 470 kΩ 1%` (`C2907171`), `R_BST_BOT = 100 kΩ 1%` (`C25803`) -> **`+3V3_SCAP = 3.391 V` nom** (`3.269–3.517 V`).
+   - Boost remains enabled (`EN = V_SCAP >= 1.8 V` startup; once running, operates down to `~0.7–1.2 V` depending on load current). Idle `I_Q ~ 20 µA` (`+ ~6 µA` feedback divider = `< 30 µA`, easily covered by charger).
+   - **Inductor Ripple (`1.8 V -> 3.39 V @ 1 MHz, 1.0 µH`):** `ΔI_L = 0.84 A_pp` (peak switch current stays well inside `3.7 A` typ valley limit for `<= 600 mA` `3.3 V` loads while `V_SCAP >= 1.3 V`).
+
+4. **Priority Mux & Early-Warning Switchover (`U_MUX`):**
+   - `TPS2116DRLR` (`C3235557` Extended): `VIN1 = +3V3_BUCK` (`3.30 V`), `VIN2 = +3V3_SCAP` (`3.39 V`), `MODE = +5V_IP5306`.
+   - `PR1` (`33 kΩ / 10 kΩ // 330 kΩ` to `~ST`):
+     - **Falling switchover (`+3V3_BUCK -> +3V3_SCAP`):** `4.08 V` typ (`3.73–4.43 V` across `V_REF` `0.92–1.08 V`). Occurs **before** `MOD_BUCK1` drops out, asserting **`~ST = LOW` (`PWR_FAIL_N` on `GPIO38`)**.
+     - **Rising recovery:** `4.40 V` typ (`~323 mV` hysteresis).
+   - **Switchover Droop (`t_SW ~ 8 µs`):** Over `C_BK1 (220 µF) + C_BK2 (22 µF)` (`>= 186 µF` worst case w/ tolerances & DC bias) at `595 mA` max load: **`ΔV = 25.6 mV`**.
 
 ---
 
-## 3. Hold-Up Candidate Tradeoff & Calculated Performance
+## 2. Theoretical Hold-Up Performance (`1S2P`, `TPS61023 -> 3.39 V`) [CALCULATED]
 
-Model: Initial voltage `V0 = 5.059 V` (after `U10` drop at full charge equilibrium), series resistance `R_total = R_ESR + R_mux(max) = 210 mΩ + 55 mΩ = 265 mΩ` (`I * R_total` instant ohmic drop upon switchover plus linear `I * t / C` decay).
+Total stored energy: **`24.06 J`** nominal (`2.70 V, 6.6 F`) | **`17.17 J`** worst-case EOL (`2.55 V, 5.28 F`).
 
-| Candidate Topology | `C_eff` | Total DC `ESR` | `dV_esr` @ `1.2 A` | Hold-Up to `4.50 V` (`0.50 A`) | Hold-Up to `4.50 V` (`1.20 A`) | Engineering Verdict |
-|---|---|---|---|---|---|---|
-| Coin Supercap (`0.47 F / 5.5 V`) | `0.47 F` | `25 Ω` typ | `30.1 V` (**instant collapse**) | **`0 ms`** | **`0 ms`** | Unusable: ESR exceeds load budget by ~100× |
-| Eaton `PHV-5R4V474` (`0.47 F / 5.4 V`) | `0.47 F` | `300 mΩ` | `0.426 V` | `359 ms` | `52 ms` | Marginal under `1.2 A` burst |
-| Eaton `PHV-5R4V155` (`1.5 F / 5.4 V`) | `1.50 F` | `160 mΩ` | `0.258 V` | `1,355 ms` | `376 ms` | Good, higher single-module cost/tall form factor |
-| **Selected: 2× `VEC3R0335QG` (2S)** | **`1.65 F` nom** (`1.41 F` min) | **`210 mΩ`** | **`0.318 V`** (incl. mux) | **`1,407 ms` nom** (`1,203 ms` WC) | **`331 ms` nom** (`283 ms` WC) | **Optimal: high hold-up, `8.5 mm` horizontal profile, `6.0 V` margin, `LCSC C132757`** |
+| Scenario | `+3V3_MCU/PERIPH` Load (`3.39 V`) | Nominal (`6.6 F, 2.70 V, 42.5 mΩ`) | Worst-Case EOL (`5.28 F, 2.55 V, 85 mΩ`) | Limiting Factor |
+|---|---|---|---|---|
+| **A: Full Burst** | `595 mA` (`2.02 W`: Wi-Fi TX + TFT + SD) | **`7.64 s`** (`I_in<=2.1A`) / `8.27 s` (`0.97 V`) | **`4.82 s`** (`V_end=1.23 V`) / `5.37 s` (`0.92 V`) | TPS61023 low-`V_IN` current limit (`1.0–1.25 V`) |
+| **B: Ultra-Low Idle** | `65 mA` (`0.22 W`: Wi-Fi/TFT/SD OFF) | **`82.70 s`** (`V_end = 0.70 V`) | **`57.41 s`** (`V_end = 0.70 V`) | TPS61023 UVLO (`~0.7 V`) |
+| **C: Planned Shed** | `120 mA` (`0.41 W`: GPIO38 shed + NVS/SD close) | **`45.67 s`** (`V_end = 0.70 V`) | **`31.45 s`** (`V_end = 0.70 V`) | TPS61023 UVLO (`~0.7 V`) |
+| **D: Current FW Avg** | `230 mA` (`0.78 W`: unmodified sketch avg) | **`23.53 s`** (`V_end = 0.70 V`) | **`15.94 s`** (`V_end = 0.70 V`) | TPS61023 UVLO (`~0.7 V`) |
 
-**Selected 2S Bank (`2 × VINATech VEC3R0335QG`) Extended Operating Matrix:**
-- `@ 0.50 A` (Wi-Fi/TFT standby + ~15% LEDs + aux): **`1,407 ms` nom** (`1,203 ms` worst-case) to `4.50 V`.
-- `@ 0.85 A` (normal DeskFlow RGB + moderate audio): **`648 ms` nom** (`554 ms` worst-case) to `4.50 V`.
-- `@ 1.20 A` (heavy WS2812B + audio burst): **`331 ms` nom** (`283 ms` worst-case) to `4.50 V`; **`1,019 ms` nom** (`871 ms` worst-case) down to `4.00 V` minimum `WS2812B` operating threshold (`U7` `SN74AHCT1G125` + `MAX98357A` continue cleanly down to `2.5–4.5 V`).
+> **Warning:** Unmodified `deskflow_s3.ino` still does **not** monitor `PWR_FAIL_PIN` (`GPIO38`). Implementing ISR/polling shed to `< 120 mA` expands worst-case EOL survival from `~4.8 s` burst to `~31.4 s`, providing massive margin for `SD.end()` flush and `Preferences` (`NVS`) state save plus `IP5306` plug/unplug (`1–50 ms`) and light-load (`32 s`) riding.
