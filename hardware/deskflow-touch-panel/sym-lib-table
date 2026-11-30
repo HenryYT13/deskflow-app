@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "DeskFlowTouch")(type "KiCad")(uri "${KIPRJMOD}/libs/DeskFlowTouch.kicad_sym")(options "")(descr "DeskFlow Touch Panel Symbols"))
+)

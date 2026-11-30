@@ -33,6 +33,9 @@
 | [`linux/`](linux/) | Python 3 + GTK4 + Libadwaita desktop client, unit/integration tests, `.deb`/`.rpm`/`AppImage`/`.tar.gz` packager. |
 | [`macos/`](macos/) | Swift 5.9 + SwiftUI macOS 13+ app, MenuBarExtra, DMG/ZIP packager & bundle verifier. |
 | [`firmware-esp32/khkt/`](firmware-esp32/khkt/) | Arduino C++ firmware for ESP32-WROOM-32 station (`khkt.ino` + modular headers/cpp). |
+| [`firmware-esp32/deskflow_s3/`](firmware-esp32/deskflow_s3/) | ESP32-S3-WROOM-1-N16R8 station firmware (`s3_hardware_config.h`, `DESKFLOW_TOUCH_PANEL_TTP223` option). |
+| [`hardware/deskflow-controller/`](hardware/deskflow-controller/) | Rev 2.0 custom ESP32-S3 Main Controller KiCad 8 project (9 schematics, 2-layer `100×72 mm` PCB, JLCPCB Gerbers/BOM/CPL, docs). |
+| [`hardware/deskflow-touch-panel/`](hardware/deskflow-touch-panel/) | Rev 2.0 Capacitive Touch Panel KiCad 8 project (`3× TTP223-BA6`, 2-layer `84×33 mm` PCB, `1–2 mm` ABS/PC thru-plastic). |
 | [`.github/workflows/release.yml`](.github/workflows/release.yml) | Tag-triggered (`v*`) & manual CI releasing Android APK, Linux packages, Windows EXE/ZIP, macOS DMG/ZIP, ESP32 BIN/ELF. |
 
 ---
@@ -210,6 +213,7 @@ flowchart LR
 - **Power & Boot:** Disables brownout detector (`WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0)`) to avoid voltage-dip resets; Wi-Fi sleep disabled (`WiFi.setSleep(false)`), TX power `17dBm`.
 - **Connectivity:** Simultaneous `WIFI_AP_STA` — open SoftAP `"DeskFlow-Station"` (`192.168.4.1`) + multi-network STA auto-connect by strongest RSSI (stored in NVS `wifi_array`).
 - **Display Views:** 18 views in `VIEW_MENU_ITEMS` (long `PREV` opens View Selector; long `PLAY` cycles a subset of 11 views; long `NEXT` opens 13-item Hardware Settings menu).
+- **ESP32-S3 & Custom Dual-PCB Hardware (`firmware-esp32/deskflow_s3/`, `hardware/`):** `ESP32-S3-WROOM-1-N16R8` (`IO35/36/37` reserved for Octal PSRAM, `IO19/20` native USB, `GPIO42` Touch INT, `GPIO38` on expansion header only). Custom Main Controller PCB (`100.0 × 72.0 mm`, `BQ24072` + `TPS63020` + `TPS61088` + dual `TPS2553`) pairs over locking 5-pin JST GH `SM05B-GHS-TB` (`J_TOUCH` <-> `JT1`) with `deskflow-touch-panel` (`84.0 × 33.0 mm`, `3× TTP223-BA6` Active-HIGH `GPIO4/5/6` supported via `DESKFLOW_TOUCH_PANEL_TTP223 = 1`).
 
 ---
 

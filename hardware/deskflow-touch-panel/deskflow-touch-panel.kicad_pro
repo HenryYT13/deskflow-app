@@ -1,0 +1,28 @@
+{
+  "board": {
+    "design_settings": {
+      "defaults": {
+        "board_thickness": 1.0
+      },
+      "rules": {}
+    }
+  },
+  "meta": {
+    "filename": "deskflow-touch-panel.kicad_pro",
+    "version": 1
+  },
+  "net_settings": {
+    "classes": [
+      {
+        "name": "Default",
+        "clearance": 0.2,
+        "track_width": 0.25
+      }
+    ]
+  },
+  "schematic": {
+    "meta": {
+      "version": 1
+    }
+  }
+}

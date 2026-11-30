@@ -1,0 +1,75 @@
+{
+  "board": {
+    "design_settings": {
+      "defaults": {
+        "board_thickness": 1.6
+      },
+      "rules": {}
+    }
+  },
+  "meta": {
+    "filename": "deskflow-controller.kicad_pro",
+    "version": 1
+  },
+  "net_settings": {
+    "classes": [
+      {
+        "name": "Default",
+        "clearance": 0.2,
+        "track_width": 0.25
+      },
+      {
+        "name": "POWER_HIGH_I",
+        "clearance": 0.25,
+        "track_width": 2.5
+      },
+      {
+        "name": "USB_DIFF",
+        "clearance": 0.2,
+        "track_width": 0.35
+      }
+    ]
+  },
+  "schematic": {
+    "meta": {
+      "version": 1
+    },
+    "drawing": {
+      "default_line_thickness": 6.0
+    }
+  },
+  "sheets": [
+    [
+      "17877e83-5cea-5f3d-93c0-6c5c73dec33e",
+      "01_MCU.kicad_sch"
+    ],
+    [
+      "85d27aed-b2c6-5b13-85b9-59dec5a0fe56",
+      "02_USB_C.kicad_sch"
+    ],
+    [
+      "c7ff3f3d-7799-501e-bbf7-c7ea0803e240",
+      "03_BATTERY_CHARGER.kicad_sch"
+    ],
+    [
+      "4b628949-09ac-5470-84e1-b7617ddbc4db",
+      "04_POWER_3V3.kicad_sch"
+    ],
+    [
+      "647389b3-6c92-5ca0-89d0-a23116b74d66",
+      "05_POWER_5V.kicad_sch"
+    ],
+    [
+      "b5648ab2-0a23-596f-b0c9-363992e6f707",
+      "06_LED_POWER_DATA.kicad_sch"
+    ],
+    [
+      "408071e5-f574-5d93-aa5b-492656d7eee0",
+      "07_PERIPHERALS.kicad_sch"
+    ],
+    [
+      "bb83a576-0a69-5a13-95fa-1018db418782",
+      "08_DEBUG_EXPANSION.kicad_sch"
+    ]
+  ]
+}

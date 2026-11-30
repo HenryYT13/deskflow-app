@@ -1,0 +1,20 @@
+Designator,Val,Package,Mid X,Mid Y,Rotation,Layer
+JT1,JST_GH_5P_TOUCH,JST_GH_SM05B-GHS-TB_1x05-1MP_P1.25mm_Horizontal,42.000mm,3.000mm,180.0,bottom
+CT7,10uF 16V,C_0805_2012Metric,33.500mm,4.000mm,90.0,bottom
+U_TOUCH1,TTP223-BA6,SOT-23-6,19.000mm,7.800mm,0.0,bottom
+RT1,220R 1%,R_0603_1608Metric,14.200mm,9.800mm,0.0,bottom
+CT1,100nF 16V,C_0603_1608Metric,23.800mm,9.800mm,0.0,bottom
+RT4,100R 1%,R_0603_1608Metric,23.800mm,5.800mm,0.0,bottom
+TP_PREV,TOUCH_PREV,TestPoint_Pad_D1.5mm,28.000mm,7.800mm,0.0,bottom
+U_TOUCH2,TTP223-BA6,SOT-23-6,54.000mm,8.200mm,0.0,bottom
+RT2,220R 1%,R_0603_1608Metric,49.200mm,10.200mm,0.0,bottom
+CT2,100nF 16V,C_0603_1608Metric,58.800mm,10.200mm,0.0,bottom
+RT5,100R 1%,R_0603_1608Metric,58.800mm,6.200mm,0.0,bottom
+TP_PLAY,TOUCH_PLAY,TestPoint_Pad_D1.5mm,63.000mm,8.200mm,0.0,bottom
+U_TOUCH3,TTP223-BA6,SOT-23-6,71.000mm,7.800mm,0.0,bottom
+RT3,220R 1%,R_0603_1608Metric,66.200mm,9.800mm,0.0,bottom
+CT3,100nF 16V,C_0603_1608Metric,75.800mm,9.800mm,0.0,bottom
+RT6,100R 1%,R_0603_1608Metric,75.800mm,5.800mm,0.0,bottom
+TP_NEXT,TOUCH_NEXT,TestPoint_Pad_D1.5mm,80.000mm,7.800mm,0.0,bottom
+TP_3V3,+3V3,TestPoint_Pad_D1.5mm,8.500mm,9.000mm,0.0,bottom
+TP_GND,GND,TestPoint_Pad_D1.5mm,8.500mm,4.500mm,0.0,bottom

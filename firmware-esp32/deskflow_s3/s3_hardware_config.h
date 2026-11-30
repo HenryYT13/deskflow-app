@@ -76,7 +76,14 @@
 #define PIN_BATTERY 1  // ADC1_CH0 (GPIO1-GPIO10 are Wi-Fi-safe ADC1 channels)
 #endif
 
-// --- User Tactile Inputs (INPUT_PULLUP, Active LOW) ---
+// --- User Controls: Mechanical Tactile Buttons (DevKit) vs TTP223 Touch Panel (Custom PCB) ---
+// GPIO4/5/6 are preserved cleanly across both hardware targets.
+// Set DESKFLOW_TOUCH_PANEL_TTP223 to 1 for the DeskFlow Custom PCB + TTP223 touch board
+// (momentary Active-HIGH output, AHLB=0, TOG=0, 100k external pull-down on Main PCB).
+#ifndef DESKFLOW_TOUCH_PANEL_TTP223
+#define DESKFLOW_TOUCH_PANEL_TTP223 0
+#endif
+
 #ifndef BTN_PLAY
 #define BTN_PLAY 4
 #endif
@@ -86,6 +93,11 @@
 #ifndef BTN_PREV
 #define BTN_PREV 6
 #endif
+
+// Canonical Touch Panel Signal Aliases (matching J_TOUCH / deskflow-touch-panel)
+#define TOUCH_PLAY BTN_PLAY
+#define TOUCH_NEXT BTN_NEXT
+#define TOUCH_PREV BTN_PREV
 
 // --- RGB LED Ring (24x WS2812B via RMT) & Piezo Buzzer ---
 #ifndef LED_PIN

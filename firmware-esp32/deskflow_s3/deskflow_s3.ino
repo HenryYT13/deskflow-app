@@ -4865,9 +4865,16 @@ void handleHardwareButtons() {
   if (millis() - lastDebounceTime < 30) return;
   lastDebounceTime = millis();
 
+#if DESKFLOW_TOUCH_PANEL_TTP223
+  // TTP223 outputs CMOS Active-HIGH when touched (LOW when released); Main PCB has 100k pull-downs.
+  bool curPlay = (digitalRead(BTN_PLAY) == HIGH) ? LOW : HIGH;
+  bool curNext = (digitalRead(BTN_NEXT) == HIGH) ? LOW : HIGH;
+  bool curPrev = (digitalRead(BTN_PREV) == HIGH) ? LOW : HIGH;
+#else
   bool curPlay = digitalRead(BTN_PLAY);
   bool curNext = digitalRead(BTN_NEXT);
   bool curPrev = digitalRead(BTN_PREV);
+#endif
 
   // Quick physical acknowledge for Anti-Oversleep Wakeup Check
   if (isWakeupCheckActive && (curPlay == LOW || curNext == LOW || curPrev == LOW)) {
@@ -5124,9 +5131,15 @@ void setup() {
   strip.clear();
   strip.show();
 
+#if DESKFLOW_TOUCH_PANEL_TTP223
+  pinMode(BTN_PLAY, INPUT_PULLDOWN);
+  pinMode(BTN_NEXT, INPUT_PULLDOWN);
+  pinMode(BTN_PREV, INPUT_PULLDOWN);
+#else
   pinMode(BTN_PLAY, INPUT_PULLUP);
   pinMode(BTN_NEXT, INPUT_PULLUP);
   pinMode(BTN_PREV, INPUT_PULLUP);
+#endif
 
   pinMode(TFT_RST, OUTPUT);
   digitalWrite(TFT_RST, HIGH);
