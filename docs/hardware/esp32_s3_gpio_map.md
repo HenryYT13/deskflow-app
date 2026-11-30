@@ -27,7 +27,7 @@
 | **GPIO17** | `BUZZER_PIN` | Piezo / Active Buzzer | Output | PWM/tone capable, non-strapping. |
 | **GPIO18** | `I2S_AMP_EN_PIN` | MAX98357A `SD_MODE` Enable | Output | Active HIGH; add `100 kΩ` pull-down to GND for pop-free reset hold-off. |
 | **GPIO21** | `I2S_BCLK_PIN` | MAX98357A I2S `BCLK` | Output | GPIO Matrix routed (`I2S_NUM_0`), zero reset glitch. |
-| **GPIO38** | — *(Reserved)* | DevKitC-1 v1.1 Onboard RGB LED (`WS2812`) | — | Guarded unused by `#error` (`DF_S3_IS_DEVKIT_RGB_V1_1`) to prevent conflicts with `v1.1` onboard RGB LED. |
+| **GPIO38** | — *(DevKit Reserved)* / `PWR_FAIL_PIN` *(Rev 2.1 PCB)* | DevKitC-1 v1.1 Onboard RGB / Power-Loss Flag (`~ST`) | Input (Rev 2.1) | Guarded unused (`DF_S3_IS_DEVKIT_RGB_V1_1`) on stock DevKitC-1 v1.1; when `DESKFLOW_CUSTOM_PCB_REV2_1=1`, assigned to `PWR_FAIL_PIN` (`TPS2116 ST` active-LOW open-drain w/ `10 kΩ` pull-up to `+3V3_MCU`). |
 | **GPIO40** | `I2S_LRCLK_PIN` | MAX98357A I2S `LRC` (`WS`) | Output | GPIO Matrix routed (`I2S_NUM_0`). |
 | **GPIO41** | `I2S_DOUT_PIN` | MAX98357A I2S `DIN` (`DATA`) | Output | GPIO Matrix routed (`I2S_NUM_0`). |
 | **GPIO42** | `TOUCH_INT_PIN` | Reserved Touch Interrupt (`MTMS`) | Input | Safe header `J3` pin (`SD_CD_PIN = -1` disables optional card-detect switch; touch polling over `GPIO8/9` also works if set `-1`). |

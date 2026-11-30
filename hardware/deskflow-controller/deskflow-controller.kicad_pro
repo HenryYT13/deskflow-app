@@ -21,7 +21,7 @@
       {
         "name": "POWER_HIGH_I",
         "clearance": 0.25,
-        "track_width": 2.5
+        "track_width": 2.0
       },
       {
         "name": "USB_DIFF",
@@ -40,36 +40,32 @@
   },
   "sheets": [
     [
-      "17877e83-5cea-5f3d-93c0-6c5c73dec33e",
+      "694adc08-fdcf-5c32-8420-d960ca6c0b41",
       "01_MCU.kicad_sch"
     ],
     [
-      "85d27aed-b2c6-5b13-85b9-59dec5a0fe56",
+      "861e72c7-2fe8-5d72-8508-464cfcd8ed13",
       "02_USB_C.kicad_sch"
     ],
     [
-      "c7ff3f3d-7799-501e-bbf7-c7ea0803e240",
-      "03_BATTERY_CHARGER.kicad_sch"
+      "7ac79335-1feb-56e8-9092-304ecb68bd03",
+      "03_BATT_IP5306_PMIC.kicad_sch"
     ],
     [
-      "4b628949-09ac-5470-84e1-b7617ddbc4db",
-      "04_POWER_3V3.kicad_sch"
+      "5c2d8ccf-4a95-5b23-8695-729f3f14a411",
+      "04_SUPERCAP_BACKUP.kicad_sch"
     ],
     [
-      "647389b3-6c92-5ca0-89d0-a23116b74d66",
-      "05_POWER_5V.kicad_sch"
+      "970f7745-af85-51f2-b1a6-37aeb8ccf032",
+      "05_BUCK_3V3_RAILS.kicad_sch"
     ],
     [
-      "b5648ab2-0a23-596f-b0c9-363992e6f707",
-      "06_LED_POWER_DATA.kicad_sch"
+      "8c8d4c8c-1811-53b2-a21e-3fcde8e4d234",
+      "06_LED_AUDIO_BUZZER.kicad_sch"
     ],
     [
-      "408071e5-f574-5d93-aa5b-492656d7eee0",
-      "07_PERIPHERALS.kicad_sch"
-    ],
-    [
-      "bb83a576-0a69-5a13-95fa-1018db418782",
-      "08_DEBUG_EXPANSION.kicad_sch"
+      "0ca82d19-bdfa-50ee-b41f-a7943d5079bf",
+      "07_MODULES_EXP.kicad_sch"
     ]
   ]
 }

@@ -1,4 +1,4 @@
 (sym_lib_table
   (version 7)
-  (lib (name "DeskFlow")(type "KiCad")(uri "${KIPRJMOD}/libs/DeskFlow.kicad_sym")(options "")(descr "DeskFlow Custom Controller Symbols"))
+  (lib (name "DeskFlow")(type "KiCad")(uri "${KIPRJMOD}/libs/DeskFlow.kicad_sym")(options "")(descr "DeskFlow Rev 2.1 Module-First Symbols"))
 )
