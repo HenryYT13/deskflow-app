@@ -14,6 +14,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 import io
+import urllib.request
 from .api_client import ApiResult, DeskFlowApiClient, logger
 from .i18n import apply_to_widget_tree
 from .models import (
@@ -122,6 +123,7 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
         ("spotify", "Spotify & Âm nhạc", "audio-x-generic-symbolic"),
         ("alarms", "Báo thức & Còi báo", "alarm-symbolic"),
         ("tools", "Công cụ & Groq AI", "document-edit-symbolic"),
+        ("donate", "Ủng hộ DeskFlow", "emblem-favorite-symbolic"),
         ("settings", "Cài đặt & Giao diện", "emblem-system-symbolic"),
     ]
 
@@ -282,6 +284,7 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
         self.content_stack.add_named(self._build_tkb_page(), "tkb")
         self.content_stack.add_named(self._build_calendar_page(), "calendar")
         self.content_stack.add_named(self._build_tools_page(), "tools")
+        self.content_stack.add_named(self._build_donation_page(), "donate")
         self.content_stack.add_named(self._build_settings_page(), "settings")
         # Direct alias used by the dashboard "weather" shortcut button.
         self.content_stack.add_named(self._build_weather_page(), "weather")
@@ -3446,6 +3449,79 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
 
         group.add(flow)
         return group
+
+    def _build_donation_page(self) -> Gtk.Widget:
+        page = Adw.PreferencesPage()
+        group = Adw.PreferencesGroup(
+            title="Ủng hộ DeskFlow",
+            description="Giao dịch chỉ được xác nhận sau khi DeskFlow Backend xác minh.",
+        )
+        page.add(group)
+        self.donation_amount = Adw.EntryRow(title="Số tiền (VNĐ)")
+        self.donation_amount.set_text("50000")
+        group.add(self.donation_amount)
+        presets = Gtk.FlowBox()
+        presets.set_selection_mode(Gtk.SelectionMode.NONE)
+        for amount in (20000, 50000, 100000):
+            button = Gtk.Button(label=f"{amount:,} VNĐ")
+            button.connect("clicked", lambda _b, value=amount: self.donation_amount.set_text(str(value)))
+            presets.append(button)
+        group.add(presets)
+        self.donation_name = Adw.EntryRow(title="Tên người ủng hộ (không bắt buộc)")
+        self.donation_message = Adw.EntryRow(title="Lời nhắn (không bắt buộc)")
+        group.add(self.donation_name)
+        group.add(self.donation_message)
+        create = Gtk.Button(label="Tạo yêu cầu ủng hộ")
+        create.add_css_class("suggested-action")
+        create.connect("clicked", self._on_create_donation)
+        group.add(create)
+        self.donation_status = Gtk.Label(label="Chưa có yêu cầu ủng hộ.", xalign=0.0, wrap=True)
+        self.donation_qr = Gtk.Picture()
+        self.donation_qr.set_size_request(220, 220)
+        group.add(self.donation_status)
+        group.add(self.donation_qr)
+        refresh = Gtk.Button(label="Làm mới trạng thái")
+        refresh.connect("clicked", self._on_refresh_donation)
+        group.add(refresh)
+        return page
+
+    def _on_create_donation(self, *_args: Any) -> None:
+        try:
+            amount = int(self.donation_amount.get_text().strip())
+        except ValueError:
+            self.donation_status.set_text("Số tiền không hợp lệ.")
+            return
+        self.donation_status.set_text("Đang tạo yêu cầu qua DeskFlow Backend...")
+        def done(result: ApiResult) -> None:
+            if not result.ok or not isinstance(result.data, dict):
+                self.donation_status.set_text(result.error_message or "Không thể tạo yêu cầu.")
+                return
+            self._donation_id = str(result.data.get("donation", {}).get("id") or "")
+            self._show_donation(result.data)
+        self._run_bg(lambda: self.api_client.create_donation(amount, self.donation_name.get_text() or None, self.donation_message.get_text() or None), done)
+
+    def _on_refresh_donation(self, *_args: Any) -> None:
+        donation_id = getattr(self, "_donation_id", "")
+        if not donation_id:
+            return
+        self._run_bg(lambda: self.api_client.get_donation(donation_id), lambda result: self._show_donation(result.data) if result.ok and isinstance(result.data, dict) else self.donation_status.set_text(result.error_message))
+
+    def _show_donation(self, data: Dict[str, Any]) -> None:
+        donation = data.get("donation") or {}
+        payment = data.get("payment") or {}
+        self.donation_status.set_text(f"Trạng thái: {donation.get('status', 'unknown')}\nSố tiền: {donation.get('amount_vnd', 0):,} VNĐ\nNội dung: {payment.get('memo', donation.get('payment_code', ''))}")
+        url = payment.get("qr_image_url")
+        if url:
+            self.donation_qr.set_resource(None)
+            self.donation_qr.set_filename(None)
+            self.donation_qr.set_paintable(None)
+            def load_qr() -> Optional[Gdk.Texture]:
+                try:
+                    with urllib.request.urlopen(str(url), timeout=10) as response:
+                        return Gdk.Texture.new_from_bytes(GLib.Bytes.new(response.read()))
+                except Exception:
+                    return None
+            self._run_bg(load_qr, lambda tex: self.donation_qr.set_paintable(tex) if tex else self.donation_status.set_text(self.donation_status.get_text() + "\nKhông tải được QR từ backend."))
 
     def _build_settings_page(self) -> Gtk.Widget:
         page = Adw.PreferencesPage()

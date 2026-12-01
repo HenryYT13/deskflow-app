@@ -163,6 +163,34 @@ public sealed class DeskFlowApiClient
         }
     }
 
+    // Donation calls are backend-only. This client neither contacts providers nor
+    // derives payment state from UI actions or QR display.
+    public async Task<(bool Ok, DonationResponseDto? Data, string Message)> CreateDonationAsync(int amountVnd, string? donorName, string? message, bool anonymous)
+    {
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Post, "/api/donations", new { amount_vnd = amountVnd, donor_name = donorName, message, anonymous }, authenticated: false);
+            using var resp = await _http.SendAsync(req).ConfigureAwait(false);
+            var body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return (false, null, ExtractErrorInfo(body, (int)resp.StatusCode).ErrorMessage);
+            return (true, JsonSerializer.Deserialize<DonationResponseDto>(body, JsonOpts), string.Empty);
+        }
+        catch (Exception ex) { return (false, null, ex.Message); }
+    }
+
+    public async Task<(bool Ok, DonationResponseDto? Data, string Message)> GetDonationAsync(string donationId)
+    {
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Get, $"/api/donations/{Uri.EscapeDataString(donationId)}", authenticated: false);
+            using var resp = await _http.SendAsync(req).ConfigureAwait(false);
+            var body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return (false, null, ExtractErrorInfo(body, (int)resp.StatusCode).ErrorMessage);
+            return (true, JsonSerializer.Deserialize<DonationResponseDto>(body, JsonOpts), string.Empty);
+        }
+        catch (Exception ex) { return (false, null, ex.Message); }
+    }
+
     public async Task<(bool Ok, string Message)> PairDeviceAsync(string code)
     {
         var clean = (code ?? string.Empty).Trim().Replace(" ", "").Replace("-", "").ToUpperInvariant();

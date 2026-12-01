@@ -321,6 +321,29 @@ public final class DeskFlowApiClient: ObservableObject {
         statusBannerMessage = "Device unpaired."
     }
 
+    // MARK: - Donations (backend-only payment authority)
+
+    public func createDonation(amountVnd: Int, donorName: String?, message: String?, anonymous: Bool) async -> DonationResponseDto? {
+        do {
+            var body: [String: Any] = ["amount_vnd": amountVnd, "anonymous": anonymous]
+            if let donorName, !donorName.isEmpty { body["donor_name"] = donorName }
+            if let message, !message.isEmpty { body["message"] = message }
+            let req = try buildRequest(path: "/api/donations", method: "POST", body: body, authenticated: false)
+            let (data, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 201 else { return nil }
+            return try JSONDecoder().decode(DonationResponseDto.self, from: data)
+        } catch { return nil }
+    }
+
+    public func getDonation(id: String) async -> DonationResponseDto? {
+        do {
+            let req = try buildRequest(path: "/api/donations/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)", authenticated: false)
+            let (data, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            return try JSONDecoder().decode(DonationResponseDto.self, from: data)
+        } catch { return nil }
+    }
+
     // MARK: - Dynamic Pairing Session (QR & Polling)
 
     public func createPairingSession() async -> PairSessionCreateResponse? {

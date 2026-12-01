@@ -65,6 +65,7 @@ public enum MacSidebarSection: String, CaseIterable, Identifiable {
     case spotify = "spotify"
     case alarms = "alarms"
     case tools = "tools"
+    case donate = "donate"
     case settings = "settings"
 
     public var id: String { rawValue }
@@ -78,6 +79,7 @@ public enum MacSidebarSection: String, CaseIterable, Identifiable {
         case .spotify: return isVi ? "Spotify & Âm nhạc" : "Spotify & Media"
         case .alarms: return isVi ? "Báo thức & Còi báo" : "Alarms & Buzzer"
         case .tools: return isVi ? "Công cụ & Groq AI" : "Tools & Groq AI"
+        case .donate: return isVi ? "Ủng hộ DeskFlow" : "Support DeskFlow"
         case .settings: return isVi ? "Cài đặt & Giao diện" : "Settings & Appearance"
         }
     }
@@ -91,6 +93,7 @@ public enum MacSidebarSection: String, CaseIterable, Identifiable {
         case .spotify: return "music.note"
         case .alarms: return "bell.badge.fill"
         case .tools: return "wand.and.stars"
+        case .donate: return "heart.fill"
         case .settings: return "gearshape.fill"
         }
     }
@@ -104,6 +107,7 @@ public enum MacSidebarSection: String, CaseIterable, Identifiable {
         case .spotify: return Color(hex: "#1db954")
         case .alarms: return Color(hex: "#f59e0b")
         case .tools: return Color(hex: "#a855f7")
+        case .donate: return Color(hex: "#fb7185")
         case .settings: return Color(hex: "#94a3b8")
         }
     }
@@ -371,6 +375,8 @@ public struct MainSplitView: View {
                             AlarmsMacView(client: client)
                         case .tools:
                             ToolsMacView(client: client, notePendingDelete: $notePendingDelete)
+                        case .donate:
+                            DonationMacView(client: client)
                         case .settings:
                             SettingsMacView(client: client)
                         }

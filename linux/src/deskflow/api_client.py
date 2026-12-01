@@ -380,6 +380,36 @@ class DeskFlowApiClient:
             authenticated=False,
         )
 
+    # Donation endpoints are intentionally thin backend calls. This client never
+    # contacts SePay, VietQR, or a bank and never determines payment success.
+    def create_donation(
+        self,
+        amount_vnd: int,
+        donor_name: Optional[str] = None,
+        message: Optional[str] = None,
+        anonymous: bool = False,
+    ) -> ApiResult:
+        return self.request(
+            "POST",
+            "/api/donations",
+            {
+                "amount_vnd": amount_vnd,
+                "donor_name": donor_name,
+                "message": message,
+                "anonymous": anonymous,
+            },
+            authenticated=False,
+        )
+
+    def get_donation(self, donation_id: str) -> ApiResult:
+        return self.request("GET", f"/api/donations/{urllib.parse.quote(donation_id, safe='')}", authenticated=False)
+
+    def get_donation_history(self, donation_ids: List[str]) -> ApiResult:
+        return self.request("POST", "/api/donations/history", {"donation_ids": donation_ids[:50]}, authenticated=False)
+
+    def get_donation_statistics(self) -> ApiResult:
+        return self.request("GET", "/api/donations/statistics", authenticated=False)
+
     def get_pair_session_status(self, session_id: str) -> ApiResult:
         res = self.request(
             "GET",

@@ -38,6 +38,7 @@ import com.deskflow.app.ui.activity.ActivityScreen
 import com.deskflow.app.ui.control.AiCopilotDialog
 import com.deskflow.app.ui.control.ControlScreen
 import com.deskflow.app.ui.dashboard.DashboardScreen
+import com.deskflow.app.ui.donation.DonationScreen
 import com.deskflow.app.ui.focus.FocusScreen
 import com.deskflow.app.ui.home.HomeScreen
 import com.deskflow.app.ui.morse.MorseConverterScreen
@@ -61,6 +62,7 @@ private fun getScreenOrder(route: String): Int = when (route) {
     AppScreens.ROUTE_ACTIVITY -> 7
     AppScreens.ROUTE_SETTINGS -> 8
     AppScreens.ROUTE_MORSE -> 9
+    AppScreens.ROUTE_DONATION -> 10
     else -> 2
 }
 
@@ -259,6 +261,10 @@ fun DeskFlowUnifiedScreen(
                     onOpenScreenSwitcher = { showScreenSwitcher = true }
                 )
                 AppScreens.ROUTE_MORSE -> MorseConverterScreen(
+                    repository = repository,
+                    onBack = { selectedTab = AppScreens.ROUTE_HOME }
+                )
+                AppScreens.ROUTE_DONATION -> DonationScreen(
                     repository = repository,
                     onBack = { selectedTab = AppScreens.ROUTE_HOME }
                 )

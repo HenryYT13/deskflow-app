@@ -5,6 +5,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.EventNote
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
@@ -56,6 +57,7 @@ object AppScreens {
     const val ROUTE_ACTIVITY = "screen_activity"
     const val ROUTE_SETTINGS = "screen_settings"
     const val ROUTE_MORSE = "screen_morse"
+    const val ROUTE_DONATION = "screen_donation"
 
     val allScreens = listOf(
         NavScreenItem(ROUTE_HOME, R.string.nav_home, R.string.app_subtitle, Icons.Default.Home),
@@ -65,6 +67,7 @@ object AppScreens {
         NavScreenItem(ROUTE_TIMETABLE, R.string.nav_timetable, R.string.timetable_title, Icons.Default.CalendarMonth),
         NavScreenItem(ROUTE_CALENDAR, R.string.nav_calendar, R.string.calendar_desc, Icons.Default.EventNote),
         NavScreenItem(ROUTE_MORSE, R.string.morse_title, R.string.morse_subtitle, Icons.Default.GraphicEq),
+        NavScreenItem(ROUTE_DONATION, R.string.donation_title, R.string.donation_subtitle, Icons.Default.Favorite),
         NavScreenItem(ROUTE_DASHBOARD, R.string.nav_dashboard, R.string.card_dashboard_desc, Icons.Default.Dashboard),
         NavScreenItem(ROUTE_ACTIVITY, R.string.nav_activity, R.string.card_activity_desc, Icons.Default.History),
         NavScreenItem(ROUTE_SETTINGS, R.string.nav_settings, R.string.settings_nav_position_title, Icons.Default.Settings)
