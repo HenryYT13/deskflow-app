@@ -51,6 +51,7 @@ swiftc -O \
   DeskFlow/Services/FocusWindowLock.swift \
   DeskFlow/Services/Localization.swift \
   DeskFlow/Services/SelfTestRunner.swift \
+  DeskFlow/Views/DonationMacView.swift \
   DeskFlow/Views/MainSplitView.swift \
   -o "$BIN_PATH"
 
