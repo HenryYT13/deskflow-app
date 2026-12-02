@@ -161,7 +161,10 @@ jobs:
 
   macos:
     needs: [prepare_release]
-    runs-on: macos-latest
+    # Keep release capacity stable. `macos-latest` currently resolves to a
+    # macOS 26 ARM runner pool that can remain unavailable for extended periods.
+    # The build script cross-compiles the intended arm64 macOS 13 target.
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
       - name: Build macOS Application (DMG, ZIP, Ad-Hoc / Notarized)
