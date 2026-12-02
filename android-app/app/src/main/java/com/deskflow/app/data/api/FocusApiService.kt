@@ -25,6 +25,9 @@ interface FocusApiService {
     @GET("api/donations/statistics")
     suspend fun getDonationStatistics(): Response<DonationStatisticsResponse>
 
+    @POST("api/app/control/system/restart")
+    suspend fun restartBackendService(): Response<ActionSuccessResponse>
+
     @POST("api/focus/pair")
     suspend fun pair(
         @Body request: PairRequest

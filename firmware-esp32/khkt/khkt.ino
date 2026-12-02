@@ -85,7 +85,7 @@ enum MenuState {
 };
 MenuState menuState = MENU_MAIN;
 int menuCurrentItem = 0;
-const int MENU_MAIN_ITEM_COUNT = 13;
+const int MENU_MAIN_ITEM_COUNT = 14;
 int ledKelvin = 4500;
 String pairCodeValue = "";
 String pairQrBits = "";
@@ -1504,6 +1504,10 @@ void drawSettingsMenu() {
         drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
         drawUtf8Text(24, y + 28, tr("PLAY: Kiểm tra & Nạp mới", "PLAY: Check & Flash"), 1, COL_MUTED, COL_CARD, 196);
       } else if (i == 12) {
+        snprintf(buf, sizeof(buf), "%s%s", pfx.c_str(), tr("KHỞI ĐỘNG SERVER", "RESTART SERVER"));
+        drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
+        drawUtf8Text(24, y + 28, tr("PLAY: Restart DeskFlow", "PLAY: Restart DeskFlow"), 1, COL_MUTED, COL_CARD, 196);
+      } else if (i == 13) {
         snprintf(buf, sizeof(buf), "%s%s", pfx.c_str(), tr("THOÁT CÀI ĐẶT", "EXIT SETTINGS"));
         drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
         drawUtf8Text(24, y + 28, tr("PLAY hoặc giữ >>/<<", "PLAY or hold >>/<<"), 1, COL_MUTED, COL_CARD, 196);
@@ -4537,6 +4541,9 @@ void handleMenuPlay() {
     } else if (menuCurrentItem == 11) {
       triggerSelfOtaFromMenu();
     } else if (menuCurrentItem == 12) {
+      triggerEmergencyBackendRestart();
+      addLog("SYSTEM", "Requested DeskFlow service restart via MQTT");
+    } else if (menuCurrentItem == 13) {
       inSettingsMenu = false;
       menuState = MENU_MAIN;
       lastRenderedView = "";

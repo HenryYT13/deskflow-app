@@ -54,6 +54,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     var showUnpairConfirm by remember { mutableStateOf(false) }
+    var showRestartConfirm by remember { mutableStateOf(false) }
+    var restartingBackend by remember { mutableStateOf(false) }
     var showScheduleDialog by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
 
@@ -292,6 +294,35 @@ fun SettingsScreen(
                 TextButton(onClick = { showUnpairConfirm = false }) {
                     Text(stringResource(R.string.btn_cancel))
                 }
+            }
+        )
+    }
+
+    if (showRestartConfirm) {
+        AlertDialog(
+            onDismissRequest = { if (!restartingBackend) showRestartConfirm = false },
+            title = { Text("Khởi động lại dịch vụ DeskFlow?") },
+            text = { Text("API sẽ tạm ngắt vài giây. Thao tác này không khởi động lại điện thoại hoặc trạm ESP32.") },
+            confirmButton = {
+                Button(
+                    enabled = !restartingBackend,
+                    onClick = {
+                        restartingBackend = true
+                        coroutineScope.launch {
+                            val result = repository.restartBackendService()
+                            restartingBackend = false
+                            showRestartConfirm = false
+                            val message = when (result) {
+                                is ApiResult.Success -> "Đã gửi lệnh khởi động lại service."
+                                is ApiResult.Error -> "Không thể gửi lệnh: ${result.message}"
+                            }
+                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                ) { Text(if (restartingBackend) "Đang gửi..." else "Khởi động lại") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestartConfirm = false }, enabled = !restartingBackend) { Text("Hủy") }
             }
         )
     }
@@ -959,6 +990,22 @@ fun SettingsScreen(
                             if (it.length > 12) "${it.take(8)}...${it.takeLast(4)}" else it
                         } ?: "N/A"
                         Text(idDisplay, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Khởi động lại dịch vụ DeskFlow", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("Service API sẽ tạm gián đoạn vài giây. Chỉ thiết bị có quyền điều khiển mới gửi được lệnh.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedButton(onClick = { showRestartConfirm = true }, enabled = !restartingBackend) {
+                        Text(if (restartingBackend) "Đang gửi lệnh..." else "Khởi động lại service")
                     }
                 }
             }

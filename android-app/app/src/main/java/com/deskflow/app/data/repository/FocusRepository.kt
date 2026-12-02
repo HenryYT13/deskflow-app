@@ -108,6 +108,13 @@ class FocusRepository(
         ApiResult.Error(code = "network_error", message = e.message ?: "Network unreachable", statusCode = 0)
     }
 
+    suspend fun restartBackendService(): ApiResult<ActionSuccessResponse> = try {
+        val response = apiService.restartBackendService()
+        if (response.isSuccessful && response.body() != null) ApiResult.Success(response.body()!!) else parseError(response)
+    } catch (e: Exception) {
+        ApiResult.Error(code = "network_error", message = e.message ?: "Network unreachable", statusCode = 0)
+    }
+
     suspend fun refreshStatus(): ApiResult<FocusState> {
         if (!securePreferences.isPaired) {
             val emptyState = FocusState(enabled = false, focusActive = false, isOnline = true)
