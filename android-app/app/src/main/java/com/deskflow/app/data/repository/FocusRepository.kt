@@ -80,6 +80,34 @@ class FocusRepository(
         this.apiService = newService
     }
 
+    suspend fun createDonation(amountVnd: Int, donorName: String?, message: String?, anonymous: Boolean): ApiResult<DonationResponse> = try {
+        val response = apiService.createDonation(DonationCreateRequest(amountVnd, donorName, message, anonymous))
+        if (response.isSuccessful && response.body() != null) ApiResult.Success(response.body()!!) else parseError(response)
+    } catch (e: Exception) {
+        ApiResult.Error(code = "network_error", message = e.message ?: "Network unreachable", statusCode = 0)
+    }
+
+    suspend fun getDonation(id: String): ApiResult<DonationResponse> = try {
+        val response = apiService.getDonation(id)
+        if (response.isSuccessful && response.body() != null) ApiResult.Success(response.body()!!) else parseError(response)
+    } catch (e: Exception) {
+        ApiResult.Error(code = "network_error", message = e.message ?: "Network unreachable", statusCode = 0)
+    }
+
+    suspend fun getDonationHistory(ids: List<String>): ApiResult<DonationHistoryResponse> = try {
+        val response = apiService.getDonationHistory(DonationHistoryRequest(ids.take(50)))
+        if (response.isSuccessful && response.body() != null) ApiResult.Success(response.body()!!) else parseError(response)
+    } catch (e: Exception) {
+        ApiResult.Error(code = "network_error", message = e.message ?: "Network unreachable", statusCode = 0)
+    }
+
+    suspend fun getDonationStatistics(): ApiResult<DonationStatisticsResponse> = try {
+        val response = apiService.getDonationStatistics()
+        if (response.isSuccessful && response.body() != null) ApiResult.Success(response.body()!!) else parseError(response)
+    } catch (e: Exception) {
+        ApiResult.Error(code = "network_error", message = e.message ?: "Network unreachable", statusCode = 0)
+    }
+
     suspend fun refreshStatus(): ApiResult<FocusState> {
         if (!securePreferences.isPaired) {
             val emptyState = FocusState(enabled = false, focusActive = false, isOnline = true)

@@ -767,3 +767,32 @@ public sealed class CalendarStatusDto
     [JsonPropertyName("today_count")]
     public int TodayCount { get; set; }
 }
+
+public sealed class DonationDto
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = string.Empty;
+    [JsonPropertyName("payment_code")] public string PaymentCode { get; set; } = string.Empty;
+    [JsonPropertyName("amount_vnd")] public int AmountVnd { get; set; }
+    [JsonPropertyName("anonymous")] public bool Anonymous { get; set; }
+    [JsonPropertyName("status")] public string Status { get; set; } = "pending";
+    [JsonPropertyName("created_at")] public long CreatedAt { get; set; }
+    [JsonPropertyName("expires_at")] public long ExpiresAt { get; set; }
+    [JsonPropertyName("completed_at")] public long? CompletedAt { get; set; }
+}
+
+public sealed class DonationPaymentDto
+{
+    [JsonPropertyName("bank")] public string Bank { get; set; } = string.Empty;
+    [JsonPropertyName("account")] public string Account { get; set; } = string.Empty;
+    [JsonPropertyName("account_holder")] public string? AccountHolder { get; set; }
+    [JsonPropertyName("amount_vnd")] public int AmountVnd { get; set; }
+    [JsonPropertyName("memo")] public string Memo { get; set; } = string.Empty;
+    [JsonPropertyName("qr_image_url")] public string QrImageUrl { get; set; } = string.Empty;
+}
+
+public sealed class DonationResponseDto
+{
+    [JsonPropertyName("success")] public bool Success { get; set; }
+    [JsonPropertyName("donation")] public DonationDto? Donation { get; set; }
+    [JsonPropertyName("payment")] public DonationPaymentDto? Payment { get; set; }
+}

@@ -21,6 +21,7 @@ public sealed partial class MainWindow : Window
     private readonly List<PairedDeviceItemDto> _devicesCache = new();
     private DispatcherQueueTimer? _pairPollTimer;
     private string? _activePairSessionId;
+    private string? _activeDonationId;
     private bool _isLoaded;
 
     // ---- Focus Mode hard lock ----
@@ -378,6 +379,7 @@ public sealed partial class MainWindow : Window
         CalendarPanel.Visibility = (tag == "calendar") ? Visibility.Visible : Visibility.Collapsed;
         ToolsPanel.Visibility = (tag == "tools" || tag == "notes" || tag == "countdowns" || tag == "weather" || tag == "morse" || tag == "focus") ? Visibility.Visible : Visibility.Collapsed;
         SettingsPanel.Visibility = (tag == "settings") ? Visibility.Visible : Visibility.Collapsed;
+        DonationPanel.Visibility = (tag == "donation") ? Visibility.Visible : Visibility.Collapsed;
 
         if (tag == "system" || tag == "dashboard") _ = RefreshAllDataAsync();
         if (tag == "timetable") _ = LoadTimetableAsync();
@@ -387,6 +389,37 @@ public sealed partial class MainWindow : Window
         if (tag == "tools") { RenderNotesList(); RenderCountdownsList(); }
         if (tag == "focus") BringFocusCardIntoView();
         if (tag == "settings") RefreshDevices();
+    }
+
+    private void DonationPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string amount }) DonationAmountBox.Text = amount;
+    }
+
+    private async void DonationCreate_Click(object sender, RoutedEventArgs e)
+    {
+        if (!int.TryParse(DonationAmountBox.Text, out var amount) || amount < 1000) { DonationStatusText.Text = "Số tiền tối thiểu là 1.000 VNĐ."; return; }
+        DonationCreateButton.IsEnabled = false;
+        var result = await _client.CreateDonationAsync(amount, DonationNameBox.Text, DonationMessageBox.Text, DonationAnonymousBox.IsChecked == true);
+        DonationCreateButton.IsEnabled = true;
+        if (!result.Ok || result.Data?.Donation == null) { DonationStatusText.Text = result.Message; return; }
+        _activeDonationId = result.Data.Donation.Id;
+        RenderDonation(result.Data);
+    }
+
+    private async void DonationRefresh_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_activeDonationId)) return;
+        var result = await _client.GetDonationAsync(_activeDonationId);
+        if (!result.Ok || result.Data == null) { DonationStatusText.Text = result.Message; return; }
+        RenderDonation(result.Data);
+    }
+
+    private void RenderDonation(DonationResponseDto data)
+    {
+        if (data.Donation == null) return;
+        DonationStatusText.Text = $"Trạng thái: {data.Donation.Status}\nSố tiền: {data.Donation.AmountVnd:N0} VNĐ\nNội dung: {data.Payment?.Memo ?? data.Donation.PaymentCode}";
+        if (!string.IsNullOrWhiteSpace(data.Payment?.QrImageUrl)) DonationQrImage.Source = new BitmapImage(new Uri(data.Payment.QrImageUrl));
     }
 
     private async void GatePairButton_Click(object sender, RoutedEventArgs e)

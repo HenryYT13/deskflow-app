@@ -41,6 +41,55 @@ data class PairSessionApproveResponse(
 )
 
 @Serializable
+data class DonationCreateRequest(
+    @SerialName("amount_vnd") val amountVnd: Int,
+    @SerialName("donor_name") val donorName: String? = null,
+    @SerialName("message") val message: String? = null,
+    @SerialName("anonymous") val anonymous: Boolean = false
+)
+
+@Serializable
+data class DonationDto(
+    @SerialName("id") val id: String,
+    @SerialName("payment_code") val paymentCode: String,
+    @SerialName("amount_vnd") val amountVnd: Int,
+    @SerialName("anonymous") val anonymous: Boolean,
+    @SerialName("status") val status: String,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("expires_at") val expiresAt: Long,
+    @SerialName("completed_at") val completedAt: Long? = null
+)
+
+@Serializable
+data class DonationPaymentDto(
+    @SerialName("bank") val bank: String,
+    @SerialName("account") val account: String,
+    @SerialName("account_holder") val accountHolder: String? = null,
+    @SerialName("amount_vnd") val amountVnd: Int,
+    @SerialName("memo") val memo: String,
+    @SerialName("qr_image_url") val qrImageUrl: String
+)
+
+@Serializable
+data class DonationResponse(
+    @SerialName("success") val success: Boolean,
+    @SerialName("donation") val donation: DonationDto,
+    @SerialName("payment") val payment: DonationPaymentDto? = null
+)
+
+@Serializable
+data class DonationHistoryRequest(@SerialName("donation_ids") val donationIds: List<String>)
+
+@Serializable
+data class DonationHistoryResponse(@SerialName("success") val success: Boolean, @SerialName("donations") val donations: List<DonationDto>)
+
+@Serializable
+data class DonationStatisticsDto(@SerialName("completed_count") val completedCount: Int, @SerialName("completed_amount_vnd") val completedAmountVnd: Int)
+
+@Serializable
+data class DonationStatisticsResponse(@SerialName("success") val success: Boolean, @SerialName("statistics") val statistics: DonationStatisticsDto)
+
+@Serializable
 data class ChallengeDto(
     @SerialName("active") val active: Boolean = true,
     @SerialName("challenge_id") val challengeId: String,

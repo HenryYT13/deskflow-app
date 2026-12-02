@@ -13,6 +13,18 @@ import retrofit2.http.Url
 
 interface FocusApiService {
 
+    @POST("api/donations")
+    suspend fun createDonation(@Body request: DonationCreateRequest): Response<DonationResponse>
+
+    @GET("api/donations/{id}")
+    suspend fun getDonation(@Path("id") id: String): Response<DonationResponse>
+
+    @POST("api/donations/history")
+    suspend fun getDonationHistory(@Body request: DonationHistoryRequest): Response<DonationHistoryResponse>
+
+    @GET("api/donations/statistics")
+    suspend fun getDonationStatistics(): Response<DonationStatisticsResponse>
+
     @POST("api/focus/pair")
     suspend fun pair(
         @Body request: PairRequest

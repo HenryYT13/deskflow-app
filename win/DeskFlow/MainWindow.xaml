@@ -92,6 +92,7 @@
                 <NavigationViewItem x:Name="NavSpotifyItem" Icon="Audio" Content="Spotify &amp; Âm nhạc" Tag="spotify" />
                 <NavigationViewItem x:Name="NavAlarmsItem" Icon="Important" Content="Báo thức &amp; Còi báo" Tag="alarms" />
                 <NavigationViewItem x:Name="NavToolsItem" Icon="Edit" Content="Công cụ &amp; Groq AI" Tag="tools" />
+                <NavigationViewItem x:Name="NavDonationItem" Icon="Favorite" Content="Ủng hộ DeskFlow" Tag="donation" />
                 <NavigationViewItem x:Name="NavSettingsItem" Icon="Setting" Content="Cài đặt &amp; Giao diện" Tag="settings" />
             </NavigationView.MenuItems>
 
@@ -949,6 +950,28 @@
                     <!-- ========================================================================= -->
                     <!-- 4. CÀI ĐẶT & GIAO DIỆN (SETTINGS & APPEARANCE)                            -->
                     <!-- ========================================================================= -->
+                    <StackPanel x:Name="DonationPanel" Spacing="16" Visibility="Collapsed">
+                        <TextBlock Text="Ủng hộ DeskFlow" FontSize="26" FontWeight="Bold" />
+                        <TextBlock Text="Thanh toán chỉ hoàn tất sau khi DeskFlow Backend xác minh giao dịch." Foreground="#94A3B8" TextWrapping="Wrap" />
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="10" Padding="16">
+                            <StackPanel Spacing="10">
+                                <TextBox x:Name="DonationAmountBox" Header="Số tiền (VNĐ)" Text="50000" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Content="20.000" Click="DonationPreset_Click" Tag="20000" />
+                                    <Button Content="50.000" Click="DonationPreset_Click" Tag="50000" />
+                                    <Button Content="100.000" Click="DonationPreset_Click" Tag="100000" />
+                                </StackPanel>
+                                <TextBox x:Name="DonationNameBox" Header="Tên (không bắt buộc)" />
+                                <TextBox x:Name="DonationMessageBox" Header="Lời nhắn (không bắt buộc)" />
+                                <CheckBox x:Name="DonationAnonymousBox" Content="Ủng hộ ẩn danh" />
+                                <Button x:Name="DonationCreateButton" Content="Tạo yêu cầu ủng hộ" Click="DonationCreate_Click" Style="{StaticResource AccentButtonStyle}" />
+                                <TextBlock x:Name="DonationStatusText" TextWrapping="Wrap" />
+                                <Image x:Name="DonationQrImage" Width="220" Height="220" Stretch="Uniform" />
+                                <Button Content="Làm mới trạng thái" Click="DonationRefresh_Click" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
                     <StackPanel x:Name="SettingsPanel" Spacing="16" Visibility="Collapsed">
                         <TextBlock Text="Cài đặt &amp; Giao diện ứng dụng" FontSize="24" FontWeight="Bold" />
 
