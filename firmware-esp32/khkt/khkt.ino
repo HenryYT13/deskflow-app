@@ -4789,7 +4789,9 @@ void handleHardwareButtons() {
   if (millis() - lastDebounceTime < 30) return;
   lastDebounceTime = millis();
 
-  bool curPlay = digitalRead(BTN_PLAY);
+  // TTP223 default mode: HIGH when touched.
+  // Convert to active-LOW so the existing PLAY logic remains unchanged.
+  bool curPlay = (digitalRead(TOUCH_PLAY_PIN) == HIGH) ? LOW : HIGH;
   bool curNext = digitalRead(BTN_NEXT);
   bool curPrev = digitalRead(BTN_PREV);
 
@@ -5032,7 +5034,7 @@ void setup() {
   strip.clear();
   strip.show();
 
-  pinMode(BTN_PLAY, INPUT_PULLUP);
+  pinMode(TOUCH_PLAY_PIN, INPUT);
   pinMode(BTN_NEXT, INPUT_PULLUP);
   pinMode(BTN_PREV, INPUT_PULLUP);
 
