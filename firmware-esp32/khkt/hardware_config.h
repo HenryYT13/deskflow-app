@@ -45,8 +45,15 @@
 #ifndef PIN_BATTERY
 #define PIN_BATTERY 34  // ADC1_CH6 (input-only, 2:1 voltage divider)
 #endif
+// TTP223 replaces the original physical PLAY button.
+// GPIO35 is input-only and reads the TTP223 OUT signal.
+#ifndef TOUCH_PLAY_PIN
+#define TOUCH_PLAY_PIN 35
+#endif
+
+// Backward-compatible alias for existing PLAY-button references.
 #ifndef BTN_PLAY
-#define BTN_PLAY 14
+#define BTN_PLAY TOUCH_PLAY_PIN
 #endif
 #ifndef BTN_NEXT
 #define BTN_NEXT 27
