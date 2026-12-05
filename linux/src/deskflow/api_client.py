@@ -384,7 +384,7 @@ class DeskFlowApiClient:
     # contacts SePay, VietQR, or a bank and never determines payment success.
     def create_donation(
         self,
-        amount_vnd: int,
+        amount_vnd: Optional[int] = None,
         donor_name: Optional[str] = None,
         message: Optional[str] = None,
         anonymous: bool = False,

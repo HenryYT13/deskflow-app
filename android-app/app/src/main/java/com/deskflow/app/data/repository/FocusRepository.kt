@@ -80,7 +80,7 @@ class FocusRepository(
         this.apiService = newService
     }
 
-    suspend fun createDonation(amountVnd: Int, donorName: String?, message: String?, anonymous: Boolean): ApiResult<DonationResponse> = try {
+    suspend fun createDonation(amountVnd: Int?, donorName: String?, message: String?, anonymous: Boolean): ApiResult<DonationResponse> = try {
         val response = apiService.createDonation(DonationCreateRequest(amountVnd, donorName, message, anonymous))
         if (response.isSuccessful && response.body() != null) ApiResult.Success(response.body()!!) else parseError(response)
     } catch (e: Exception) {

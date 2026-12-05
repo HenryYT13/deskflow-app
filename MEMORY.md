@@ -133,6 +133,10 @@ flowchart LR
 
 ## 5. Backend Contract (Observed Across Clients & Firmware)
 
+Android, Windows, Linux, and macOS use the backend donation API. Free-amount
+sessions send a null or omitted `amount_vnd`, and display the actual amount
+only once the backend confirms it. The backend owns the QR proxy and SePay webhook.
+
 > **Canonical Base URL:** `https://df.api.thetechdude.io.vn` (all clients auto-migrate away from legacy `10th012013.duckdns.org` HTTP URLs).  
 > **Authentication:** `Authorization: Bearer <device_token>` header. HTTP `401` triggers `clearAuth()` on clients; `403 insufficient_scope` indicates pairing without `"control"` scope.
 

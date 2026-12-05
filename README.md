@@ -395,3 +395,8 @@ Customize pins using `#define` before including config or pass `-D...` flags via
 - **Future Audio & Offline Storage:** Dedicated FreeRTOS audio decoder task (WAV/MP3 from MicroSD staged through PSRAM ring buffers) and offline TKB/flashcard bundles.
 - **Touch & Backlight PWM PCB Revision:** Carrier PCB integrating capacitive touch (`GPIO8/9/42` or I2C polling), `GPIO2` ST7789 backlight dimming, and optional migration to `ESP32-S3-WROOM-2-N32R16V` (`16 MB` PSRAM).
 - **Security Hardening:** Replace `WiFiClientSecure.setInsecure()` with pinned CA certificates and add authentication/TLS for station MQTT & provisioning.
+# Bank-transfer donations
+
+Use Settings → Support DeskFlow on Android, Windows, Linux, or macOS. Scan the QR,
+enter an amount in your banking app, and keep the transfer memo. Confirmation
+shows the amount DeskFlow Backend received.
