@@ -165,11 +165,11 @@ public sealed class DeskFlowApiClient
 
     // Donation calls are backend-only. This client neither contacts providers nor
     // derives payment state from UI actions or QR display.
-    public async Task<(bool Ok, DonationResponseDto? Data, string Message)> CreateDonationAsync(int amountVnd, string? donorName, string? message, bool anonymous)
+    public async Task<(bool Ok, DonationResponseDto? Data, string Message)> CreateDonationAsync(string? donorName, string? message, bool anonymous)
     {
         try
         {
-            using var req = CreateRequest(HttpMethod.Post, "/api/donations", new { amount_vnd = amountVnd, donor_name = donorName, message, anonymous }, authenticated: false);
+            using var req = CreateRequest(HttpMethod.Post, "/api/donations", new { donor_name = donorName, message, anonymous }, authenticated: false);
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);
             var body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode) return (false, null, ExtractErrorInfo(body, (int)resp.StatusCode).ErrorMessage);

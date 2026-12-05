@@ -258,6 +258,7 @@ fun DeskFlowUnifiedScreen(
                     securePreferences = securePreferences,
                     onBack = { selectedTab = AppScreens.ROUTE_HOME },
                     onUnpaired = onUnpaired,
+                    onDonate = { selectedTab = AppScreens.ROUTE_DONATION },
                     onOpenScreenSwitcher = { showScreenSwitcher = true }
                 )
                 AppScreens.ROUTE_MORSE -> MorseConverterScreen(

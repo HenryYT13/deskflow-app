@@ -323,9 +323,10 @@ public final class DeskFlowApiClient: ObservableObject {
 
     // MARK: - Donations (backend-only payment authority)
 
-    public func createDonation(amountVnd: Int, donorName: String?, message: String?, anonymous: Bool) async -> DonationResponseDto? {
+    public func createDonation(amountVnd: Int?, donorName: String?, message: String?, anonymous: Bool) async -> DonationResponseDto? {
         do {
-            var body: [String: Any] = ["amount_vnd": amountVnd, "anonymous": anonymous]
+            var body: [String: Any] = ["anonymous": anonymous]
+            if let amountVnd { body["amount_vnd"] = amountVnd }
             if let donorName, !donorName.isEmpty { body["donor_name"] = donorName }
             if let message, !message.isEmpty { body["message"] = message }
             let req = try buildRequest(path: "/api/donations", method: "POST", body: body, authenticated: false)

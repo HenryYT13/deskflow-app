@@ -45,6 +45,42 @@ components:
         pinned:
           type: boolean
 paths:
+  /api/donations:
+    post:
+      summary: Create a bank-transfer donation session
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount_vnd:
+                  type: integer
+                  nullable: true
+                  description: Omit for a free-amount donation. Older clients can send a fixed amount.
+            example: {}
+      responses:
+        "201":
+          description: Donation session and payment instructions. Free-amount sessions have a null amount_vnd while pending.
+        "429":
+          description: Creation rate limit reached.
+  /api/donations/{donation_id}:
+    get:
+      summary: Fetch a donation by its private receipt ID
+      security: []
+      parameters:
+        - name: donation_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Server-authoritative donation status. A completed session contains the actual amount_vnd.
+        "404":
+          description: Unknown receipt ID.
   /api/app/health:
     get:
       summary: Health Check
