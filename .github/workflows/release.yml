@@ -159,53 +159,6 @@ jobs:
             win/dist/*.exe
             win/dist/*.zip
 
-  # macos:
-    # needs: [prepare_release]
-    # This repository's hosted macos-14 jobs are cancelled before allocation.
-    # macos-latest has successfully allocated the required ARM runner.
-    # runs-on: macos-latest
-    # steps:
-      - uses: actions/checkout@v4
-      - name: Build macOS Application (DMG, ZIP, Ad-Hoc / Notarized)
-        env:
-          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          if [ -z "$VERSION" ] || [ "$VERSION" = "$GITHUB_REF_NAME" ]; then
-            VERSION="$(cat VERSION)"
-          fi
-          python3 scripts/sync_version.py "$VERSION"
-          chmod +x macos/scripts/build_macos_dmg.sh
-          ./macos/scripts/build_macos_dmg.sh "$VERSION"
-      - name: Validate macOS Release Bundle
-        run: |
-          chmod +x macos/scripts/verify_macos_bundle.sh
-          ./macos/scripts/verify_macos_bundle.sh
-      - name: Upload macOS DMG/ZIP to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for i in 1 2 3; do
-            gh release upload "$GITHUB_REF_NAME" macos/dist/*.dmg macos/dist/*.zip macos/dist/SHA256SUMS-macOS.txt --clobber && break || sleep 5
-          done
-      - uses: actions/upload-artifact@v4
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        continue-on-error: true
-        with:
-          name: macos
-          path: |
-            macos/dist/*.dmg
-            macos/dist/*.zip
-            macos/dist/SHA256SUMS-macOS.txt
 
   firmware:
     needs: [prepare_release]
