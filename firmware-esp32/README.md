@@ -7,6 +7,24 @@ This directory contains **two completely independent firmware targets**:
 
 ---
 
+## ESP32-S3 speaker
+
+The default S3 build enables the MAX98357A speaker for button and arcade beeps, manual buzzes, and short notifications. The math alarm, Morse, and MIDI keep their existing GPIO17 buzzer timing and take priority over the speaker. The audio path uses 22,050 Hz mono PCM16 and limits synthesized tones to three seconds. The driver clocks zeros while muted at startup and during underruns. It drains queued samples before normal shutdown.
+
+| MAX98357A | ESP32-S3 wiring |
+|---|---|
+| VIN, GND | Regulated 5 V and common ground |
+| BCLK, WS, DIN | GPIO21, GPIO40, GPIO41 |
+| SD / EN | GPIO18, active high. Verify the board holds SD_MODE low during reset, including any pull-up fitted to the amplifier module. |
+| GAIN | Leave open if supported by the module |
+| SPK+ and SPK− | Across the speaker terminals. Both outputs are driven. Keep both isolated from ground. |
+
+Use a speaker and regulated supply rated for the amplifier load. Check the 5 V rail under load on the intended board.
+
+Hold NEXT to open Hardware Settings, select the buzzer settings, then choose **TEST SPEAKER**. PLAY starts a 750 ms, 1 kHz tone. Press PLAY again on the same row to stop it. The AUDIO log reports queueing, completed PCM submission, stop and failure. Listen on the physical speaker to confirm the wiring and output.
+
+For a board with only the GPIO17 buzzer, build S3 with `EXTRA_FLAGS="-DDESKFLOW_ENABLE_EXTERNAL_SPEAKER=0"`. Run the host PCM and power tests with `bash firmware-esp32/tests/test_s3_speaker.sh`. These use a fake I2S sink.
+
 ## ESP32-S3 Target (`deskflow_s3/`) Quick Reference
 
 - **RAM Expansion Research & PCB Options:** [`docs/hardware/esp32_s3_ram_expansion.md`](../docs/hardware/esp32_s3_ram_expansion.md)

@@ -9,7 +9,7 @@
 #include <vector>
 #include <time.h>
 
-#define DESKFLOW_FW_VERSION "2.4.11"
+#define DESKFLOW_FW_VERSION "3.0.0"
 
 // Centralized GPIO & expansion feature flags (SDCard & I2S Audio disabled by default)
 #include "hardware_config.h"

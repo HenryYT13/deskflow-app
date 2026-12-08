@@ -6,7 +6,7 @@
 
 **Cross-platform study & focus companion ecosystem combining dedicated ESP32 hardware stations with native Android, Windows, Linux, and macOS clients.**
 
-![Version](https://img.shields.io/badge/version-2.4.11-0ea5e9)
+![Version](https://img.shields.io/badge/version-3.0.0-0ea5e9)
 ![ESP32 Classic](https://img.shields.io/badge/hardware-ESP32--WROOM--32%20(Core%20Verified%20%7C%20Exp.%20Untested)-0284c7)
 ![ESP32-S3](https://img.shields.io/badge/hardware-ESP32--S3%20N16R8%20(Proposed%20%2F%20Untested)-d97706)
 ![Clients](https://img.shields.io/badge/clients-Android%20%7C%20Windows%20%7C%20Linux%20%7C%20macOS-6366f1)
@@ -76,7 +76,7 @@ Status labels below distinguish **implemented source code** (`Implemented` in ex
 
 ### Audio
 - **Passive/Active Buzzer Chimes, Morse Studio & Monophonic MIDI (`alarm_tune`, `melody.h`):** **Implemented** on Classic (`GPIO32`), **Ported / Untested** on S3 (`GPIO17`).
-- **I2S Class-D Audio Output (`I2sAudioDriver`, `AudioManager` for `MAX98357A`):** **Hardware-dependent / Reservation Only · Untested on Physical Hardware** (disabled by default via `DESKFLOW_ENABLE_AUDIO=0` / `DESKFLOW_ENABLE_EXTERNAL_SPEAKER=0`; includes `256 KiB` PSRAM ring staging on S3).
+- **I2S Class-D Audio Output:** ESP32-S3 short notifications and the offline speaker test use the MAX98357A by default. Classic audio remains opt-in. See [ESP32-S3 speaker setup](firmware-esp32/README.md#esp32-s3-speaker).
 - **Full MP3 / WAV Music Player & Streaming Services:** **Planned / Not Implemented** (abstraction hooks only).
 
 ### Storage
@@ -265,7 +265,7 @@ Full board guides, overview diagrams, and color-coded SVG/PNG schematics live in
   - [`firmware-esp32/khkt/`](firmware-esp32/khkt/): Classic ESP32 sketch (`khkt.ino`), `hardware_config.h`, shared clock/i18n/alarm/arcade/view headers, and MicroSD/I2S drivers.
   - [`firmware-esp32/deskflow_s3/`](firmware-esp32/deskflow_s3/): Dedicated S3 sketch (`deskflow_s3.ino`), `s3_hardware_config.h`, `MemoryManager`, `S3DisplayManager` (PSRAM canvas + differential dirty-span flush + single-pass RLE), SPI-mutexed `SdCardDriver`/`StorageManager` (PSRAM cache), `AudioManager`/`I2sAudioDriver` (PSRAM PCM ring + internal DMA bounce), and `/api/memory` endpoint.
 - **Client Synchronization:** Desktop & Android apps poll backend REST endpoints (`1s` desktop loop); ESP32 stations receive real-time events over MQTT (`PubSubClient` on port `1883`) and serve a local HTTP configuration portal on port `80`.
-- **Canonical Versioning:** [`VERSION`](VERSION) (`2.4.11`) is synchronized across all 4 client apps and both `.ino` sketches via [`scripts/sync_version.py`](scripts/sync_version.py).
+- **Canonical Versioning:** [`VERSION`](VERSION) (`3.0.0`) is synchronized across all 4 client apps and both `.ino` sketches via [`scripts/sync_version.py`](scripts/sync_version.py).
 
 ---
 
@@ -300,7 +300,7 @@ arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200
 
 ### 2. Build & Flash — DeskFlow ESP32-S3 (`N16R8`)
 
-- **FQBN:** `esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,FlashMode=qio,PartitionScheme=default_16MB,CPUFreq=240,USBMode=hwcdc,CDCOnBoot=cdc`
+- **FQBN:** `esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,FlashMode=qio,PartitionScheme=custom,CPUFreq=240,USBMode=hwcdc,CDCOnBoot=cdc`
 
 ```bash
 # Build (default: PSRAM framebuffer enabled, external SD/I2S flags off)
@@ -313,7 +313,7 @@ EXTRA_FLAGS="-DDESKFLOW_ENABLE_SDCARD=1 -DDESKFLOW_ENABLE_AUDIO=1 -DDESKFLOW_ENA
 # Flash via Native USB-C port (GPIO19/20, /dev/ttyACM0 on Linux hwcdc, or COM port on Windows)
 # Note: Dual-USB-C DevKits also have a UART port (GPIO43/44); build_s3.sh routes Serial to USB via CDCOnBoot=cdc (use CDCOnBoot=default for UART).
 arduino-cli upload -p /dev/ttyACM0 \
-  --fqbn esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,FlashMode=qio,PartitionScheme=default_16MB,CPUFreq=240,USBMode=hwcdc,CDCOnBoot=cdc \
+  --fqbn esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,FlashMode=qio,PartitionScheme=custom,CPUFreq=240,USBMode=hwcdc,CDCOnBoot=cdc \
   firmware-esp32/deskflow_s3
 
 # Serial monitor
@@ -358,14 +358,14 @@ Customize pins using `#define` before including config or pass `-D...` flags via
 
 - **Hardware Target:** External **`MAX98357A`** I2S Class-D mono amplifier wired to a **`4 Ω` speaker** (never connect a speaker to an ESP32 GPIO).
 - **Compatibility:** Supports both Arduino-ESP32 `v2.x` (`driver/i2s.h`) and `v3.x` (`driver/i2s_std.h`) on `I2S_NUM_0` (`22,050 Hz`, `16-bit` Mono default).
-- **Pop Prevention & Power:** `AudioManager` holds `I2S_AMP_EN_PIN` `LOW` at boot (`ensureAmpPinSafeLow()`), warms up I2S clocks with zero frames for `20 ms` before asserting `SD_MODE = HIGH`, and drains for `15 ms` before teardown. Wire an external **`100 kΩ` pull-down to `GND`** on `SD_MODE` (`GPIO17` Classic / `GPIO18` S3) and power `VIN` from `5 V` with `470 µF + 100 nF` decoupling. Full guide: [`docs/hardware/audio.md`](docs/hardware/audio.md).
+- **Amplifier sequencing:** The S3 starts I2S with the amplifier muted, waits 20 ms before asserting SD_MODE, and drains queued PCM before muting and stopping the clocks. See the [S3 speaker setup](firmware-esp32/README.md#esp32-s3-speaker) and the [Classic wiring guide](docs/hardware/audio.md).
 
 ---
 
 ## Troubleshooting
 
 - **ESP32-S3 Board Not Detected / No Serial Output:** Ensure you use a data-capable USB-C cable plugged into the **native `USB` port** (`USBMode=hwcdc,CDCOnBoot=cdc` routes `Serial` to `GPIO19`/`20`), not the `CH343`/`CP2102` `UART` port on dual-USB-C N16R8 boards; hold `BOOT` (`GPIO0`) while pressing `RESET` for first flash if needed.
-- **Upload Failure (`Partition` / Size Error):** Verify `PartitionScheme=min_spiffs` on Classic (`4 MB`) and `FlashSize=16M,PartitionScheme=default_16MB` on ESP32-S3 (`16 MB`).
+- **Upload Failure (`Partition` / Size Error):** Verify `PartitionScheme=min_spiffs` on Classic (`4 MB`) and `FlashSize=16M,PartitionScheme=custom` on ESP32-S3 (`16 MB`).
 - **PSRAM Initialization Failure on S3:** Verify `PSRAM=opi` (Octal SPI) is selected for `N16R8` (`Quad/qspi` fails on `R8` modules), and never attach wires to `GPIO33–GPIO37`.
 - **SD Card Mount Failure (`MountFailed` / `NoCard`):** Confirm `DESKFLOW_ENABLE_SDCARD=1`, external `10 kΩ` pull-ups to `3.3 V` on `MISO` (`GPIO13`) and Classic `SD_CS` (`GPIO5`), a passive `3.3 V` breakout (avoid `TXS0108E` shifters), and FAT32 formatting.
 - **TFT White/Blank Screen:** Check `TFT_CS`/`DC`/`RST`/`MOSI`/`SCK` match the **board-specific** header (`khkt` vs `deskflow_s3`), confirm `3.3 V` backlight (`TFT_BLK`), and check `GPIO5` didn't hold SD selected on Classic cold boot.

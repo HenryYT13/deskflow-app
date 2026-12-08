@@ -1,5 +1,8 @@
 #include "i2s_audio_driver.h"
 #include <string.h>
+#if defined(ESP32)
+#include <driver/gpio.h>
+#endif
 
 AudioFormatConfig I2sAudioDriver::sanitizeConfig(const AudioFormatConfig& raw) {
   AudioFormatConfig cfg = raw;
@@ -29,6 +32,10 @@ AudioFormatConfig I2sAudioDriver::sanitizeConfig(const AudioFormatConfig& raw) {
 
 void I2sAudioDriver::ensureAmpPinSafeLow() {
 #if DESKFLOW_ENABLE_EXTERNAL_SPEAKER && DESKFLOW_ENABLE_AUDIO
+#if defined(ESP32)
+  const auto pin = static_cast<gpio_num_t>(I2S_AMP_EN_PIN);
+  gpio_set_level(pin, I2S_AMP_ACTIVE_HIGH ? 0 : 1);
+#endif
   pinMode(I2S_AMP_EN_PIN, OUTPUT);
   digitalWrite(I2S_AMP_EN_PIN, I2S_AMP_ACTIVE_HIGH ? LOW : HIGH);
 #endif
@@ -51,7 +58,7 @@ bool I2sAudioDriver::begin(const AudioFormatConfig& cfg) {
   i2s_chan_config_t chanCfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
   chanCfg.dma_desc_num = _config.dmaBufCount;
   chanCfg.dma_frame_num = _config.dmaBufLen;
-  chanCfg.auto_clear = true;
+  chanCfg.auto_clear = true; // Underruns transmit zeros rather than stale PCM.
 
   if (i2s_new_channel(&chanCfg, &_txHandle, nullptr) != ESP_OK) {
     _txHandle = nullptr;
@@ -174,11 +181,11 @@ size_t I2sAudioDriver::writeSamples(const void* data, size_t byteCount, uint32_t
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
   if (_txHandle == nullptr) return 0;
   esp_err_t err = i2s_channel_write(_txHandle, data, byteCount, &written, maxWaitMs);
-  if (err != ESP_OK && err != ESP_ERR_TIMEOUT) return 0;
+  if (err != ESP_OK && err != ESP_ERR_TIMEOUT) { end(); return 0; }
 #else
   TickType_t waitTicks = (maxWaitMs == 0) ? 0 : pdMS_TO_TICKS(maxWaitMs);
   esp_err_t err = i2s_write(I2S_NUM_0, data, byteCount, &written, waitTicks);
-  if (err != ESP_OK && err != ESP_ERR_TIMEOUT) return 0;
+  if (err != ESP_OK && err != ESP_ERR_TIMEOUT) { end(); return 0; }
 #endif
   return written;
 #endif

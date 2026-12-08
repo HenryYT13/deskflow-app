@@ -9,7 +9,7 @@
 #include <vector>
 #include <time.h>
 
-#define DESKFLOW_FW_VERSION "2.4.11"
+#define DESKFLOW_FW_VERSION "3.0.0"
 
 // Centralized ESP32-S3 GPIO, memory & expansion flags
 #include "s3_hardware_config.h"
@@ -35,6 +35,9 @@
 #include "s3_display_manager.h"
 #include "storage_manager.h"
 #include "audio_manager.h"
+#include "speaker_tone.h"
+#include <driver/gpio.h>
+#include <esp_system.h>
 
 Adafruit_ST7789* hwTft = nullptr;
 Adafruit_GFX* tft = nullptr;
@@ -243,9 +246,18 @@ String mqttBroker = "10th012013.duckdns.org";
 int mqttPort = 1883;
 
 // Quản lý Buzzer thường
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+SpeakerTone speakerTone;
+bool speakerClipActive = false;
+bool speakerTestActive = false;
+bool speakerClipStarted = false;
+unsigned long speakerClipStart = 0;
+unsigned long speakerClipLimit = 0;
+#else
 bool isBuzzing = false;
 unsigned long buzzStartTime = 0;
 unsigned long buzzDuration = 250;
+#endif
 
 // Quản lý Báo thức liên tục (Math Alarm)
 bool isAlarmActive = false;
@@ -913,26 +925,103 @@ void initBuzzer() {
 
 bool navBeepEnabled = false; // Keep navigation/button moves silent by default
 
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+extern bool isMorsePlaying;
+
+static void muteSpeakerBeforeRestart() {
+  gpio_set_level(static_cast<gpio_num_t>(I2S_AMP_EN_PIN), I2S_AMP_ACTIVE_HIGH ? 0 : 1);
+}
+
+static void stopSpeakerClip(const char* testResult) {
+  if (!speakerClipActive) return;
+  audioManager.requestSpeakerEnable(false);
+  if (speakerTestActive) addLog("AUDIO", testResult);
+  speakerClipActive = false;
+  speakerTestActive = false;
+}
+
+// Only the station loop owns audio state. MQTT and HTTP handlers run there too.
+static bool queueSpeakerTone(unsigned int frequency, unsigned long durationMs, bool diagnostic) {
+  if (isAlarmActive || isMorsePlaying || melodyPlaying || speakerTestActive) return false;
+  if (durationMs > SpeakerTone::maxDurationMs) durationMs = SpeakerTone::maxDurationMs;
+  if (!speakerTone.begin(DESKFLOW_AUDIO_SAMPLE_RATE, frequency, durationMs)) return false;
+  stopSpeakerClip("Speaker test stopped");
+  speakerClipActive = true;
+  speakerTestActive = diagnostic;
+  speakerClipStarted = false;
+  speakerClipStart = millis();
+  // Includes power sequencing and bounded recovery time after a slow loop.
+  speakerClipLimit = durationMs + 1500;
+  return true;
+}
+
+static void updateSpeakerClip() {
+  if (!speakerClipActive) return;
+  if (isAlarmActive || isMorsePlaying || melodyPlaying) {
+    stopSpeakerClip("Speaker test interrupted by buzzer");
+    return;
+  }
+  if (millis() - speakerClipStart >= speakerClipLimit) {
+    stopSpeakerClip("Speaker test timed out");
+    return;
+  }
+
+  if (!speakerClipStarted) {
+    if (!audioManager.requestSpeakerEnable(true)) {
+      addLog("AUDIO", "Speaker unavailable: I2S or PCM buffer initialization failed");
+      stopSpeakerClip("Speaker test failed to start");
+      return;
+    }
+    speakerClipStarted = true;
+  }
+  const auto state = audioManager.powerState();
+  if (state == AudioPowerState::Fault) {
+    addLog("AUDIO", "Speaker I2S write failed");
+    stopSpeakerClip("Speaker test failed during I2S write");
+    return;
+  }
+  if (speakerTone.finished()) {
+    if (state == AudioPowerState::Idle) stopSpeakerClip("Speaker test PCM sent to I2S");
+    return;
+  }
+
+  // Limit queued PCM to the DMA queue depth and bound synthesis per loop.
+  constexpr size_t chunk = AudioManager::DMA_BOUNCE_SAMPLES;
+  constexpr size_t stagingLimit = size_t(DESKFLOW_AUDIO_DMA_BUF_COUNT) * DESKFLOW_AUDIO_DMA_BUF_LEN;
+  int16_t pcm[chunk];
+  for (size_t i = 0; i < 4 && !speakerTone.finished(); ++i) {
+    const size_t capacity = min(stagingLimit, audioManager.ringCapacitySamples());
+    const size_t available = capacity - audioManager.ringBufferedSamples();
+    if (!available) break;
+    const size_t samples = speakerTone.read(pcm, min(chunk, available));
+    if (audioManager.enqueueRingPcm16(pcm, samples) != samples) {
+      stopSpeakerClip("Speaker test failed to queue PCM");
+      return;
+    }
+  }
+  if (speakerTone.finished()) audioManager.finishPlayback();
+}
+#endif
+
 void triggerBuzz(unsigned long durationMs = 250, bool force = false) {
   if ((!buzzerEnabled || !navBeepEnabled) && !force) return;
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  queueSpeakerTone(2400, durationMs, false);
+#else
   isBuzzing = true;
   buzzStartTime = millis();
   buzzDuration = durationMs;
   tone(BUZZER_PIN, 2400);
   addLog("BUZZER", ">>> BUZZER TRIGGERED: " + String(durationMs) + "ms");
-}
-
-// Plays a short tone at an explicit frequency (used by the buzzer test row).
-void triggerBuzzTone(unsigned long durationMs, unsigned int freqHz) {
-  if (!buzzerEnabled) return;
-  isBuzzing = true;
-  buzzStartTime = millis();
-  buzzDuration = durationMs;
-  tone(BUZZER_PIN, freqHz);
-  addLog("BUZZER", ">>> TEST TONE " + String(freqHz) + "Hz " + String(durationMs) + "ms");
+#endif
 }
 
 void stopBuzzer() {
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  stopSpeakerClip("Speaker test stopped");
+#else
+  isBuzzing = false;
+#endif
   noTone(BUZZER_PIN);
   digitalWrite(BUZZER_PIN, HIGH);
 }
@@ -1721,10 +1810,16 @@ void drawSettingsMenu() {
         drawUtf8Text(22, y + 6, String(buf), 1, titleCol, COL_CARD, 196);
         drawUtf8Text(24, y + 22, tr("PLAY: Bật/tắt tiếng bấm nút", "PLAY: Toggle button beep"), 1, COL_MUTED, COL_CARD, 194);
       } else if (i == 3) {
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+        snprintf(buf, sizeof(buf), "%s%s", pfx.c_str(), tr("THỬ LOA", "TEST SPEAKER"));
+        drawUtf8Text(22, y + 6, String(buf), 1, titleCol, COL_CARD, 196);
+        drawUtf8Text(24, y + 22, tr("PLAY: Phát thử / dừng", "PLAY: Test / stop"), 1, COL_MUTED, COL_CARD, 194);
+#else
         snprintf(buf, sizeof(buf), "%s%s", pfx.c_str(), tr("THỬ TIẾNG CÒI (TEST)", "TEST BUZZER"));
         drawUtf8Text(22, y + 6, String(buf), 1, titleCol, COL_CARD, 196);
         snprintf(buf, sizeof(buf), tr("PLAY: Phát thử %dHz", "PLAY: Test %dHz"), MORSE_TEST_FREQ);
         drawUtf8Text(24, y + 22, String(buf), 1, COL_MUTED, COL_CARD, 194);
+#endif
       } else if (i == 4) {
         snprintf(buf, sizeof(buf), "%s%s", pfx.c_str(), tr("QUAY LẠI MENU CHÍNH", "BACK TO MAIN MENU"));
         drawUtf8Text(22, y + 6, String(buf), 1, titleCol, COL_CARD, 196);
@@ -2397,8 +2492,7 @@ void drawWakeupCheckView(bool viewChanged) {
 }
 
 void performOtaUpdate(const String& url, const String& ver) {
-  noTone(BUZZER_PIN);
-  isBuzzing = false;
+  stopBuzzer();
   if (!url.length() || WiFi.status() != WL_CONNECTED) return;
   addLog("OTA", "Starting OTA -> " + ver + " (" + url + ")");
   if (mqtt.connected()) {
@@ -3203,6 +3297,9 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       if (doc.containsKey("buzzer_enabled")) {
         buzzerEnabled = doc["buzzer_enabled"] | true;
         prefs.putBool("buzz_en", buzzerEnabled);
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+        if (!buzzerEnabled) stopSpeakerClip("Speaker test stopped by mute");
+#endif
       }
       if (doc.containsKey("buzzer_duration")) {
         buzzerDurationSetting = doc["buzzer_duration"] | 40;
@@ -3591,7 +3688,9 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     String action = doc["action"] | "";
     if (action == "stop_alarm") {
       isAlarmActive = false;
+#if !DESKFLOW_ENABLE_EXTERNAL_SPEAKER
       isBuzzing = false;
+#endif
       stopMorsePlayback();
       melodyStop();
       alarmTuneStop();
@@ -4509,8 +4608,7 @@ void triggerPairCodeRequestFromMenu() {
 }
 
 void triggerSelfOtaFromMenu() {
-  noTone(BUZZER_PIN);
-  isBuzzing = false;
+  stopBuzzer();
   if (WiFi.status() != WL_CONNECTED) {
     if (tft) {
       tft->fillScreen(COL_BG);
@@ -4694,6 +4792,9 @@ void handleMenuPlay() {
     if (buzzerCurrentItem == 0) {
       buzzerEnabled = !buzzerEnabled;
       prefs.putBool("buzz_en", buzzerEnabled);
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+      if (!buzzerEnabled) stopSpeakerClip("Speaker test stopped by mute");
+#endif
       publishHardwareSettingsUpdate();
       screenNeedUpdate = true;
       if (buzzerEnabled) triggerBuzz(35);
@@ -4721,7 +4822,21 @@ void handleMenuPlay() {
       screenNeedUpdate = true;
       if (navBeepEnabled) triggerBuzz(35, true);
     } else if (buzzerCurrentItem == 3) {
-      triggerBuzzTone(buzzerDurationSetting, MORSE_TEST_FREQ);
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+      if (speakerTestActive) stopSpeakerClip("Speaker test stopped by user");
+      else if (queueSpeakerTone(MORSE_TEST_FREQ, 750, true)) addLog("AUDIO", "Speaker test queued");
+      else addLog("AUDIO", "Speaker test busy");
+#else
+      if (isBuzzing) {
+        isBuzzing = false;
+        stopBuzzer();
+      } else if (buzzerEnabled) {
+        isBuzzing = true;
+        buzzStartTime = millis();
+        buzzDuration = buzzerDurationSetting;
+        tone(BUZZER_PIN, MORSE_TEST_FREQ);
+      }
+#endif
     } else if (buzzerCurrentItem == 4) {
       menuState = MENU_MAIN;
       screenNeedUpdate = true;
@@ -5105,6 +5220,10 @@ void setup() {
   WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
 #endif
 
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  i2sAudioDriver.ensureAmpPinSafeLow();
+  esp_register_shutdown_handler(muteSpeakerBeforeRestart);
+#endif
   Serial.begin(115200);
   delay(100);
 
@@ -5185,7 +5304,12 @@ void setup() {
   if (storageManager.begin(SPI)) {
     addLog("SD", "MicroSD mounted (" + String((unsigned long)(storageManager.totalBytes() / (1024ULL * 1024ULL))) + " MB)");
   }
-  audioManager.begin();
+  if (!audioManager.begin()) {
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+    addLog("AUDIO", "Speaker PCM buffers unavailable");
+#endif
+  }
+  audioManager.setVolumePercent(40);
 
   WiFi.mode(WIFI_AP_STA);
   WiFi.setAutoReconnect(true);
@@ -5298,7 +5422,10 @@ void loop() {
   server.handleClient();
   handleHardwareButtons();
   storageManager.update();
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  updateSpeakerClip();
   audioManager.update();
+#endif
 
   // 1. Math Alarm: dedicated "DeskFlow Alert" tune + red LED strobe until solved
   if (isAlarmActive) {
@@ -5319,10 +5446,13 @@ void loop() {
     }
   }
   // 2. Tiếng bíp đơn lẻ theo lệnh /buzz
+#if !DESKFLOW_ENABLE_EXTERNAL_SPEAKER
   else if (isBuzzing && (millis() - buzzStartTime >= buzzDuration)) {
     isBuzzing = false;
     stopBuzzer();
   }
+
+#endif
 
   // 3. Non-blocking Morse playback (the alarm uses its own dedicated tune)
   updateMorsePlayback();

@@ -1,6 +1,6 @@
 # DeskFlow — Project Memory & Architecture Reference
 
-> **Canonical Version:** `2.4.11` (from [`VERSION`](VERSION))  
+> **Canonical Version:** `3.0.0` (from [`VERSION`](VERSION))
 > **Repository:** `HenryYT13/deskflow-app`  
 > **Scope:** Cross-platform client applications (Android, Windows, Linux, macOS) + ESP32 Station firmware. The backend REST/MQTT server and browser extension referenced by clients are **not** in this repository.
 
@@ -22,7 +22,7 @@
 
 | Path | Responsibility |
 |---|---|
-| [`VERSION`](VERSION) | Single source of truth for semver (`2.4.11`). |
+| [`VERSION`](VERSION) | Single source of truth for semver (`3.0.0`). |
 | [`global.json`](global.json) | Pins .NET SDK `8.0.100` (`latestFeature`). |
 | [`scripts/sync_version.py`](scripts/sync_version.py) | Propagates `VERSION` across Linux, Windows, macOS, and ESP32 (`android-app` reads `VERSION` directly in Gradle). |
 | [`shared/api-contracts/`](shared/api-contracts/) | Partial [`openapi.yaml`](shared/api-contracts/openapi.yaml) and [`mqtt-contracts.json`](shared/api-contracts/mqtt-contracts.json) (**lagging behind actual clients/firmware**). |
@@ -214,6 +214,8 @@ flowchart LR
 - **Connectivity:** Simultaneous `WIFI_AP_STA` — open SoftAP `"DeskFlow-Station"` (`192.168.4.1`) + multi-network STA auto-connect by strongest RSSI (stored in NVS `wifi_array`).
 - **Display Views:** 18 views in `VIEW_MENU_ITEMS` (long `PREV` opens View Selector; long `PLAY` cycles a subset of 11 views; long `NEXT` opens 13-item Hardware Settings menu).
 - **ESP32-S3 & Custom Dual-PCB Hardware (`firmware-esp32/deskflow_s3/`, `hardware/`):** `ESP32-S3-WROOM-1-N16R8` (`IO35/36/37` reserved for Octal PSRAM, `IO19/20` native USB, `GPIO42` Touch INT, `GPIO38` on expansion header only). Custom Main Controller PCB (`108.0 × 86.0 mm`, `BQ24072` + `TPS63020` + `TPS61088` + `2S VEC3R0335QG` supercap hold-up / `TPS2116` mux + dual `TPS2553` + full `.wrl`/`.step` 3D models) pairs over locking 5-pin JST GH `SM05B-GHS-TB` (`J_TOUCH` <-> `JT1`) with `deskflow-touch-panel` (`84.0 × 33.0 mm`, `3× TTP223-BA6` Active-HIGH `GPIO4/5/6` supported via `DESKFLOW_TOUCH_PANEL_TTP223 = 1`).
+
+- **S3 Speaker:** MAX98357A on GPIO21 BCLK, GPIO40 WS, GPIO41 DIN and active-high GPIO18 SD_MODE. Default S3 builds send short notifications and the local test as 22.05 kHz PCM through a PSRAM ring or bounded internal fallback and an internal DMA-capable transfer buffer. The alarm, Morse and MIDI retain GPIO17 with speaker exclusion.
 
 ---
 
