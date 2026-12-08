@@ -159,7 +159,7 @@ jobs:
             win/dist/*.exe
             win/dist/*.zip
 
-  macos:
+  # macos:
     needs: [prepare_release]
     # This repository's hosted macos-14 jobs are cancelled before allocation.
     # macos-latest has successfully allocated the required ARM runner.
