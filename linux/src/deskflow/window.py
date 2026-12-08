@@ -3457,16 +3457,6 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
             description="Giao dịch chỉ được xác nhận sau khi DeskFlow Backend xác minh.",
         )
         page.add(group)
-        self.donation_amount = Adw.EntryRow(title="Số tiền (VNĐ)")
-        self.donation_amount.set_text("50000")
-        group.add(self.donation_amount)
-        presets = Gtk.FlowBox()
-        presets.set_selection_mode(Gtk.SelectionMode.NONE)
-        for amount in (20000, 50000, 100000):
-            button = Gtk.Button(label=f"{amount:,} VNĐ")
-            button.connect("clicked", lambda _b, value=amount: self.donation_amount.set_text(str(value)))
-            presets.append(button)
-        group.add(presets)
         self.donation_name = Adw.EntryRow(title="Tên người ủng hộ (không bắt buộc)")
         self.donation_message = Adw.EntryRow(title="Lời nhắn (không bắt buộc)")
         group.add(self.donation_name)
@@ -3475,56 +3465,111 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
         create.add_css_class("suggested-action")
         create.connect("clicked", self._on_create_donation)
         group.add(create)
+        self.donation_create = create
+        self._donation_id = ""
+        self._donation_qr_url = None
+        self._donation_memo = ""
         self.donation_status = Gtk.Label(label="Chưa có yêu cầu ủng hộ.", xalign=0.0, wrap=True)
         self.donation_qr = Gtk.Picture()
         self.donation_qr.set_size_request(220, 220)
         group.add(self.donation_status)
         group.add(self.donation_qr)
-        refresh = Gtk.Button(label="Làm mới trạng thái")
-        refresh.connect("clicked", self._on_refresh_donation)
-        group.add(refresh)
+        self.donation_copy = Gtk.Button(label="Sao chép nội dung")
+        self.donation_copy.set_visible(False)
+        self.donation_copy.connect("clicked", lambda button: button.get_clipboard().set(self._donation_memo))
+        group.add(self.donation_copy)
         return page
 
     def _on_create_donation(self, *_args: Any) -> None:
-        try:
-            amount = int(self.donation_amount.get_text().strip())
-        except ValueError:
-            self.donation_status.set_text("Số tiền không hợp lệ.")
-            return
+        self.donation_create.set_sensitive(False)
+        name = self.donation_name.get_text() or None
+        message = self.donation_message.get_text() or None
         self.donation_status.set_text("Đang tạo yêu cầu qua DeskFlow Backend...")
         def done(result: ApiResult) -> None:
             if not result.ok or not isinstance(result.data, dict):
                 self.donation_status.set_text(result.error_message or "Không thể tạo yêu cầu.")
+                self.donation_create.set_sensitive(True)
                 return
-            self._donation_id = str(result.data.get("donation", {}).get("id") or "")
+            session = result.data.get("donation") or {}
+            self._donation_id = str(session.get("id") or "")
             self._show_donation(result.data)
-        self._run_bg(lambda: self.api_client.create_donation(amount, self.donation_name.get_text() or None, self.donation_message.get_text() or None), done)
+            if self._donation_id and session.get("status") == "pending" and result.data.get("payment"):
+                GLib.timeout_add_seconds(3, self._poll_donation, self._donation_id, session["expires_at"])
+            else:
+                self.donation_create.set_sensitive(True)
+        self._run_bg(lambda: self.api_client.create_donation(donor_name=name, message=message), done)
 
-    def _on_refresh_donation(self, *_args: Any) -> None:
-        donation_id = getattr(self, "_donation_id", "")
-        if not donation_id:
-            return
-        self._run_bg(lambda: self.api_client.get_donation(donation_id), lambda result: self._show_donation(result.data) if result.ok and isinstance(result.data, dict) else self.donation_status.set_text(result.error_message))
+    def _poll_donation(self, donation_id: str, expires_at: int) -> bool:
+        if self._donation_id != donation_id:
+            return False
+
+        def done(result: ApiResult) -> None:
+            if self._donation_id != donation_id:
+                return
+            if result.ok and isinstance(result.data, dict):
+                session = result.data.get("donation") or {}
+                if session.get("id") == donation_id:
+                    self._show_donation(result.data)
+                    if session.get("status") != "pending":
+                        self.donation_create.set_sensitive(True)
+                        amount = session.get("amount_vnd")
+                        if session.get("status") == "completed" and type(amount) is int and amount > 0:
+                            value = f"{amount:,}".replace(",", ".")
+                            toast = Adw.Toast.new(f"Đã nhận {value} ₫. Cảm ơn bạn đã ủng hộ DeskFlow!")
+                            toast.set_timeout(5)
+                            self.toast_overlay.add_toast(toast)
+                        return
+            else:
+                self.donation_status.set_text("Mất kết nối. Đang thử lại…")
+            if GLib.get_real_time() // 1_000_000 < expires_at:
+                GLib.timeout_add_seconds(3, self._poll_donation, donation_id, expires_at)
+            else:
+                self._show_donation({"donation": {"status": "expired"}})
+                self.donation_create.set_sensitive(True)
+
+        self._run_bg(lambda: self.api_client.get_donation(donation_id), done)
+        return False
 
     def _show_donation(self, data: Dict[str, Any]) -> None:
         donation = data.get("donation") or {}
         payment = data.get("payment") or {}
-        self.donation_status.set_text(f"Trạng thái: {donation.get('status', 'unknown')}\nSố tiền: {donation.get('amount_vnd', 0):,} VNĐ\nNội dung: {payment.get('memo', donation.get('payment_code', ''))}")
+        lines = [f"Trạng thái: {donation.get('status', 'unknown')}"]
+        amount = donation.get("amount_vnd")
+        if amount is not None:
+            lines.append(f"Số tiền: {amount:,} VNĐ")
+        self._donation_memo = payment.get("memo", "")
+        self.donation_copy.set_visible(bool(self._donation_memo))
+        if payment:
+            lines.extend([f"{payment['bank']} · {payment['account']}", payment.get("account_holder") or "",
+                          f"Nội dung: {self._donation_memo}"])
+        self.donation_status.set_text("\n".join(filter(None, lines)))
         url = payment.get("qr_image_url")
+        if self._donation_qr_url == url:
+            return
+        self._donation_qr_url = url
+        self.donation_qr.set_paintable(None)
         if url:
-            self.donation_qr.set_resource(None)
-            self.donation_qr.set_filename(None)
-            self.donation_qr.set_paintable(None)
             def load_qr() -> Optional[Gdk.Texture]:
                 try:
                     with urllib.request.urlopen(str(url), timeout=10) as response:
                         return Gdk.Texture.new_from_bytes(GLib.Bytes.new(response.read()))
                 except Exception:
                     return None
-            self._run_bg(load_qr, lambda tex: self.donation_qr.set_paintable(tex) if tex else self.donation_status.set_text(self.donation_status.get_text() + "\nKhông tải được QR từ backend."))
+            def show_qr(texture: Optional[Gdk.Texture]) -> None:
+                if self._donation_qr_url == url:
+                    self.donation_qr.set_paintable(texture)
+                    if texture is None:
+                        self._donation_qr_url = None
+            self._run_bg(load_qr, show_qr)
 
     def _build_settings_page(self) -> Gtk.Widget:
         page = Adw.PreferencesPage()
+
+        support = Adw.PreferencesGroup()
+        donate = Gtk.Button(label="Ủng hộ DeskFlow")
+        donate.connect("clicked", lambda *_: self.content_stack.set_visible_child_name("donate"))
+        support.add(donate)
+        page.add(support)
 
         # Theme & Scheduled Dark Mode group
         theme_group = Adw.PreferencesGroup(

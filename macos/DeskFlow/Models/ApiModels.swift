@@ -23,7 +23,7 @@ public enum AppThemeMode: String, CaseIterable, Codable, Identifiable {
 public struct DonationDto: Codable, Identifiable {
     public let id: String
     public let paymentCode: String
-    public let amountVnd: Int
+    public let amountVnd: Int?
     public let anonymous: Bool
     public let status: String
     public let createdAt: Int64
@@ -36,7 +36,7 @@ public struct DonationPaymentDto: Codable {
     public let bank: String
     public let account: String
     public let accountHolder: String?
-    public let amountVnd: Int
+    public let amountVnd: Int?
     public let memo: String
     public let qrImageUrl: String
     enum CodingKeys: String, CodingKey { case bank, account, memo; case accountHolder = "account_holder"; case amountVnd = "amount_vnd"; case qrImageUrl = "qr_image_url" }

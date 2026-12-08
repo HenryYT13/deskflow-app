@@ -22,6 +22,7 @@ public sealed partial class MainWindow : Window
     private DispatcherQueueTimer? _pairPollTimer;
     private string? _activePairSessionId;
     private string? _activeDonationId;
+    private string? _donationMemo;
     private bool _isLoaded;
 
     // ---- Focus Mode hard lock ----
@@ -391,35 +392,77 @@ public sealed partial class MainWindow : Window
         if (tag == "settings") RefreshDevices();
     }
 
-    private void DonationPreset_Click(object sender, RoutedEventArgs e)
+    private void OpenDonation_Click(object sender, RoutedEventArgs e) => MainNavView.SelectedItem = NavDonationItem;
+
+    private void DonationCopy_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string amount }) DonationAmountBox.Text = amount;
+        if (_donationMemo is null) return;
+        var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        data.SetText(_donationMemo);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
     }
 
     private async void DonationCreate_Click(object sender, RoutedEventArgs e)
     {
-        if (!int.TryParse(DonationAmountBox.Text, out var amount) || amount < 1000) { DonationStatusText.Text = "Số tiền tối thiểu là 1.000 VNĐ."; return; }
         DonationCreateButton.IsEnabled = false;
-        var result = await _client.CreateDonationAsync(amount, DonationNameBox.Text, DonationMessageBox.Text, DonationAnonymousBox.IsChecked == true);
+        DonationNotice.IsOpen = false;
+        var result = await _client.CreateDonationAsync(DonationNameBox.Text, DonationMessageBox.Text, DonationAnonymousBox.IsChecked == true);
         DonationCreateButton.IsEnabled = true;
         if (!result.Ok || result.Data?.Donation == null) { DonationStatusText.Text = result.Message; return; }
         _activeDonationId = result.Data.Donation.Id;
         RenderDonation(result.Data);
+        if (result.Data.Donation.Status == "pending" && result.Data.Payment != null)
+            await PollDonationAsync(result.Data.Donation);
     }
 
-    private async void DonationRefresh_Click(object sender, RoutedEventArgs e)
+    private async Task PollDonationAsync(DonationDto session)
     {
-        if (string.IsNullOrWhiteSpace(_activeDonationId)) return;
-        var result = await _client.GetDonationAsync(_activeDonationId);
-        if (!result.Ok || result.Data == null) { DonationStatusText.Text = result.Message; return; }
-        RenderDonation(result.Data);
+        DonationCreateButton.IsEnabled = false;
+        do
+        {
+            await Task.Delay(3000);
+            if (_activeDonationId != session.Id) return;
+            var result = await _client.GetDonationAsync(session.Id);
+            if (_activeDonationId != session.Id) return;
+            if (result.Ok && result.Data?.Donation is { } update && update.Id == session.Id)
+            {
+                RenderDonation(result.Data);
+                if (update.Status != "pending")
+                {
+                    DonationCreateButton.IsEnabled = true;
+                    if (update.Status == "completed" && update.AmountVnd is > 0)
+                    {
+                        DonationNotice.Message = $"Đã nhận {update.AmountVnd:N0} ₫. Cảm ơn bạn đã ủng hộ DeskFlow!";
+                        DonationNotice.IsOpen = true;
+                        await Task.Delay(5000);
+                        if (_activeDonationId == session.Id) DonationNotice.IsOpen = false;
+                    }
+                    return;
+                }
+            }
+            else DonationStatusText.Text = "Mất kết nối. Đang thử lại…";
+        } while (DateTimeOffset.UtcNow.ToUnixTimeSeconds() < session.ExpiresAt);
+        DonationQrImage.Source = null;
+        DonationCopyButton.Visibility = Visibility.Collapsed;
+        DonationStatusText.Text = "Đã hết thời gian chờ xác nhận.";
+        DonationCreateButton.IsEnabled = true;
     }
 
     private void RenderDonation(DonationResponseDto data)
     {
         if (data.Donation == null) return;
-        DonationStatusText.Text = $"Trạng thái: {data.Donation.Status}\nSố tiền: {data.Donation.AmountVnd:N0} VNĐ\nNội dung: {data.Payment?.Memo ?? data.Donation.PaymentCode}";
-        if (!string.IsNullOrWhiteSpace(data.Payment?.QrImageUrl)) DonationQrImage.Source = new BitmapImage(new Uri(data.Payment.QrImageUrl));
+        DonationStatusText.Text = $"Trạng thái: {data.Donation.Status}";
+        if (data.Donation.AmountVnd is { } amount) DonationStatusText.Text += $"\nSố tiền: {amount:N0} VNĐ";
+        if (data.Payment is { } payment)
+            DonationStatusText.Text += $"\n{payment.Bank} · {payment.Account} · {payment.AccountHolder}\nNội dung: {payment.Memo}";
+        _donationMemo = data.Payment?.Memo;
+        DonationCopyButton.Visibility = _donationMemo is null ? Visibility.Collapsed : Visibility.Visible;
+        if (Uri.TryCreate(data.Payment?.QrImageUrl, UriKind.Absolute, out var qr))
+        {
+            if (DonationQrImage.Source is not BitmapImage image || image.UriSource != qr)
+                DonationQrImage.Source = new BitmapImage(qr);
+        }
+        else DonationQrImage.Source = null;
     }
 
     private async void GatePairButton_Click(object sender, RoutedEventArgs e)

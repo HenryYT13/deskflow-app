@@ -42,7 +42,7 @@ data class PairSessionApproveResponse(
 
 @Serializable
 data class DonationCreateRequest(
-    @SerialName("amount_vnd") val amountVnd: Int,
+    @SerialName("amount_vnd") val amountVnd: Int?,
     @SerialName("donor_name") val donorName: String? = null,
     @SerialName("message") val message: String? = null,
     @SerialName("anonymous") val anonymous: Boolean = false
@@ -52,7 +52,7 @@ data class DonationCreateRequest(
 data class DonationDto(
     @SerialName("id") val id: String,
     @SerialName("payment_code") val paymentCode: String,
-    @SerialName("amount_vnd") val amountVnd: Int,
+    @SerialName("amount_vnd") val amountVnd: Long?,
     @SerialName("anonymous") val anonymous: Boolean,
     @SerialName("status") val status: String,
     @SerialName("created_at") val createdAt: Long,
@@ -65,7 +65,7 @@ data class DonationPaymentDto(
     @SerialName("bank") val bank: String,
     @SerialName("account") val account: String,
     @SerialName("account_holder") val accountHolder: String? = null,
-    @SerialName("amount_vnd") val amountVnd: Int,
+    @SerialName("amount_vnd") val amountVnd: Long?,
     @SerialName("memo") val memo: String,
     @SerialName("qr_image_url") val qrImageUrl: String
 )

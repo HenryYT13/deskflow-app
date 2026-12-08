@@ -378,6 +378,7 @@ public struct MainSplitView: View {
                         case .donate:
                             DonationMacView(client: client)
                         case .settings:
+                            Button(tr("Ủng hộ DeskFlow")) { selectedSection = .donate }
                             SettingsMacView(client: client)
                         }
                     }

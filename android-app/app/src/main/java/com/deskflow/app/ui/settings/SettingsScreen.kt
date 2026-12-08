@@ -50,6 +50,7 @@ fun SettingsScreen(
     securePreferences: SecurePreferences,
     onBack: () -> Unit,
     onUnpaired: () -> Unit,
+    onDonate: () -> Unit,
     onOpenScreenSwitcher: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -497,6 +498,9 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(4.dp))
 
             // ================= 1. NAVIGATION BAR POSITION =================
+            OutlinedButton(onClick = onDonate, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.donation_title))
+            }
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
