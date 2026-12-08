@@ -160,11 +160,11 @@ jobs:
             win/dist/*.zip
 
   # macos:
-    needs: [prepare_release]
+    # needs: [prepare_release]
     # This repository's hosted macos-14 jobs are cancelled before allocation.
     # macos-latest has successfully allocated the required ARM runner.
-    runs-on: macos-latest
-    steps:
+    # runs-on: macos-latest
+    # steps:
       - uses: actions/checkout@v4
       - name: Build macOS Application (DMG, ZIP, Ad-Hoc / Notarized)
         env:
