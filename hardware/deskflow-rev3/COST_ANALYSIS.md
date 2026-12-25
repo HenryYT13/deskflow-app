@@ -1,6 +1,7 @@
 # DeskFlow Rev 3.0 — Manufacturing & Assembly Cost Analysis
 
-> **Status:** Estimates derived from live JLCPCB SMT component API pricing and published JLCPCB Economic PCBA fee schedules (Dec 2026) for **5 bare PCBs + 2 assembled boards**. Excludes international courier shipping, customs/VAT, and locally sourced DNP supercapacitors (`SC1`/`SC2`). Always verify final totals in JLCPCB's live checkout cart before ordering.
+> **Status:** Estimates derived from live JLCPCB SMT component API pricing and published JLCPCB Economic PCBA fee schedules (Dec 2026) for **5 bare PCBs + 2 assembled boards**. Excludes international courier shipping, customs/VAT, and locally sourced DNP supercapacitors (`SC1`/`SC2`). Always verify final totals in JLCPCB's live checkout cart before ordering.  
+> **Live `connect_cost` Update (2026-12-25):** Cuprio's live JLCPCB quote estimator (`connect_cost(boards=2)`) returns **`\$90.45`** (`\$7.00` bare + `\$56.88` assembly [`15 × \$3.07` Extended] + `\$26.57` parts incl. actual MOQ/attrition), or **`\$122.54`** (`\$24.51`/brd) for 5 assembled boards. See the full factory-SMT optimization study and verified Basic `CJ431` (`C3113`, `-\$3.05`) drop-in in [`reports/COST_OPTIMIZATION_STUDY_REV37.md`](reports/COST_OPTIMIZATION_STUDY_REV37.md).
 
 ---
 

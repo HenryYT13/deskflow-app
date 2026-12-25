@@ -1,7 +1,8 @@
 # DeskFlow Rev 3.0 — Current Verified Status
 
-> **Last Verified:** 2026-12-25 (Cuprio `revision 37` + KiCad `10.0.8` CLI)  
-> **Live Cuprio Board:** `3f88a833-6bbf-4639-8590-7c587f87fdb3` (`3F88A8`)
+> **Last Verified:** 2026-12-25 (Live Cuprio MCP `revision 37` + KiCad `9.0.2` & `10.0.8` CLI)  
+> **Live Cuprio Board:** `3f88a833-6bbf-4639-8590-7c587f87fdb3` (`3F88A8`)  
+> **Latest Audit & Review Reports:** [`reports/PRE_PRODUCTION_AUDIT_REV37.md`](reports/PRE_PRODUCTION_AUDIT_REV37.md) | [`reports/ENGINEERING_REVIEW_KEREM.md`](reports/ENGINEERING_REVIEW_KEREM.md) | [`reports/COST_OPTIMIZATION_STUDY_REV37.md`](reports/COST_OPTIMIZATION_STUDY_REV37.md)
 
 ---
 
@@ -28,7 +29,7 @@
 | :--- | :--- | :--- |
 | **Electrical Safety of Power & Brownout Circuit** | **Unverified on physical hardware** (automated ERC/DRC never proves electrical safety!) | Independent engineering review & sign-off by Kerem (`reports/ENGINEERING_REVIEW_KEREM.md`). |
 | **`SW4` (BAT) & `SW5` (MASTER Mode B) Power Switches** | **Proposed only — NOT implemented on Cuprio `rev 37` or `kicad/`** | Awaiting Kerem's engineering sign-off on `Q1A/B+Q4A/B` SOA, `D4 SS34` USB-only bypass, `Q6` back-feed, `D5/D6`, `R8/R9` tap, and `SW5` Pole B. |
-| **JLCPCB Cost Estimates (`\$84.01` / `\$88.47`)** | **Estimated** from live JLCPCB API part prices + published JLCPCB Economic PCBA fee schedule (Dec 2026) | Verify exact totals, stock, attrition, and shipping in JLCPCB's live checkout cart before paying. |
+| **JLCPCB Cost Estimates (`\$84.01` manual / `\$90.45` live `connect_cost`)** | **Estimated** — live `connect_cost(boards=2)` (`2026-12-25`) returns **`\$90.45`** (`+\$6.44` from real MOQ/attrition & `\$3.07`/SKU FX); `5` assembled = `\$122.54` (`\$24.51`/brd); see [`reports/COST_OPTIMIZATION_STUDY_REV37.md`](reports/COST_OPTIMIZATION_STUDY_REV37.md) (verified `CJ431` `C3113` Basic `-\$3.05` drop-in) | Verify exact totals, stock (`C55218897` low at `415` pcs), attrition, and shipping in JLCPCB's live checkout cart before paying. |
 | **Physical Peripheral Module Pinouts (`J2–J7`)** | **Assumed from standard breakout conventions** (`s3_hardware_config.h` + Rev 2.1 docs) | Owner must physically inspect/measure the actual ST7789, TTP223, MicroSD, MAX98357A, WS2812B, and buzzer modules before fabrication. |
 | **JLCPCB Pick-and-Place Rotations (`CPL`)** | `manufacturing/DeskFlow_Rev3_CPL_KiCad.csv` uses raw KiCad footprint rotations | Manually download Cuprio's official `DeskFlow-Rev-3-0-CPL.csv` (or verify every IC/diode/connector rotation in JLCPCB's live 3D SMT preview!) before ordering. |
 | **Enclosure Z-Headroom** | Case Studio default `9.5 mm` ceiling only leaves `1.0 mm` over `8.5 mm` `J2–J8` headers and does not clear upright `20.5 mm` `SC1/SC2` | Size final production enclosure for `>= 22–24 mm` internal height (upright `SC1/SC2` + harnesses) or `>= 16 mm` with `SC1/SC2` laid flat. |
