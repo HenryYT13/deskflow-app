@@ -1,0 +1,3 @@
+Designator,MPN,Value,Footprint,X_mm,Y_mm,Layer,Notes
+SC1,TV0820-3R0335-R,3.3F 3.0V DNP,THT-D8.0mm-P3.5mm,39.00,58.00,Top,DNP local supercapacitor 1 of 2 for 1S2P backup
+SC2,TV0820-3R0335-R,3.3F 3.0V DNP,THT-D8.0mm-P3.5mm,50.00,58.00,Top,DNP local supercapacitor 2 of 2 for 1S2P backup

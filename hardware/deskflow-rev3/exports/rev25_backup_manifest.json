@@ -1,0 +1,225 @@
+{
+  "board_id": "3f88a833-6bbf-4639-8590-7c587f87fdb3",
+  "backup_revision": 25,
+  "project_name": "DeskFlow Rev 3.0",
+  "captured_at": "2026-12-24T19:08:00+07:00",
+  "summary": {
+    "size_mm": [
+      94,
+      70
+    ],
+    "layers": 4,
+    "mask": "green",
+    "finish": "hasl",
+    "parts": 115,
+    "routed": "270/270",
+    "erc_drc_blockers": 0,
+    "jlcpcb_dfm_findings": 0,
+    "visual_backups": [
+      "../screenshots/rev25_backup/DeskFlow_Rev3_Rev25_Backup_Top.png",
+      "../screenshots/rev25_backup/DeskFlow_Rev3_Rev25_Backup_3D.png"
+    ]
+  },
+  "rev25_artwork_restore": [
+    {
+      "id": "brand_name",
+      "kind": "text",
+      "side": "top",
+      "text": "DeskFlow",
+      "x": 49.22,
+      "y": 3.84,
+      "size": 2.6
+    },
+    {
+      "id": "brand_rev",
+      "kind": "text",
+      "side": "top",
+      "text": "REV 3.0",
+      "x": 63.25,
+      "y": 18.5,
+      "size": 1.5
+    }
+  ],
+  "rev25_changed_labels_restore": [
+    {
+      "id": "lbl_SW1",
+      "text": "SW1 RST",
+      "side": "top",
+      "x": 31.2,
+      "y": 15.5,
+      "size": 1,
+      "rotation": 90,
+      "hidden": false
+    },
+    {
+      "id": "lbl_SW2",
+      "text": "SW2 BOOT",
+      "side": "top",
+      "x": 36.5,
+      "y": 18.9,
+      "size": 1,
+      "rotation": 0,
+      "hidden": false
+    },
+    {
+      "id": "lbl_SW3",
+      "text": "SW3 PWR",
+      "side": "top",
+      "x": 8.5,
+      "y": 35.8,
+      "size": 1,
+      "rotation": 0,
+      "hidden": false
+    },
+    {
+      "id": "lbl_J1",
+      "text": "J1 USB-C",
+      "side": "top",
+      "x": 11.4,
+      "y": 4.8,
+      "size": 1,
+      "rotation": 90,
+      "hidden": false
+    },
+    {
+      "id": "lbl_J2",
+      "text": "J2 TFT ST7789",
+      "side": "top",
+      "x": 92.5,
+      "y": 24,
+      "size": 1.1,
+      "rotation": 90,
+      "hidden": false
+    },
+    {
+      "id": "lbl_J3",
+      "text": "J3 TOUCH",
+      "side": "top",
+      "x": 85.4,
+      "y": 5.5,
+      "size": 1,
+      "rotation": 90,
+      "hidden": false
+    },
+    {
+      "id": "lbl_J4",
+      "text": "J4 MICROSD",
+      "side": "top",
+      "x": 92.5,
+      "y": 47,
+      "size": 1.1,
+      "rotation": 90,
+      "hidden": false
+    },
+    {
+      "id": "lbl_J5",
+      "text": "J5 I2S AUDIO",
+      "side": "top",
+      "x": 76,
+      "y": 68.6,
+      "size": 1.1,
+      "rotation": 0,
+      "hidden": false
+    },
+    {
+      "id": "lbl_J6",
+      "text": "J6 WS2812B",
+      "side": "top",
+      "x": 29,
+      "y": 68.6,
+      "size": 1,
+      "rotation": 0,
+      "hidden": false
+    },
+    {
+      "id": "lbl_J7",
+      "text": "J7 BUZZER",
+      "side": "top",
+      "x": 32,
+      "y": 1.1,
+      "size": 1,
+      "rotation": 0,
+      "hidden": false
+    },
+    {
+      "id": "lbl_J8",
+      "text": "J8 UART/I2C",
+      "side": "top",
+      "x": 15,
+      "y": 68.6,
+      "size": 1.1,
+      "rotation": 0,
+      "hidden": false
+    },
+    {
+      "id": "lbl_J9",
+      "text": "J9 BAT 1S",
+      "side": "top",
+      "x": 5.5,
+      "y": 23.6,
+      "size": 1.1,
+      "rotation": 0,
+      "hidden": false
+    },
+    {
+      "id": "j2_map",
+      "text": "J2 TFT:\n1:GND 2:3V3\n3:SCK 4:MO\n5:RST 6:DC\n7:CS 8:BLK",
+      "side": "top",
+      "x": 68.2,
+      "y": 26.8,
+      "size": 1,
+      "rotation": 0,
+      "hidden": false
+    },
+    {
+      "id": "j3_map",
+      "text": "J3: 1:3V3 2:GND\n3:PLY 4:NXT 5:PRV",
+      "side": "top",
+      "x": 71.8,
+      "y": 13.8,
+      "size": 1,
+      "rotation": 0,
+      "hidden": false
+    },
+    {
+      "id": "j4_map",
+      "text": "J4 SD:\n1:CS 2:SCK\n3:MO 4:MI\n5:3V3 6:GND",
+      "side": "top",
+      "x": 73.6,
+      "y": 47,
+      "size": 1,
+      "rotation": 0,
+      "hidden": false
+    },
+    {
+      "id": "j5_map",
+      "text": "1:5V 2:GND\n3:SD 4:DIN\n5:BCK 6:LRC",
+      "side": "top",
+      "x": 74.5,
+      "y": 54,
+      "size": 1,
+      "rotation": 0,
+      "hidden": false
+    },
+    {
+      "id": "sc_banner",
+      "text": "BROWNOUT BACKUP",
+      "side": "top",
+      "x": 45.5,
+      "y": 65.6,
+      "size": 1.2,
+      "rotation": 0,
+      "hidden": false
+    },
+    {
+      "id": "sc_sub",
+      "text": "SC1/SC2 1S2P 3V 3.3F DNP",
+      "side": "top",
+      "x": 45.5,
+      "y": 67.7,
+      "size": 1,
+      "rotation": 0,
+      "hidden": false
+    }
+  ]
+}

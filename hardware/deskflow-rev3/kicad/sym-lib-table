@@ -1,0 +1,4 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "cuprio") (type "KiCad") (uri "${KIPRJMOD}/cuprio.kicad_sym") (options "") (descr "This board's symbols, from Cuprio"))
+)

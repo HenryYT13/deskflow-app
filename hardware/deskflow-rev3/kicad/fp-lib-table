@@ -1,0 +1,4 @@
+(fp_lib_table
+	(version 7)
+	(lib (name "cuprio") (type "KiCad") (uri "${KIPRJMOD}/cuprio.pretty") (options "") (descr "This board's footprints, from Cuprio"))
+)

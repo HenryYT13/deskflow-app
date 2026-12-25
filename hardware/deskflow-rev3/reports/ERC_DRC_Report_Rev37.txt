@@ -1,0 +1,26 @@
+DeskFlow Rev 3.0 — ERC & DRC Verification Report (Cuprio Revision 37)
+=====================================================================
+Board ID:        3f88a833-6bbf-4639-8590-7c587f87fdb3
+Cuprio URL:      https://cuprio.dev/app/connect/3f88a833-6bbf-4639-8590-7c587f87fdb3
+Revision:        37 (Non-electrical aesthetic draft; identical electricals to Rev 25 backup)
+Dimensions:      94.0 x 70.0 x 1.6 mm, 4-Layer FR-4 (Top, In1 GND, In2 3V3_MCU, Bottom)
+Parts:           115 total (113 Top SMT + 2 DNP local THT supercapacitors SC1, SC2)
+Routing Status:  270 / 270 connections routed (0 opens)
+Blocking Errors: 0 (PASS)
+Advisory Warnings (9 total: 2 layout advisory + 7 EasyEDA/assistant pin-name aliases):
+
+[Layout Advisory Warnings]
+1. 26 bends are 90 deg or sharper (5V_SYS at (34.7, 42.0), (28.3, 59.0), (13.1, 48.0),
+   SC_BST_FB at (60.3, 54.6), and 22 more). Advisory only; prefer 45 deg where space permits.
+2. VBUS_RAW narrowed to 0.3 mm for 3.154 mm (preferred rule was 0.5 mm) to complete breakout.
+
+[Schematic Pin-Label Alias Warnings (Verified Benign — Same Pin Numbers/Functions)]
+3. U1 (ESP32-S3-WROOM-1U-N16R8) Pad 41: EasyEDA "GND" / assistant "EP_GND"
+4. J1 (TYPE-C-31-M-12) Pads 1-4: EasyEDA "EH" / assistant "SHIELD1..SHIELD4"
+5. U2 (IP5306) Pad 9: EasyEDA "EP" / assistant "EP_GND"
+6. U7 (XC6206P332MR-G) Pad 2: "Vout"/"VOUT", Pad 3: "Vin"/"VIN"
+7. U8 (TL431A-MS) Pad 2: "C"/"CATHODE", Pad 3: "A"/"ANODE"
+8. U5 (TPS2116DRLR) Pads 2 & 7: "VOUT"/"VOUT1" & "VOUT2"
+9. U6 (SN74AHCT1G125DBVR) Pad 1: "OE#"/"OE_N"
+
+Note: Automatic checks only. Qualified human engineering review is required before fabrication.

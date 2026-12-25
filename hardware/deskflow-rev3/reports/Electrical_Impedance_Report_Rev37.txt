@@ -1,0 +1,19 @@
+DeskFlow Rev 3.0 — Electrical & Differential Pair Report (Cuprio Revision 37)
+=============================================================================
+Board ID: 3f88a833-6bbf-4639-8590-7c587f87fdb3 | Revision: 37
+
+Differential Pairs Measured:
+1. USB_DP_MCU / USB_DM_MCU (R5/R6 -> ESP32-S3 GPIO20/GPIO19)
+   - Differential Impedance (Z_diff): 93 ohm (target ~90 ohm USB Full-Speed)
+   - Length: 33.9 mm | Skew: 1.34 mm (max allowed: 800 mm)
+   - Geometry: 0.25 mm width, 0.16 mm gap, 0.262 mm to GND plane (Top layer)
+   - Coupled: 56.5% | Uncoupled: 3.1 mm | Unmatched vias: 0
+
+2. USB_DP_CONN / USB_DM_CONN (J1 USB-C -> D1 SRV05-4 -> R5/R6)
+   - Differential Impedance (Z_diff): 118 ohm (short 15 mm ESD/series-R stub)
+   - Length: 15.0 mm | Skew: 1.35 mm (max allowed: 800 mm)
+   - Necks: D1 (0.2 mm x 0.6 mm), J1 (0.15 mm x 2.0 mm) | Unmatched vias: 2
+
+Unmeasured Power/Status Nets (No High-Speed Impedance Target Required):
+  3V3_BUCK, 3V3_MCU, 3V3_SCAP, 5V_SYS, PWR_FAIL_N,
+  VBAT_CONN, VBAT_FUSED, VBAT_PMIC, VBUS_5V, VBUS_RAW, V_SCAP

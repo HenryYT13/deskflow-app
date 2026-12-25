@@ -1,0 +1,30 @@
+DeskFlow Rev 3.0 — Manufacturing DFM Report (Cuprio Revision 37)
+================================================================
+Board ID: 3f88a833-6bbf-4639-8590-7c587f87fdb3 | Revision: 37
+Status:   Draft (NOT signed off; NO orders submitted)
+Opens:    0 (270 / 270 routed)
+
+[JLCPCB Preset — TARGET MANUFACTURER]
+Result:   PASS — 0 findings
+Files available for manual owner download in Cuprio web UI:
+  - DeskFlow-Rev-3-0-gerbers.zip
+  - DeskFlow-Rev-3-0-ipc2581.xml
+  - DeskFlow-Rev-3-0-odb.tgz
+  - DeskFlow-Rev-3-0-netlist.ipc
+  - DeskFlow-Rev-3-0-fabrication.pdf
+  - DeskFlow-Rev-3-0-stackup.txt
+  - DeskFlow-Rev-3-0-outline.dxf
+  - DeskFlow-Rev-3-0-BOM.csv
+  - DeskFlow-Rev-3-0-CPL.csv
+  - DeskFlow-Rev-3-0-ibom.html
+  - DeskFlow-Rev-3-0-assembly.pdf
+  - DeskFlow-Rev-3-0-stencil.txt
+  - DeskFlow-Rev-3-0-testpoints.csv / .txt
+  - DeskFlow-Rev-3-0-DNP.csv
+  - DeskFlow-Rev-3-0-layers.pdf
+  - DeskFlow-Rev-3-0-statistics.txt
+  - DeskFlow-Rev-3-0-drc.txt
+
+[PCBWay Preset — Reference Only]
+Result:   1 finding (Annular ring: vias leave 0.125 mm copper vs. PCBWay 0.15 mm minimum;
+          JLCPCB accepts 0.125 mm annular ring cleanly with 0 findings.)

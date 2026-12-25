@@ -1,0 +1,22 @@
+DeskFlow Rev 3.0 — Case Studio Enclosure Clearance Report (Cuprio Revision 37)
+==============================================================================
+Board ID: 3f88a833-6bbf-4639-8590-7c587f87fdb3 | Revision: 37
+Solids Check: Closed, clear of the board and each other, and makeable
+Errors: 0 | Warnings: 0
+
+Baseline FDM Enclosure Geometry:
+  - Exterior size:  99.0 x 75.0 x 18.5 mm (2.0 mm walls)
+  - Mounting:       4 x M3 posts at (4.5, 4.5), (89.5, 4.5), (4.5, 65.5), (89.5, 65.5)
+  - Lid fastening:  Screwed down
+  - Z-clearance:    9.5 mm above PCB (1.0 mm over 8.5 mm J2-J8 headers), 3.4 mm under PCB
+  - Wall openings:  J1 USB-C (13.1 x 7.2 mm, 2.06 mm to base)
+                    J9 JST-PH (8.7 x 6.01 mm, 1.63 mm to base)
+  - Lid openings:   SW1, SW2, SW3 (4.16 x 4.16 mm caps), LED1, LED2, LED3 (2.0 x 2.0 mm pipes)
+
+Important Mechanical Design Notes for Production Case:
+  1. J2-J8 are 8.5 mm tall internal female headers and SC1/SC2 (TV0820-3R0335-R) are
+     D=8.0 x H=20.5 mm radial supercapacitors. Size production enclosure for >= 22-24 mm
+     internal Z height above PCB (for plugged wire harnesses + upright SC1/SC2), OR bend
+     SC1/SC2 leads 90 deg flat (~9 mm height) with >= 16 mm ceiling for angled plugs.
+  2. Post-approval Mode B update relocates J7 to lower-left and adds SW4/SW5 slide-switch
+     slots beside J1 along the top wall (11.5 mm center pitch, 3.2 mm actuator protrusion).
