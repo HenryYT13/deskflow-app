@@ -7,3 +7,9 @@ local.properties
 __pycache__/
 win/Tests/bin/
 win/Tests/obj/
+.DS_Store
+*-backups/
+*.kicad_pcb-bak
+*.kicad_sch-bak
+*.lck
+fp-info-cache
