@@ -251,6 +251,11 @@ volatile bool wifiGotIpEvent = false;
 volatile bool wifiDisconnectedEvent = false;
 volatile uint8_t wifiDisconnectReason = 0;
 bool wifiScanInProgress = false;
+bool wifiRecoveryScanRequested = false;
+bool wifiPortalScanRequested = false;
+bool wifiPortalScanReady = false;
+bool wifiPortalScanFailed = false;
+String wifiPortalScanJson = "[]";
 unsigned long wifiScanStartedAt = 0;
 unsigned long wifiNextRetryAt = 0;
 uint8_t wifiRetryAttempt = 0;
@@ -298,6 +303,7 @@ void startWifiRecoveryScan() {
       (long)(millis() - wifiNextRetryAt) < 0) return;
 
   WiFi.scanDelete();
+  wifiRecoveryScanRequested = true;
   int result = WiFi.scanNetworks(true, false);
   wifiScanStartedAt = millis();
   if (result == WIFI_SCAN_FAILED) {
@@ -309,8 +315,25 @@ void startWifiRecoveryScan() {
   if (result >= 0) completeWifiScan(result);
 }
 
+String serializeWifiScanResults(int networkCount) {
+  String json = "[";
+  JsonDocument ssidValue;
+  for (int i = 0; i < networkCount; ++i) {
+    String ssid = WiFi.SSID(i);
+    if (ssid.isEmpty()) continue;
+    if (json.length() > 1) json += ",";
+    json += "{\"ssid\":";
+    ssidValue.set(ssid);
+    serializeJson(ssidValue, json);
+    json += ",\"rssi\":" + String(WiFi.RSSI(i)) + "}";
+  }
+  json += "]";
+  return json;
+}
+
 void completeWifiScan(int networkCount) {
   if (!wifiScanInProgress && networkCount < 0) return;
+  if (wifiPortalScanRequested) wifiPortalScanJson = serializeWifiScanResults(networkCount);
 
   DynamicJsonDocument doc(8192);
   deserializeJson(doc, wifiListJson);
@@ -332,8 +355,15 @@ void completeWifiScan(int networkCount) {
     bestSSID = savedArr[0]["ssid"].as<String>();
     bestPass = savedArr[0]["pass"].as<String>();
   }
+  const bool recoveryScan = wifiRecoveryScanRequested;
+  wifiRecoveryScanRequested = false;
   WiFi.scanDelete();
   wifiScanInProgress = false;
+  if (wifiPortalScanRequested) {
+    wifiPortalScanRequested = false;
+    wifiPortalScanReady = true;
+  }
+  if (!recoveryScan) return;
   if (bestSSID.length() == 0) {
     addLog("WIFI", "No saved network available");
     wifiNextRetryAt = millis() + networkRetryDelay(wifiRetryAttempt++);
@@ -344,32 +374,44 @@ void completeWifiScan(int networkCount) {
   wifiNextRetryAt = millis() + networkRetryDelay(wifiRetryAttempt++);
 }
 
-void serviceWifiRecovery() {
-  if (WiFi.status() == WL_CONNECTED) {
-    if (wifiScanInProgress) {
-      WiFi.scanDelete();
-      wifiScanInProgress = false;
-    }
-    wifiRetryAttempt = 0;
-    wifiNextRetryAt = millis() + NETWORK_RETRY_BASE_MS;
-    return;
-  }
-  if (wifiScanInProgress) {
-    if (millis() - wifiScanStartedAt >= WIFI_SCAN_TIMEOUT_MS) {
-      WiFi.scanDelete();
-      wifiScanInProgress = false;
+void serviceWifiScan() {
+  if (!wifiScanInProgress) return;
+  if (millis() - wifiScanStartedAt >= WIFI_SCAN_TIMEOUT_MS) {
+    WiFi.scanDelete();
+    wifiScanInProgress = false;
+    if (wifiPortalScanRequested) {
+      wifiPortalScanRequested = false;
+      wifiPortalScanFailed = true;
+      addLog("WIFI", "Portal scan timeout");
+    } else {
+      wifiRecoveryScanRequested = false;
       addLog("WIFI", "Async scan timeout; retry scheduled");
       wifiNextRetryAt = millis() + networkRetryDelay(wifiRetryAttempt++);
-      return;
     }
-    int result = WiFi.scanComplete();
-    if (result >= 0) completeWifiScan(result);
-    else if (result == WIFI_SCAN_FAILED) {
-      WiFi.scanDelete();
-      wifiScanInProgress = false;
+    return;
+  }
+  int result = WiFi.scanComplete();
+  if (result >= 0) completeWifiScan(result);
+  else if (result == WIFI_SCAN_FAILED) {
+    WiFi.scanDelete();
+    wifiScanInProgress = false;
+    if (wifiPortalScanRequested) {
+      wifiPortalScanRequested = false;
+      wifiPortalScanFailed = true;
+      addLog("WIFI", "Portal scan failed");
+    } else {
+      wifiRecoveryScanRequested = false;
       addLog("WIFI", "Async scan failed; retry scheduled");
       wifiNextRetryAt = millis() + networkRetryDelay(wifiRetryAttempt++);
     }
+  }
+}
+
+void serviceWifiRecovery() {
+  if (wifiScanInProgress || wifiPortalScanRequested || wifiPortalScanReady) return;
+  if (WiFi.status() == WL_CONNECTED) {
+    wifiRetryAttempt = 0;
+    wifiNextRetryAt = millis() + NETWORK_RETRY_BASE_MS;
     return;
   }
   startWifiRecoveryScan();
@@ -4097,16 +4139,22 @@ const char HTML_PAGE[] PROGMEM = R"rawliteral(
       });
     }
 
-    function scanWifi() {
+    function scanWifi(attempt = 0) {
       const sel = document.getElementById('wifiList');
       sel.innerHTML = '<option value="">⏳ Đang quét...</option>';
       fetch('/api/scan_wifi')
         .then(r => r.json())
-        .then(res => {
+        .then(payload => {
+          if (payload && payload.status === 'scanning' && attempt < 20) {
+            setTimeout(() => scanWifi(attempt + 1), 500);
+            return;
+          }
+          if (payload && payload.status === 'error') throw new Error(payload.error || 'scan failed');
+          const res = Array.isArray(payload) ? payload : (payload.results || []);
           sel.innerHTML = '';
-          if (!res || res.length === 0) { 
-            sel.innerHTML = '<option value="">Không tìm thấy Wi-Fi (Thử lại)</option>'; 
-            return; 
+          if (res.length === 0) {
+            sel.innerHTML = '<option value="">Không tìm thấy Wi-Fi (Thử lại)</option>';
+            return;
           }
           res.forEach(w => {
             const o = document.createElement('option');
@@ -4116,7 +4164,7 @@ const char HTML_PAGE[] PROGMEM = R"rawliteral(
           });
         })
         .catch(() => {
-          sel.innerHTML = '<option value="">Lỗi quét Wi-Fi</option>';
+          sel.innerHTML = '<option value="">Lỗi quét Wi-Fi — bấm Quét để thử lại</option>';
         });
     }
 
@@ -4348,49 +4396,40 @@ void handleApiLed() {
   } else server.send(400, "text/plain", "Missing act");
 }
 
-int scanWifiForPortal() {
-  const unsigned long deadline = millis() + 12000UL;
-  int n = wifiScanInProgress ? WiFi.scanComplete() : WiFi.scanNetworks(false, true);
-  while (n == WIFI_SCAN_RUNNING && (long)(millis() - deadline) < 0) {
-    yield();
-    n = WiFi.scanComplete();
-  }
-  if (n < 0) {
-    WiFi.scanDelete();
-    wifiScanInProgress = false;
-    addLog("WIFI", "Portal scan retry after status=" + String(n));
-    n = WiFi.scanNetworks(false, true);
-    while (n == WIFI_SCAN_RUNNING && (long)(millis() - deadline) < 0) {
-      yield();
-      n = WiFi.scanComplete();
-    }
-  }
-  wifiScanInProgress = false;
-  return n;
-}
-
 void handleScanWifi() {
-  int n = scanWifiForPortal();
-  if (n < 0) {
-    addLog("WIFI", "Portal scan failed status=" + String(n));
-    server.send(503, "application/json", "{\"error\":\"wifi_scan_unavailable\"}");
+  if (wifiPortalScanReady) {
+    wifiPortalScanReady = false;
+    server.send(200, "application/json", wifiPortalScanJson);
     return;
   }
-
-  String json = "[";
-  JsonDocument ssidValue;
-  for (int i = 0; i < n; ++i) {
-    String ssid = WiFi.SSID(i);
-    if (ssid.isEmpty()) continue;
-    if (json.length() > 1) json += ",";
-    json += "{\"ssid\":";
-    ssidValue.set(ssid);
-    serializeJson(ssidValue, json);
-    json += ",\"rssi\":" + String(WiFi.RSSI(i)) + "}";
+  if (wifiPortalScanFailed) {
+    wifiPortalScanFailed = false;
+    server.send(200, "application/json", "{\"status\":\"error\",\"error\":\"wifi_scan_failed\"}");
+    return;
   }
-  json += "]";
-  WiFi.scanDelete();
-  server.send(200, "application/json", json);
+  if (wifiScanInProgress) {
+    wifiPortalScanRequested = true;
+    server.send(200, "application/json", "{\"status\":\"scanning\"}");
+    return;
+  }
+  if (!wifiPortalScanRequested) {
+    wifiPortalScanRequested = true;
+    wifiPortalScanJson = "[]";
+    wifiPortalScanReady = false;
+    wifiPortalScanFailed = false;
+    WiFi.scanDelete();
+    const int started = WiFi.scanNetworks(true, true);
+    if (started == WIFI_SCAN_FAILED) {
+      wifiPortalScanRequested = false;
+      wifiPortalScanFailed = true;
+      addLog("WIFI", "Portal scan could not start");
+    } else {
+      wifiScanInProgress = true;
+      wifiScanStartedAt = millis();
+      addLog("WIFI", "Portal scan started");
+    }
+  }
+  server.send(200, "application/json", "{\"status\":\"scanning\"}");
 }
 
 void handleConnectWifi() {
@@ -5387,6 +5426,7 @@ void loop() {
     lastMenuSignature = "";
     menuForceFullRedraw = true;
   }
+  serviceWifiScan();
   server.handleClient();
   handleHardwareButtons();
   storageManager.update();
