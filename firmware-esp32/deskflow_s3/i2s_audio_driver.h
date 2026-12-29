@@ -49,13 +49,24 @@ class I2sAudioDriver {
   bool isInitialized() const { return _initialized; }
   bool isAmplifierEnabled() const { return _ampEnabled; }
   const AudioFormatConfig& config() const { return _config; }
+  uint32_t dmaUnderrunCount() const { return _underrunCount; }
+  uint32_t dmaSentCount() const { return _dmaSentCount; }
+  bool dmaUnderrunCallbackArmed() const { return _underrunCallbackArmed; }
 
   static AudioFormatConfig sanitizeConfig(const AudioFormatConfig& raw);
 
  private:
+#if DESKFLOW_ENABLE_AUDIO && defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
+  static bool IRAM_ATTR onDmaSent(i2s_chan_handle_t handle, i2s_event_data_t* event, void* userCtx);
+#endif
+
   AudioFormatConfig _config;
   bool _initialized = false;
   bool _ampEnabled = false;
+  volatile uint32_t _queuedBytes = 0;
+  volatile uint32_t _underrunCount = 0;
+  volatile uint32_t _dmaSentCount = 0;
+  bool _underrunCallbackArmed = false;
 
 #if DESKFLOW_ENABLE_AUDIO && defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
   i2s_chan_handle_t _txHandle = nullptr;

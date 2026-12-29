@@ -30,4 +30,16 @@ for (const sketch of ['khkt/khkt.ino', 'deskflow_s3/deskflow_s3.ino']) {
   assert.doesNotMatch(source, /setInsecure\s*\(/);
 }
 
-console.log('Network recovery source checks passed for both firmware targets');
+const s3Partitions = fs.readFileSync(path.join(__dirname, '..', 'deskflow_s3', 'partitions.csv'), 'utf8');
+for (const line of [
+  'nvs,      data, nvs,     0x9000,   0x5000,',
+  'otadata,  data, ota,     0xe000,   0x2000,',
+  'app0,     app,  ota_0,   0x10000,  0x640000,',
+  'app1,     app,  ota_1,   0x650000, 0x640000,',
+  'spiffs,   data, spiffs,  0xc90000, 0x360000,',
+  'coredump, data, coredump,0xFF0000, 0x10000,',
+]) assert.match(s3Partitions, new RegExp(line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+assert.match(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build_s3.sh'), 'utf8'), /PartitionScheme=custom/);
+assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build_s3.sh'), 'utf8'), /PartitionScheme=fatflash/);
+
+console.log('Network recovery and exact S3 partition checks passed');

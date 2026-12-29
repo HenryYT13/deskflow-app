@@ -1,5 +1,8 @@
 #include "i2s_audio_driver.h"
 #include <string.h>
+#if defined(ESP32)
+#include <driver/gpio.h>
+#endif
 
 AudioFormatConfig I2sAudioDriver::sanitizeConfig(const AudioFormatConfig& raw) {
   AudioFormatConfig cfg = raw;
@@ -28,10 +31,12 @@ AudioFormatConfig I2sAudioDriver::sanitizeConfig(const AudioFormatConfig& raw) {
 }
 
 void I2sAudioDriver::ensureAmpPinSafeLow() {
-#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER && DESKFLOW_ENABLE_AUDIO
+#if defined(ESP32)
+  const auto pin = static_cast<gpio_num_t>(I2S_AMP_EN_PIN);
+  gpio_set_level(pin, I2S_AMP_ACTIVE_HIGH ? 0 : 1);
+#endif
   pinMode(I2S_AMP_EN_PIN, OUTPUT);
   digitalWrite(I2S_AMP_EN_PIN, I2S_AMP_ACTIVE_HIGH ? LOW : HIGH);
-#endif
   _ampEnabled = false;
 }
 
@@ -48,10 +53,10 @@ bool I2sAudioDriver::begin(const AudioFormatConfig& cfg) {
   }
 
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
-  i2s_chan_config_t chanCfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+  i2s_chan_config_t chanCfg = I2S_CHANNEL_DEFAULT_CONFIG(static_cast<i2s_port_t>(DESKFLOW_AUDIO_I2S_PORT), I2S_ROLE_MASTER);
   chanCfg.dma_desc_num = _config.dmaBufCount;
   chanCfg.dma_frame_num = _config.dmaBufLen;
-  chanCfg.auto_clear = true;
+  chanCfg.auto_clear = true; // Zeros on empty descriptors; underrun is counted in on_sent.
 
   if (i2s_new_channel(&chanCfg, &_txHandle, nullptr) != ESP_OK) {
     _txHandle = nullptr;
@@ -90,6 +95,16 @@ bool I2sAudioDriver::begin(const AudioFormatConfig& cfg) {
     return false;
   }
 
+  _queuedBytes = 0;
+  _underrunCount = 0;
+  _dmaSentCount = 0;
+  _underrunCallbackArmed = false;
+  i2s_event_callbacks_t cbs = {};
+  cbs.on_sent = &I2sAudioDriver::onDmaSent;
+  if (i2s_channel_register_event_callback(_txHandle, &cbs, this) == ESP_OK) {
+    _underrunCallbackArmed = true;
+  }
+
   if (i2s_channel_enable(_txHandle) != ESP_OK) {
     i2s_del_channel(_txHandle);
     _txHandle = nullptr;
@@ -114,7 +129,7 @@ bool I2sAudioDriver::begin(const AudioFormatConfig& cfg) {
   i2sCfg.tx_desc_auto_clear = true;
   i2sCfg.fixed_mclk = 0;
 
-  if (i2s_driver_install(I2S_NUM_0, &i2sCfg, 0, nullptr) != ESP_OK) {
+  if (i2s_driver_install(static_cast<i2s_port_t>(DESKFLOW_AUDIO_I2S_PORT), &i2sCfg, 0, nullptr) != ESP_OK) {
     _initialized = false;
     return false;
   }
@@ -126,18 +141,41 @@ bool I2sAudioDriver::begin(const AudioFormatConfig& cfg) {
   pinCfg.data_out_num = I2S_DOUT_PIN;
   pinCfg.data_in_num = I2S_PIN_NO_CHANGE;
 
-  if (i2s_set_pin(I2S_NUM_0, &pinCfg) != ESP_OK) {
-    i2s_driver_uninstall(I2S_NUM_0);
+  if (i2s_set_pin(static_cast<i2s_port_t>(DESKFLOW_AUDIO_I2S_PORT), &pinCfg) != ESP_OK) {
+    i2s_driver_uninstall(static_cast<i2s_port_t>(DESKFLOW_AUDIO_I2S_PORT));
     _initialized = false;
     return false;
   }
-  i2s_zero_dma_buffer(I2S_NUM_0);
+  i2s_zero_dma_buffer(static_cast<i2s_port_t>(DESKFLOW_AUDIO_I2S_PORT));
+  _underrunCallbackArmed = false;
 #endif
 
+  _queuedBytes = 0;
+  _underrunCount = 0;
+  _dmaSentCount = 0;
   _initialized = true;
   return true;
 #endif
 }
+
+#if DESKFLOW_ENABLE_AUDIO && defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
+bool IRAM_ATTR I2sAudioDriver::onDmaSent(i2s_chan_handle_t, i2s_event_data_t* event, void* userCtx) {
+  auto* self = static_cast<I2sAudioDriver*>(userCtx);
+  if (self == nullptr) return false;
+  const size_t n = (event != nullptr) ? event->size : 0;
+  self->_dmaSentCount++;
+  if (n == 0) return false;
+  if (self->_queuedBytes >= n) {
+    self->_queuedBytes -= n;
+  } else {
+    self->_queuedBytes = 0;
+    if (self->_ampEnabled) {
+      self->_underrunCount++;
+    }
+  }
+  return false;
+}
+#endif
 
 void I2sAudioDriver::end() {
   setAmplifierEnabled(false);
@@ -151,7 +189,7 @@ void I2sAudioDriver::end() {
     _txHandle = nullptr;
   }
 #else
-  i2s_driver_uninstall(I2S_NUM_0);
+  i2s_driver_uninstall(static_cast<i2s_port_t>(DESKFLOW_AUDIO_I2S_PORT));
 #endif
 #endif
   _initialized = false;
@@ -174,12 +212,15 @@ size_t I2sAudioDriver::writeSamples(const void* data, size_t byteCount, uint32_t
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
   if (_txHandle == nullptr) return 0;
   esp_err_t err = i2s_channel_write(_txHandle, data, byteCount, &written, maxWaitMs);
-  if (err != ESP_OK && err != ESP_ERR_TIMEOUT) return 0;
+  if (err != ESP_OK && err != ESP_ERR_TIMEOUT) { end(); return 0; }
 #else
   TickType_t waitTicks = (maxWaitMs == 0) ? 0 : pdMS_TO_TICKS(maxWaitMs);
-  esp_err_t err = i2s_write(I2S_NUM_0, data, byteCount, &written, waitTicks);
-  if (err != ESP_OK && err != ESP_ERR_TIMEOUT) return 0;
+  esp_err_t err = i2s_write(static_cast<i2s_port_t>(DESKFLOW_AUDIO_I2S_PORT), data, byteCount, &written, waitTicks);
+  if (err != ESP_OK && err != ESP_ERR_TIMEOUT) { end(); return 0; }
 #endif
+  if (written > 0) {
+    _queuedBytes += written;
+  }
   return written;
 #endif
 }
