@@ -6,8 +6,10 @@ set -euo pipefail
 #   EXTRA_FLAGS="-DDESKFLOW_ENABLE_SDCARD=1 -DDESKFLOW_ENABLE_AUDIO=1 -DDESKFLOW_ENABLE_EXTERNAL_SPEAKER=1"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SKETCH_DIR="${ROOT_DIR}/firmware-esp32/deskflow_s3"
+LIBRARIES_DIR="${ROOT_DIR}/firmware-esp32/libraries"
 OUT_DIR="${1:-${ROOT_DIR}/artifacts/firmware-s3}"
-FQBN="${DESKFLOW_S3_FQBN:-esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,FlashMode=qio,PartitionScheme=default_16MB,CPUFreq=240,USBMode=hwcdc,CDCOnBoot=cdc}"
+# Arduino-ESP32 3.3.12 names the 16 MB FAT layout `fatflash`.
+FQBN="${DESKFLOW_S3_FQBN:-esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,FlashMode=qio,PartitionScheme=fatflash,CPUFreq=240,USBMode=hwcdc,CDCOnBoot=cdc}"
 EXTRA_FLAGS="${EXTRA_FLAGS:-}"
 
 if ! command -v arduino-cli >/dev/null 2>&1; then
@@ -20,6 +22,7 @@ echo "Building DeskFlow ESP32-S3 (${FQBN}) -> ${OUT_DIR}"
 if [[ -n "${EXTRA_FLAGS}" ]]; then
   arduino-cli compile \
     --fqbn "${FQBN}" \
+    --libraries "${LIBRARIES_DIR}" \
     --build-property "compiler.cpp.extra_flags=${EXTRA_FLAGS}" \
     --build-property "compiler.c.extra_flags=${EXTRA_FLAGS}" \
     --output-dir "${OUT_DIR}" \
@@ -27,6 +30,7 @@ if [[ -n "${EXTRA_FLAGS}" ]]; then
 else
   arduino-cli compile \
     --fqbn "${FQBN}" \
+    --libraries "${LIBRARIES_DIR}" \
     --output-dir "${OUT_DIR}" \
     "${SKETCH_DIR}"
 fi

@@ -1,7 +1,8 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
-#include <HTTPUpdate.h>
+#include <DeskFlowOtaEsp32.h>
+#include <DeskFlowStationTls.h>
 #include <WebServer.h>
 #include <PubSubClient.h>
 #include <Preferences.h>
@@ -241,6 +242,135 @@ PubSubClient mqtt(espClient);
 String wifiListJson = "[]";
 String mqttBroker = "10th012013.duckdns.org";
 int mqttPort = 1883;
+
+// Network recovery is deliberately owned by loop(): Wi-Fi callbacks only set flags.
+volatile bool wifiGotIpEvent = false;
+volatile bool wifiDisconnectedEvent = false;
+volatile uint8_t wifiDisconnectReason = 0;
+bool wifiScanInProgress = false;
+unsigned long wifiScanStartedAt = 0;
+unsigned long wifiNextRetryAt = 0;
+uint8_t wifiRetryAttempt = 0;
+unsigned long mqttNextRetryAt = 0;
+uint8_t mqttRetryAttempt = 0;
+unsigned long lastNetworkDiag = 0;
+
+const unsigned long WIFI_SCAN_TIMEOUT_MS = 15000;
+const unsigned long NETWORK_RETRY_BASE_MS = 5000;
+const unsigned long NETWORK_RETRY_MAX_MS = 120000;
+
+unsigned long networkRetryDelay(uint8_t attempt) {
+  unsigned long delayMs = NETWORK_RETRY_BASE_MS;
+  for (uint8_t i = 0; i < attempt && delayMs < NETWORK_RETRY_MAX_MS; ++i) {
+    delayMs = min(delayMs * 2UL, NETWORK_RETRY_MAX_MS);
+  }
+  return min(delayMs + (esp_random() % 1500UL), NETWORK_RETRY_MAX_MS);
+}
+
+void onWifiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
+  if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+    wifiGotIpEvent = true;
+  } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+    wifiDisconnectReason = info.wifi_sta_disconnected.reason;
+    wifiDisconnectedEvent = true;
+  }
+}
+
+void processWifiEvents() {
+  if (wifiGotIpEvent) {
+    wifiGotIpEvent = false;
+    addLog("WIFI", "Got IP " + WiFi.localIP().toString() + " gateway=" + WiFi.gatewayIP().toString() +
+                    " dns=" + WiFi.dnsIP().toString() + " rssi=" + String(WiFi.RSSI()));
+  }
+  if (wifiDisconnectedEvent) {
+    wifiDisconnectedEvent = false;
+    addLog("WIFI", "Disconnected reason=" + String(wifiDisconnectReason) + " (" +
+                    String(WiFi.disconnectReasonName((wifi_err_reason_t)wifiDisconnectReason)) + ")");
+  }
+}
+
+void completeWifiScan(int networkCount);
+void startWifiRecoveryScan() {
+  if (wifiScanInProgress || WiFi.status() == WL_CONNECTED || wifiListJson.length() <= 5 ||
+      (long)(millis() - wifiNextRetryAt) < 0) return;
+
+  WiFi.scanDelete();
+  int result = WiFi.scanNetworks(true, false);
+  wifiScanStartedAt = millis();
+  if (result == WIFI_SCAN_FAILED) {
+    addLog("WIFI", "Async scan failed; retry scheduled");
+    wifiNextRetryAt = millis() + networkRetryDelay(wifiRetryAttempt++);
+    return;
+  }
+  wifiScanInProgress = true;
+  if (result >= 0) completeWifiScan(result);
+}
+
+void completeWifiScan(int networkCount) {
+  if (!wifiScanInProgress && networkCount < 0) return;
+
+  DynamicJsonDocument doc(8192);
+  deserializeJson(doc, wifiListJson);
+  JsonArray savedArr = doc.as<JsonArray>();
+  String bestSSID = "";
+  String bestPass = "";
+  int bestRSSI = -999;
+  for (int i = 0; i < networkCount; ++i) {
+    String foundSSID = WiFi.SSID(i);
+    for (JsonObject saved : savedArr) {
+      if (saved["ssid"].as<String>() == foundSSID && WiFi.RSSI(i) > bestRSSI) {
+        bestRSSI = WiFi.RSSI(i);
+        bestSSID = foundSSID;
+        bestPass = saved["pass"].as<String>();
+      }
+    }
+  }
+  if (bestSSID.length() == 0 && savedArr.size() > 0) {
+    bestSSID = savedArr[0]["ssid"].as<String>();
+    bestPass = savedArr[0]["pass"].as<String>();
+  }
+  WiFi.scanDelete();
+  wifiScanInProgress = false;
+  if (bestSSID.length() == 0) {
+    addLog("WIFI", "No saved network available");
+    wifiNextRetryAt = millis() + networkRetryDelay(wifiRetryAttempt++);
+    return;
+  }
+  addLog("WIFI", "Connecting to saved network (RSSI=" + String(bestRSSI) + ")");
+  WiFi.begin(bestSSID.c_str(), bestPass.c_str());
+  wifiNextRetryAt = millis() + networkRetryDelay(wifiRetryAttempt++);
+}
+
+void serviceWifiRecovery() {
+  if (WiFi.status() == WL_CONNECTED) {
+    if (wifiScanInProgress) {
+      WiFi.scanDelete();
+      wifiScanInProgress = false;
+    }
+    wifiRetryAttempt = 0;
+    wifiNextRetryAt = millis() + NETWORK_RETRY_BASE_MS;
+    return;
+  }
+  if (wifiScanInProgress) {
+    if (millis() - wifiScanStartedAt >= WIFI_SCAN_TIMEOUT_MS) {
+      WiFi.scanDelete();
+      wifiScanInProgress = false;
+      addLog("WIFI", "Async scan timeout; retry scheduled");
+      wifiNextRetryAt = millis() + networkRetryDelay(wifiRetryAttempt++);
+      return;
+    }
+    int result = WiFi.scanComplete();
+    if (result >= 0) completeWifiScan(result);
+    else if (result == WIFI_SCAN_FAILED) {
+      WiFi.scanDelete();
+      wifiScanInProgress = false;
+      addLog("WIFI", "Async scan failed; retry scheduled");
+      wifiNextRetryAt = millis() + networkRetryDelay(wifiRetryAttempt++);
+    }
+    return;
+  }
+  startWifiRecoveryScan();
+}
 
 // Quản lý Buzzer thường
 bool isBuzzing = false;
@@ -2404,42 +2534,12 @@ void performOtaUpdate(const String& url, const String& ver) {
   noTone(BUZZER_PIN);
   isBuzzing = false;
   if (!url.length() || WiFi.status() != WL_CONNECTED) return;
-  addLog("OTA", "Starting OTA -> " + ver + " (" + url + ")");
+  (void)ver;
+  addLog("OTA", "Blocked: firmware verification unavailable");
   if (mqtt.connected()) {
-    mqtt.publish("deskflow/status_update", "{\"action\":\"ota_progress\",\"status\":\"downloading\"}");
+    mqtt.publish("deskflow/status_update", "{\"action\":\"ota_progress\",\"status\":\"failed:verification_unavailable\"}");
   }
-  if (tft) {
-    tft->fillScreen(COL_BG);
-    printCenteredText("DESKFLOW OTA", 90, 2, COL_CYAN, COL_BG);
-    printCenteredText("Updating v" + ver + "...", 135, 1, COL_WHITE, COL_BG);
-    printCenteredText("Do NOT unplug power!", 165, 1, COL_AMBER, COL_BG);
-    if (s3Display.isDoubleBuffered() && tft == s3Display.renderTarget()) {
-      s3Display.present(true);
-    }
-  }
-  WiFiClientSecure secClient;
-  secClient.setInsecure();
-  httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  t_httpUpdate_return ret = httpUpdate.update(secClient, url);
-  if (ret == HTTP_UPDATE_FAILED) {
-    String err = httpUpdate.getLastErrorString();
-    addLog("OTA", "Failed: " + err);
-    if (mqtt.connected()) {
-      String p = "{\"action\":\"ota_progress\",\"status\":\"failed:" + err + "\"}";
-      mqtt.publish("deskflow/status_update", p.c_str());
-    }
-    if (tft) {
-      tft->fillScreen(COL_BG);
-      printCenteredText("OTA FAILED", 120, 2, 0xF800, COL_BG);
-      printCenteredText(err.substring(0, 34), 155, 1, COL_WHITE, COL_BG);
-      if (s3Display.isDoubleBuffered() && tft == s3Display.renderTarget()) {
-        s3Display.present(true);
-      }
-      delay(2500);
-      lastRenderedView = "";
-      screenNeedUpdate = true;
-    }
-  }
+  return;
 }
 
 void drawPhysicalScreen() {
@@ -2992,43 +3092,23 @@ void removeNetworkFromArray(String ssid) {
 }
 
 void autoConnectMultiWiFi() {
+  // Never scan synchronously from setup() or loop(). Start with the first
+  // persisted credential; the recovery state machine can scan asynchronously
+  // after this bounded connection attempt fails.
   DynamicJsonDocument doc(8192);
   deserializeJson(doc, wifiListJson);
   JsonArray savedArr = doc.as<JsonArray>();
-
-  if (savedArr.size() == 0) return;
-
-  WiFi.disconnect(false, false);
-  delay(50);
-  int n = WiFi.scanNetworks(false, false);
-  if (n <= 0) {
-    WiFi.scanDelete();
+  if (savedArr.size() == 0) {
+    addLog("WIFI", "No saved networks; waiting for portal provisioning");
     return;
   }
 
-  String bestSSID = "";
-  String bestPass = "";
-  int bestRSSI = -999;
-
-  for (int i = 0; i < n; ++i) {
-    String foundSSID = WiFi.SSID(i);
-    int currentRSSI = WiFi.RSSI(i);
-    for (JsonObject saved : savedArr) {
-      if (saved["ssid"].as<String>() == foundSSID) {
-        if (currentRSSI > bestRSSI) {
-          bestRSSI = currentRSSI;
-          bestSSID = foundSSID;
-          bestPass = saved["pass"].as<String>();
-        }
-      }
-    }
-  }
-  WiFi.scanDelete();
-
-  if (bestSSID.length() > 0) {
-    addLog("WIFI", "Ket noi: " + bestSSID);
-    WiFi.begin(bestSSID.c_str(), bestPass.c_str());
-  }
+  String ssid = savedArr[0]["ssid"].as<String>();
+  String pass = savedArr[0]["pass"].as<String>();
+  if (ssid.length() == 0) return;
+  addLog("WIFI", "Starting connection to saved network");
+  WiFi.begin(ssid.c_str(), pass.c_str());
+  wifiNextRetryAt = millis() + NETWORK_RETRY_BASE_MS;
 }
 
 #if defined(ARDUINOJSON_VERSION_MAJOR) && (ARDUINOJSON_VERSION_MAJOR >= 7)
@@ -3104,7 +3184,7 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     }
   }
   else if (topicStr == "deskflow/clock_style") {
-    handleClockConfigPayload(doc);
+    handleClockConfigPayload(doc.as<JsonObjectConst>());
     screenNeedsUpdateAfterLanguage();
   }
   else if (topicStr == "deskflow/focus/status") {
@@ -3123,7 +3203,7 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     String action = doc["action"] | "";
 
     if (topicStr == "deskflow/display" && action == "clock_style") {
-      handleClockConfigPayload(doc);
+      handleClockConfigPayload(doc.as<JsonObjectConst>());
       screenNeedsUpdateAfterLanguage();
     }
     else if (topicStr == "deskflow/display" && action == "station_language") {
@@ -3686,15 +3766,19 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
 
 void reconnectMqtt() {
   if (!mqtt.connected() && WiFi.status() == WL_CONNECTED) {
-    if (mqttBroker.length() == 0) {
-      mqttBroker = "10th012013.duckdns.org";
-      mqtt.setServer(mqttBroker.c_str(), mqttPort);
+    IPAddress resolved;
+    if (!WiFi.hostByName(mqttBroker.c_str(), resolved)) {
+      addLog("DNS", "MQTT lookup failed for configured broker");
+      return;
     }
+    addLog("DNS", "MQTT broker resolved to " + resolved.toString());
 
-    String clientId = "DeskFlow-Station-" + String(random(0xffff), HEX);
-    addLog("MQTT", "Dang ket noi toi [" + mqttBroker + ":" + String(mqttPort) + "]...");
+    String clientId = "DeskFlow-Station-" + String((uint32_t)ESP.getEfuseMac(), HEX);
+    addLog("MQTT", "Connecting to broker port " + String(mqttPort));
 
     if (mqtt.connect(clientId.c_str())) {
+      mqttRetryAttempt = 0;
+      mqttNextRetryAt = millis() + NETWORK_RETRY_BASE_MS;
       addLog("MQTT", ">>> DA KET NOI BROKER THANH CONG!");
       mqtt.subscribe("deskflow/display");
       mqtt.subscribe("deskflow/telemetry");
@@ -4480,10 +4564,9 @@ void triggerPairCodeRequestFromMenu() {
   // Reliable HTTPS direct fetch (instant, works even if MQTT broker queue drops)
   if (WiFi.status() == WL_CONNECTED) {
     WiFiClientSecure client;
-    client.setInsecure();
     HTTPClient http;
     http.setTimeout(6000);
-    if (http.begin(client, "https://df.api.thetechdude.io.vn/api/app/station/pair-code")) {
+    if (deskflow::station::beginHttps(http, client, deskflow::station::HttpsRoute::pairCode)) {
       int code = http.GET();
       if (code == 200) {
         String body = http.getString();
@@ -4513,49 +4596,7 @@ void triggerPairCodeRequestFromMenu() {
 }
 
 void triggerSelfOtaFromMenu() {
-  noTone(BUZZER_PIN);
-  isBuzzing = false;
-  if (WiFi.status() != WL_CONNECTED) {
-    if (tft) {
-      tft->fillScreen(COL_BG);
-      printCenteredText("DESKFLOW OTA", 95, 2, 0xF800, COL_BG);
-      printCenteredText(tr("Chưa kết nối Wi-Fi!", "Wi-Fi not connected!"), 135, 1, COL_WHITE, COL_BG);
-      delay(1800);
-      lastMenuSignature = "";
-      screenNeedUpdate = true;
-    }
-    return;
-  }
-  if (tft) {
-    tft->fillScreen(COL_BG);
-    printCenteredText("DESKFLOW OTA", 95, 2, COL_CYAN, COL_BG);
-    printCenteredText(tr("Đang kéo bản mới từ Server...", "Checking & pulling firmware..."), 135, 1, COL_WHITE, COL_BG);
-  }
-  // Free MQTT TLS socket RAM before starting HTTPS OTA
-  if (mqtt.connected()) mqtt.disconnect();
-  delay(80);
-  String ver = "latest";
-  String binUrl = "https://df.api.thetechdude.io.vn/api/app/control/ota/firmware.bin";
-  {
-    WiFiClientSecure client;
-    client.setInsecure();
-    HTTPClient http;
-    if (http.begin(client, "https://df.api.thetechdude.io.vn/api/app/station/ota-trigger")) {
-      http.setTimeout(25000);
-      int code = http.POST("{}");
-      if (code == 200) {
-        DynamicJsonDocument doc(512);
-        if (deserializeJson(doc, http.getString()) == DeserializationError::Ok) {
-          ver = doc["version"] | "latest";
-          binUrl = doc["bin_url"] | "https://df.api.thetechdude.io.vn/api/app/control/ota/firmware.bin";
-        }
-      }
-      http.end();
-    }
-  }
-  performOtaUpdate(binUrl, ver);
-  lastMenuSignature = "";
-  screenNeedUpdate = true;
+  performOtaUpdate("", "");
 }
 
 void handleMenuPlay() {
@@ -5195,6 +5236,7 @@ void setup() {
   audioManager.begin();
 
   WiFi.mode(WIFI_AP_STA);
+  WiFi.onEvent(onWifiEvent);
   WiFi.setAutoReconnect(true);
   WiFi.persistent(true);
   WiFi.setTxPower(WIFI_POWER_17dBm);
@@ -5203,6 +5245,7 @@ void setup() {
   WiFi.softAPsetHostname("deskflow-station");
 
   configTime(25200, 0, "pool.ntp.org", "time.google.com");
+  deskflow::station::watchForTimeSync();
 
   wifiListJson = prefs.getString("wifi_array", "[]");
   loadStationLanguage();
@@ -5432,7 +5475,6 @@ void loop() {
   }
 
   static bool wasConnected = false;
-  static unsigned long lastWifiRetry = 0;
 
   if (WiFi.status() == WL_CONNECTED) {
     if (!wasConnected) {
@@ -5442,9 +5484,9 @@ void loop() {
     }
 
     if (!mqtt.connected()) {
-      if (millis() - lastMqttRetry >= 5000) {
-        lastMqttRetry = millis();
+      if ((long)(millis() - mqttNextRetryAt) >= 0) {
         reconnectMqtt();
+        mqttNextRetryAt = millis() + networkRetryDelay(mqttRetryAttempt++);
       }
     } else {
       mqtt.loop();
@@ -5452,14 +5494,18 @@ void loop() {
   } else {
     if (wasConnected) {
       wasConnected = false;
+      mqtt.disconnect();
       addLog("WIFI", "Mat ket noi STA.");
     }
-    if (millis() - lastWifiRetry > 15000) {
-      lastWifiRetry = millis();
-      if (wifiListJson.length() > 5) {
-        autoConnectMultiWiFi();
-      }
-    }
+    serviceWifiRecovery();
+  }
+  processWifiEvents();
+
+  if (millis() - lastNetworkDiag > 30000) {
+    lastNetworkDiag = millis();
+    Serial.printf("[NET] wifi=%d mqtt=%d rssi=%d heap=%lu min_heap=%lu\n",
+                  WiFi.status(), mqtt.connected() ? 1 : 0, WiFi.RSSI(),
+                  (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap());
   }
 
   if (millis() - lastWatchdogCheck > 15000) {
