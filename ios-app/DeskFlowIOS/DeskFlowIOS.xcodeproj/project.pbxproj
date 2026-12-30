@@ -1,0 +1,53 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+/* Begin PBXBuildFile section */
+		A10000010000000000000001 /* DeskFlowIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000001 /* DeskFlowIOSApp.swift */; };
+		A10000020000000000000001 /* DeskFlowModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000050000000000000001 /* DeskFlowModels.swift */; };
+		A10000030000000000000001 /* DeskFlowAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000060000000000000001 /* DeskFlowAPIClient.swift */; };
+		A10000040000000000000001 /* KeychainTokenStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000070000000000000001 /* KeychainTokenStore.swift */; };
+		A10000050000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000030000000000000001 /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+/* Begin PBXFileReference section */
+		A20000010000000000000001 /* DeskFlowIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeskFlowIOSApp.swift; sourceTree = "<group>"; };
+		A20000020000000000000001 /* DeskFlow.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DeskFlow.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000030000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A20000040000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A20000050000000000000001 /* DeskFlowModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../DeskFlowIOSCore/Sources/DeskFlowIOSCore/DeskFlowModels.swift; sourceTree = "<group>"; };
+		A20000060000000000000001 /* DeskFlowAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../DeskFlowIOSCore/Sources/DeskFlowIOSCore/DeskFlowAPIClient.swift; sourceTree = "<group>"; };
+		A20000070000000000000001 /* KeychainTokenStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../DeskFlowIOSCore/Sources/DeskFlowIOSCore/KeychainTokenStore.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+/* Begin PBXFrameworksBuildPhase section */
+		A50000010000000000000001 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+/* Begin PBXGroup section */
+		A30000010000000000000001 = {isa = PBXGroup; children = (A20000010000000000000001, A20000050000000000000001, A20000060000000000000001, A20000070000000000000001, A20000030000000000000001, A20000040000000000000001, A30000020000000000000001, A30000030000000000000001); sourceTree = "<group>"; };
+		A30000020000000000000001 /* Frameworks */ = {isa = PBXGroup; children = (); name = Frameworks; sourceTree = "<group>"; };
+		A30000030000000000000001 /* Products */ = {isa = PBXGroup; children = (A20000020000000000000001); name = Products; sourceTree = "<group>"; };
+/* End PBXGroup section */
+/* Begin PBXNativeTarget section */
+		A40000010000000000000001 /* DeskFlowIOS */ = {isa = PBXNativeTarget; buildConfigurationList = A70000010000000000000001; buildPhases = (A50000020000000000000001, A50000030000000000000001, A50000010000000000000001); buildRules = (); dependencies = (); name = DeskFlowIOS; productName = DeskFlow; productReference = A20000020000000000000001; productType = "com.apple.product-type.application"; };
+/* End PBXNativeTarget section */
+/* Begin PBXProject section */
+		A60000010000000000000001 /* Project object */ = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 1500; LastUpgradeCheck = 1500; ORGANIZATIONNAME = DeskFlow;}; buildConfigurationList = A70000020000000000000001; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = A30000010000000000000001; productRefGroup = A30000030000000000000001; projectDirPath = ""; projectRoot = ""; targets = (A40000010000000000000001); };
+/* End PBXProject section */
+/* Begin PBXResourcesBuildPhase section */
+		A50000030000000000000001 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000050000000000000001); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+/* Begin PBXSourcesBuildPhase section */
+		A50000020000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000010000000000000001, A10000020000000000000001, A10000030000000000000001, A10000040000000000000001); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+/* Begin XCBuildConfiguration section */
+		A80000010000000000000001 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; MARKETING_VERSION = 2.4.11; INFOPLIST_FILE = Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 16.0; PRODUCT_BUNDLE_IDENTIFIER = io.vn.thetechdude.deskflow.ios; PRODUCT_NAME = DeskFlow; SDKROOT = iphoneos; SWIFT_VERSION = 5.9;}; name = Debug; };
+		A80000020000000000000001 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; MARKETING_VERSION = 2.4.11; INFOPLIST_FILE = Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 16.0; PRODUCT_BUNDLE_IDENTIFIER = io.vn.thetechdude.deskflow.ios; PRODUCT_NAME = DeskFlow; SDKROOT = iphoneos; SWIFT_OPTIMIZATION_LEVEL = "-O"; SWIFT_VERSION = 5.9;}; name = Release; };
+/* End XCBuildConfiguration section */
+/* Begin XCConfigurationList section */
+		A70000010000000000000001 = {isa = XCConfigurationList; buildConfigurations = (A80000010000000000000001, A80000020000000000000001); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		A70000020000000000000001 = {isa = XCConfigurationList; buildConfigurations = (A80000010000000000000001, A80000020000000000000001); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+	};
+	rootObject = A60000010000000000000001;
+}
