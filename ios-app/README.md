@@ -20,11 +20,11 @@ The slice does not claim complete feature parity, background Focus enforcement, 
 
 ## Verification
 
-Run the pure Swift package tests from this directory:
+The local environment verified the core library with:
 
 ```bash
 cd ios-app/DeskFlowIOSCore
-swift test
+swift build
 ```
 
-The native Xcode application target requires full Xcode (not only Command Line Tools) for simulator/device builds and signing.
+`swift test` was attempted but is blocked locally because the installed Command Line Tools cannot resolve `XCTest`. Full Xcode is also unavailable here, so the native app, simulator, physical `iphoneos` build, IPA packaging, signing, and iPhone runtime are **not locally verified**. GitHub Actions runs the missing simulator and unsigned physical-device jobs; its artifact is the evidence source for `DeskFlow-iOS.ipa`. See [`SIDELOADLY.md`](SIDELOADLY.md), [`PHYSICAL_DEVICE_CHECKLIST.md`](PHYSICAL_DEVICE_CHECKLIST.md), and [`FEATURE_PARITY.md`](FEATURE_PARITY.md).
