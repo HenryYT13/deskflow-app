@@ -26,7 +26,7 @@ final class DeskFlowIOSAppModel: ObservableObject {
     @Published var isWorking = false
 
     func pair() async {
-        await run {
+        await run { [self] in
             _ = try await client.pair(code: pairingCode, deviceName: deviceName)
             pairingCode = ""
             message = "Paired with DeskFlow."
@@ -34,7 +34,7 @@ final class DeskFlowIOSAppModel: ObservableObject {
     }
 
     func refresh() async {
-        await run {
+        await run { [self] in
             async let focus = client.fetchFocusStatus()
             async let notes = client.fetchNotes()
             async let countdowns = client.fetchCountdowns()
@@ -44,21 +44,21 @@ final class DeskFlowIOSAppModel: ObservableObject {
     }
 
     func startFocus() async {
-        await run {
+        await run { [self] in
             _ = try await client.startFocus(durationMinutes: 25, reason: "Deep Work")
             message = "Focus Mode started."
         }
     }
 
     func requestChallenge() async {
-        await run {
+        await run { [self] in
             challenge = try await client.requestChallenge()
         }
     }
 
     func verifyChallenge() async {
         guard let challenge else { return }
-        await run {
+        await run { [self] in
             let result = try await client.verifyChallenge(challengeId: challenge.challengeId, answer: Int(challengeAnswer) ?? 0)
             if result.correct {
                 self.challenge = nil
@@ -72,14 +72,14 @@ final class DeskFlowIOSAppModel: ObservableObject {
     }
 
     func addNote() async {
-        await run {
+        await run { [self] in
             _ = try await client.createNote(text: noteDraft)
             noteDraft = ""
         }
     }
 
     func addCountdown() async {
-        await run {
+        await run { [self] in
             _ = try await client.createCountdown(name: countdownName, targetDate: countdownDate)
             countdownName = ""
             countdownDate = ""
