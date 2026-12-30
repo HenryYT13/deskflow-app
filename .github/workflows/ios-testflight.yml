@@ -83,10 +83,35 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO
 
+      - name: Build unsigned physical-device app
+        if: ${{ inputs.upload_to_testflight != true && !startsWith(github.ref, 'refs/tags/ios-v') }}
+        run: |
+          set -euo pipefail
+          rm -rf build/unsigned-app build/unsigned-payload
+          xcodebuild build \
+            -project "$IOS_PROJECT" \
+            -scheme "$IOS_SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$PWD/build/unsigned-derived-data" \
+            CONFIGURATION_BUILD_DIR="$PWD/build/unsigned-app" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+          APP="$PWD/build/unsigned-app/DeskFlow.app"
+          test -f "$APP/DeskFlow"
+          file "$APP/DeskFlow" | grep -q 'arm64'
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist" | grep -qx "$IOS_BUNDLE_ID"
+          mkdir -p "$PWD/build/unsigned-payload/Payload"
+          cp -R "$APP" "$PWD/build/unsigned-payload/Payload/DeskFlow.app"
+          ditto -c -k --sequesterRsrc --keepParent "$PWD/build/unsigned-payload/Payload" "$PWD/build/DeskFlow-iOS.ipa"
+
       - name: Archive signed iOS app
         if: ${{ inputs.upload_to_testflight == true || startsWith(github.ref, 'refs/tags/ios-v') }}
         env:
           IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_PROVISIONING_PROFILE_NAME: ${{ secrets.IOS_PROVISIONING_PROFILE_NAME }}
         run: |
           set -euo pipefail
           if [ -z "${IOS_TEAM_ID:-}" ]; then
@@ -110,6 +135,7 @@ jobs:
         if: ${{ inputs.upload_to_testflight == true || startsWith(github.ref, 'refs/tags/ios-v') }}
         env:
           IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_PROVISIONING_PROFILE_NAME: ${{ secrets.IOS_PROVISIONING_PROFILE_NAME }}
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
@@ -120,7 +146,7 @@ jobs:
             <key>teamID</key><string>$IOS_TEAM_ID</string>
             <key>signingStyle</key><string>manual</string>
             <key>provisioningProfiles</key><dict>
-              <key>$IOS_BUNDLE_ID</key><string>io.vn.thetechdude.deskflow.ios</string>
+              <key>$IOS_BUNDLE_ID</key><string>$IOS_PROVISIONING_PROFILE_NAME</string>
             </dict>
           </dict></plist>
           PLIST
@@ -155,7 +181,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: deskflow-ios-build
-          path: build
+          path: |
+            build/*.ipa
+            build/export/*.ipa
+            build/*.xcarchive
           if-no-files-found: ignore
 
       - name: Clean signing materials

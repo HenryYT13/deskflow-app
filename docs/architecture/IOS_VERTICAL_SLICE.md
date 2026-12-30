@@ -24,6 +24,7 @@ The device token is stored through `KeychainTokenStore` (`kSecClassGenericPasswo
 
 ## Current status
 
-- **Implemented:** native SwiftUI shell, iPhone/iPad-compatible layout, pairing, Keychain storage, Focus challenge flow, Notes and Countdowns vertical slice, unit tests.
-- **Not verified:** simulator/device build, signing, physical iPhone/iPad behavior, background Focus enforcement, widgets, notifications, Bluetooth, complete feature parity, App Store/TestFlight distribution.
-- **Blocked in this environment:** full native Xcode build because the active developer directory provides Command Line Tools but not the full Xcode toolchain.
+- **Implemented:** native SwiftUI shell, iPhone/iPad-compatible layout, pairing, Keychain storage, Focus challenge flow, Notes and Countdowns vertical slice, XCTest source.
+- **Locally verified:** `swift build` for the Foundation core library; workflow YAML and `Info.plist` validation.
+- **Not locally verified:** XCTest execution, simulator/device build, unsigned IPA packaging, signing, physical iPhone/iPad behavior, background Focus enforcement, widgets, notifications, Bluetooth, complete feature parity, and App Store/TestFlight distribution.
+- **Blocked in this environment:** `swift test` cannot resolve `XCTest`; full `xcodebuild` is unavailable because the active developer directory provides Command Line Tools rather than Xcode. GitHub Actions on macOS is the required build evidence for the IPA.
