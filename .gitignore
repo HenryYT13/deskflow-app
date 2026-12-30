@@ -5,5 +5,6 @@ local.properties
 *.elf
 *.map
 __pycache__/
+ios-app/DeskFlowIOSCore/.build/
 win/Tests/bin/
 win/Tests/obj/

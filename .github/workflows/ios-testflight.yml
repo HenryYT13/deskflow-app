@@ -1,0 +1,168 @@
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload_to_testflight:
+        description: Upload the signed archive to App Store Connect TestFlight
+        required: true
+        default: false
+        type: boolean
+  push:
+    tags:
+      - 'ios-v*'
+
+permissions:
+  contents: read
+
+env:
+  IOS_PROJECT: ios-app/DeskFlowIOS/DeskFlowIOS.xcodeproj
+  IOS_SCHEME: DeskFlowIOS
+  IOS_BUNDLE_ID: io.vn.thetechdude.deskflow.ios
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '15.4'
+
+      - name: Resolve project and inspect schemes
+        run: |
+          xcodebuild -project "$IOS_PROJECT" -list
+          xcodebuild -resolvePackageDependencies \
+            -project "$IOS_PROJECT" \
+            -scheme "$IOS_SCHEME"
+
+      - name: Import App Store Connect signing certificate
+        if: ${{ inputs.upload_to_testflight == true || startsWith(github.ref, 'refs/tags/ios-v') }}
+        env:
+          IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_PROVISIONING_PROFILE_NAME: ${{ secrets.IOS_PROVISIONING_PROFILE_NAME }}
+          IOS_KEYCHAIN_PASSWORD: ${{ secrets.IOS_KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in IOS_DISTRIBUTION_CERTIFICATE_BASE64 IOS_DISTRIBUTION_CERTIFICATE_PASSWORD IOS_PROVISIONING_PROFILE_BASE64 IOS_PROVISIONING_PROFILE_NAME IOS_KEYCHAIN_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing required iOS signing secret: $name"
+              exit 1
+            fi
+          done
+          KEYCHAIN="$RUNNER_TEMP/deskflow-signing.keychain-db"
+          CERT="$RUNNER_TEMP/ios-distribution.p12"
+          PROFILE="$RUNNER_TEMP/deskflow.mobileprovision"
+          printf '%s' "$IOS_DISTRIBUTION_CERTIFICATE_BASE64" | base64 --decode > "$CERT"
+          printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$PROFILE"
+          security create-keychain -p "$IOS_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$IOS_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$CERT" -P "$IOS_DISTRIBUTION_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security list-keychain -d user -s "$KEYCHAIN"
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print UUID' /dev/stdin <<< "$(security cms -D -i "$PROFILE")")
+          cp "$PROFILE" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          echo "IOS_KEYCHAIN_PATH=$KEYCHAIN" >> "$GITHUB_ENV"
+
+      - name: Run Swift core tests
+        working-directory: ios-app/DeskFlowIOSCore
+        run: swift test
+
+      - name: Build unsigned simulator validation
+        if: ${{ inputs.upload_to_testflight != true && !startsWith(github.ref, 'refs/tags/ios-v') }}
+        run: |
+          xcodebuild build \
+            -project "$IOS_PROJECT" \
+            -scheme "$IOS_SCHEME" \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Archive signed iOS app
+        if: ${{ inputs.upload_to_testflight == true || startsWith(github.ref, 'refs/tags/ios-v') }}
+        env:
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${IOS_TEAM_ID:-}" ]; then
+            echo "::error::Missing required iOS signing secret: IOS_TEAM_ID"
+            exit 1
+          fi
+          mkdir -p build
+          xcodebuild archive \
+            -project "$IOS_PROJECT" \
+            -scheme "$IOS_SCHEME" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/DeskFlow.xcarchive" \
+            DEVELOPMENT_TEAM="$IOS_TEAM_ID" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY='Apple Distribution' \
+            PROVISIONING_PROFILE_SPECIFIER="$IOS_PROVISIONING_PROFILE_NAME" \
+            | tee "$RUNNER_TEMP/xcodebuild-archive.log"
+
+      - name: Export IPA
+        if: ${{ inputs.upload_to_testflight == true || startsWith(github.ref, 'refs/tags/ios-v') }}
+        env:
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store</string>
+            <key>teamID</key><string>$IOS_TEAM_ID</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>provisioningProfiles</key><dict>
+              <key>$IOS_BUNDLE_ID</key><string>io.vn.thetechdude.deskflow.ios</string>
+            </dict>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath "$PWD/build/DeskFlow.xcarchive" \
+            -exportPath "$PWD/build/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+
+      - name: Upload to TestFlight
+        if: ${{ inputs.upload_to_testflight == true || startsWith(github.ref, 'refs/tags/ios-v') }}
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          for name in APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_API_KEY_BASE64; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing required App Store Connect secret: $name"
+              exit 1
+            fi
+          done
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          printf '%s' "$APP_STORE_CONNECT_API_KEY_BASE64" | base64 --decode > "$HOME/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
+          xcrun altool --upload-app \
+            --type ios \
+            --file "$PWD/build/export/DeskFlow.ipa" \
+            --apiKey "$APP_STORE_CONNECT_KEY_ID" \
+            --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deskflow-ios-build
+          path: build
+          if-no-files-found: ignore
+
+      - name: Clean signing materials
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/ios-distribution.p12" "$RUNNER_TEMP/deskflow.mobileprovision"
+          rm -rf "$HOME/.appstoreconnect" "$HOME/Library/MobileDevice/Provisioning Profiles"
+          if [ -n "${IOS_KEYCHAIN_PATH:-}" ] && security list-keychains -d user | grep -q "$IOS_KEYCHAIN_PATH"; then
+            security delete-keychain "$IOS_KEYCHAIN_PATH" || true
+          fi
