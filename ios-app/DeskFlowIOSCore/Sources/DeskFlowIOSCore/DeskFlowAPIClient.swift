@@ -196,7 +196,7 @@ public final class DeskFlowAPIClient: ObservableObject {
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("DeskFlow-iOS-SwiftUI/2.4.11", forHTTPHeaderField: "User-Agent")
+        request.setValue("DeskFlow-iOS-SwiftUI/4.0.0", forHTTPHeaderField: "User-Agent")
         if authenticated, let token = tokenStore.read(), !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }

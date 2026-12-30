@@ -1,6 +1,6 @@
 # DeskFlow — Project Memory & Architecture Reference
 
-> **Canonical Version:** `2.4.11` (from [`VERSION`](VERSION))  
+> **Canonical Version:** `4.0.0` (from [`VERSION`](VERSION))
 > **Repository:** `HenryYT13/deskflow-app`  
 > **Scope:** Cross-platform client applications (Android, Windows, Linux, macOS) + ESP32 Station firmware. The backend REST/MQTT server and browser extension referenced by clients are **not** in this repository.
 
@@ -22,7 +22,7 @@
 
 | Path | Responsibility |
 |---|---|
-| [`VERSION`](VERSION) | Single source of truth for semver (`2.4.11`). |
+| [`VERSION`](VERSION) | Single source of truth for semver (`4.0.0`). |
 | [`global.json`](global.json) | Pins .NET SDK `8.0.100` (`latestFeature`). |
 | [`scripts/sync_version.py`](scripts/sync_version.py) | Propagates `VERSION` across Linux, Windows, macOS, and ESP32 (`android-app` reads `VERSION` directly in Gradle). |
 | [`shared/api-contracts/`](shared/api-contracts/) | Partial [`openapi.yaml`](shared/api-contracts/openapi.yaml) and [`mqtt-contracts.json`](shared/api-contracts/mqtt-contracts.json) (**lagging behind actual clients/firmware**). |
@@ -252,7 +252,7 @@ only once the backend confirms it. The backend owns the QR proxy and SePay webho
 - **Stable:** Core REST pairing, Focus Lock policies (with unit tests on all 4 app platforms), Notes/Countdowns authoritative CRUD, Clock Style Studio (7 styles), Morse Code bidirectional converter, TKB/Weather/Calendar/Spotify integrations, CI release pipelines for all 5 targets.
 - **Incomplete / Needs Refactoring:**
   - `khkt.ino` is a 5,341-line monolith with a stray [`khkt.ino.pre_validation_backup`](firmware-esp32/khkt/khkt.ino.pre_validation_backup) and blocking `delay()` calls in `v24_views.h`.
-  - `shared/api-contracts/` and root/platform READMEs are out of sync with v2.4.11 features.
+  - `shared/api-contracts/` and root/platform READMEs are out of sync with the v4.0.0 feature set.
   - Cross-platform feature gap: Android has Web-parity v2.2/v2.3 features (AI Copilot, Morning Briefing, OTA manager, Boot Logo, Arcade launcher, Screenshot capture, Melody library) that desktop clients lack.
   - `DeviceSyncV24Helper.kt`, Linux `updater.py`, and Windows `CheckForUpdatesAsync()` are unwired; Windows `CheckForUpdatesAsync()` hardcodes `"2.4.0"`.
 

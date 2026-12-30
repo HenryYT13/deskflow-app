@@ -133,6 +133,18 @@ def main() -> int:
             f'#define DESKFLOW_FW_VERSION "{ver}"',
             0,
         ),
+        (
+            ROOT / "ios-app/DeskFlowIOS/DeskFlowIOS.xcodeproj/project.pbxproj",
+            r'MARKETING_VERSION = [0-9]+\.[0-9]+\.[0-9]+;',
+            f'MARKETING_VERSION = {ver};',
+            0,
+        ),
+        (
+            ROOT / "ios-app/DeskFlowIOSCore/Sources/DeskFlowIOSCore/DeskFlowAPIClient.swift",
+            r'DeskFlow-iOS-SwiftUI/[0-9.]+',
+            f'DeskFlow-iOS-SwiftUI/{ver}',
+            0,
+        ),
     ]
 
     changed = []
