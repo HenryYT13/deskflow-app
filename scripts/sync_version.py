@@ -151,6 +151,12 @@ def main() -> int:
             f'private let deskFlowClientVersion = "{ver}"',
             0,
         ),
+        (
+            ROOT / "ios-app/DeskFlowIOSCore/Tests/DeskFlowIOSCoreTests/DeskFlowIOSCoreTests.swift",
+            r'XCTAssertEqual\(object\["client_version"\], "[0-9.]+"\)',
+            f'XCTAssertEqual(object["client_version"], "{ver}")',
+            0,
+        ),
     ]
 
     changed = []

@@ -763,11 +763,38 @@ private struct ScheduleTab: View {
 private struct SettingsTab: View {
     @EnvironmentObject private var model: DeskFlowIOSAppModel
     @ObservedObject private var notifications = DeskFlowNotificationManager.shared
+    @State private var supportStats: DonationStatistics?
+    @State private var isLoadingSupport = true
+    @State private var supportError: String?
+
+    private var appVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "4.0.4"
+    }
+
+    private func formatVnd(_ value: Int) -> String {
+        let f = NumberFormatter()
+        f.numberStyle = .currency
+        f.currencyCode = "VND"
+        f.locale = Locale(identifier: "vi_VN")
+        f.maximumFractionDigits = 0
+        return f.string(from: NSNumber(value: value)) ?? "\(value) VND"
+    }
+
+    private func loadSupportSummary() async {
+        isLoadingSupport = true
+        supportError = nil
+        do {
+            supportStats = try await model.client.getDonationStatistics()
+        } catch {
+            supportError = error.localizedDescription
+        }
+        isLoadingSupport = false
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                Section("DeskFlow iOS v4.0.2") {
+                Section("DeskFlow iOS v\(appVersion)") {
                     HStack(spacing: 12) {
                         DeskFlowBrandMark(size: 42)
                         VStack(alignment: .leading) {
@@ -797,15 +824,46 @@ private struct SettingsTab: View {
                                 .foregroundStyle(.pink)
                                 .font(.title3)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Donate / Support DeskFlow")
-                                    .font(.subheadline.weight(.semibold))
-                                Text("Completely optional — all DeskFlow features remain free and unlocked.")
+                                HStack(spacing: 6) {
+                                    Text("Donate / Support DeskFlow")
+                                        .font(.subheadline.weight(.semibold))
+                                    Text("Optional")
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(.pink)
+                                }
+                                Text("Completely optional — all DeskFlow features remain free and unlocked. QR & bank details come from DeskFlow Backend.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
                         }
                     }
                     .accessibilityIdentifier("settings_donate_section")
+
+                    if isLoadingSupport {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("Loading support status from server…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if let supportError {
+                        HStack {
+                            Text(supportError)
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                            Spacer()
+                            Button("Retry") {
+                                Task { await loadSupportSummary() }
+                            }
+                            .font(.caption.weight(.semibold))
+                        }
+                    } else if let supportStats {
+                        LabeledContent(
+                            "Confirmed Community Support",
+                            value: "\(formatVnd(supportStats.completedAmountVnd)) (\(supportStats.completedCount))"
+                        )
+                        .font(.caption)
+                    }
                 }
 
                 Section("Notifications & Siri Shortcuts") {
@@ -845,6 +903,9 @@ private struct SettingsTab: View {
                 }
             }
             .navigationTitle("Settings")
+            .task {
+                await loadSupportSummary()
+            }
         }
     }
 }
@@ -857,6 +918,9 @@ private struct DonationSupportView: View {
     @State private var donation: DonationResponse?
     @State private var history: [DonationRecord] = []
     @State private var stats: DonationStatistics?
+    @State private var isLoadingSummary = true
+    @State private var summaryError: String?
+    @State private var qrReloadToken = 0
     @State private var confirmedAmount: Int?
     @State private var copiedLabel: String?
     @State private var errorMessage = ""
@@ -894,11 +958,20 @@ private struct DonationSupportView: View {
     }
 
     private func loadSummary() async {
-        async let statsTask = try? model.client.getDonationStatistics()
+        isLoadingSummary = true
+        summaryError = nil
+        do {
+            stats = try await model.client.getDonationStatistics()
+        } catch {
+            summaryError = error.localizedDescription
+        }
         let ids = loadStoredIds()
-        async let historyTask = ids.isEmpty ? [] : (try? model.client.getDonationHistory(ids: ids)) ?? []
-        stats = await statsTask
-        history = await historyTask
+        if ids.isEmpty {
+            history = []
+        } else if let loaded = try? await model.client.getDonationHistory(ids: ids) {
+            history = loaded
+        }
+        isLoadingSummary = false
     }
 
     var body: some View {
@@ -960,14 +1033,22 @@ private struct DonationSupportView: View {
                                             .background(Color.white)
                                             .clipShape(RoundedRectangle(cornerRadius: 12))
                                     case .failure:
-                                        Text("QR unavailable — use bank details below.")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
+                                        VStack(spacing: 8) {
+                                            Text("QR unavailable — use bank details below.")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .multilineTextAlignment(.center)
+                                            Button("Retry QR") {
+                                                qrReloadToken += 1
+                                            }
+                                            .font(.caption.weight(.semibold))
+                                        }
                                     default:
                                         ProgressView()
                                             .frame(width: 220, height: 220)
                                     }
                                 }
+                                .id("\(payment.qrImageUrl)-\(qrReloadToken)")
                                 Spacer()
                             }
                             .padding(.vertical, 6)
@@ -1051,10 +1132,32 @@ private struct DonationSupportView: View {
                 }
             }
 
-            if let stats {
-                Section("Verified Community Support") {
+            Section("Verified Community Support") {
+                if isLoadingSummary {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("Loading verified totals…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if let summaryError {
+                    HStack {
+                        Text(summaryError)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button("Retry") {
+                            Task { await loadSummary() }
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                } else if let stats {
                     LabeledContent("Confirmed Total", value: formatVnd(stats.completedAmountVnd))
                     LabeledContent("Confirmed Donations", value: "\(stats.completedCount)")
+                } else {
+                    Text("Verified totals are currently unavailable.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -1082,20 +1185,27 @@ private struct DonationSupportView: View {
             repeat {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 guard !Task.isCancelled else { return }
-                if let updated = try? await model.client.getDonation(id: session.id),
-                   updated.donation.id == session.id {
-                    errorMessage = ""
-                    donation = updated
-                    if updated.donation.status == "completed",
-                       let amt = updated.donation.amountVnd, amt > 0 {
-                        confirmedAmount = amt
+                do {
+                    let updated = try await model.client.getDonation(id: session.id)
+                    if updated.donation.id == session.id {
+                        errorMessage = ""
+                        donation = updated
+                        if updated.donation.status == "completed",
+                           let amt = updated.donation.amountVnd, amt > 0 {
+                            confirmedAmount = amt
+                        }
+                        if updated.donation.status != "pending" {
+                            await loadSummary()
+                            return
+                        }
                     }
-                    if updated.donation.status != "pending" {
-                        await loadSummary()
-                        return
-                    }
+                } catch {
+                    errorMessage = "Connection lost. Retrying..."
                 }
             } while Date().timeIntervalSince1970 < Double(session.expiresAt)
+            if donation?.donation.status == "pending" {
+                errorMessage = "Confirmation timed out."
+            }
         }
     }
 }

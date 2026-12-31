@@ -126,7 +126,7 @@ public sealed class DeskFlowApiClient
         string fullUrl = $"{baseUrl}{path}";
         var req = new HttpRequestMessage(method, fullUrl);
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        req.Headers.UserAgent.ParseAdd("DeskFlow-Windows-WinUI3/4.0.3");
+        req.Headers.UserAgent.ParseAdd("DeskFlow-Windows-WinUI3/4.0.4");
 
         bool hasAuth = authenticated && !string.IsNullOrWhiteSpace(Settings.DeviceToken);
         if (hasAuth)
@@ -191,6 +191,20 @@ public sealed class DeskFlowApiClient
         catch (Exception ex) { return (false, null, ex.Message); }
     }
 
+    public async Task<(bool Ok, DonationStatisticsDto? Data, string Message)> GetDonationStatisticsAsync()
+    {
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Get, "/api/donations/statistics", authenticated: false);
+            using var resp = await _http.SendAsync(req).ConfigureAwait(false);
+            var body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return (false, null, ExtractErrorInfo(body, (int)resp.StatusCode).ErrorMessage);
+            var parsed = JsonSerializer.Deserialize<DonationStatisticsResponseDto>(body, JsonOpts);
+            return (parsed?.Statistics != null, parsed?.Statistics, parsed?.Statistics == null ? "Invalid statistics payload." : string.Empty);
+        }
+        catch (Exception ex) { return (false, null, ex.Message); }
+    }
+
     public async Task<(bool Ok, string Message)> PairDeviceAsync(string code)
     {
         var clean = (code ?? string.Empty).Trim().Replace(" ", "").Replace("-", "").ToUpperInvariant();
@@ -220,7 +234,7 @@ public sealed class DeskFlowApiClient
                     code = clean,
                     device_name = Settings.DeviceName,
                     platform = "windows",
-                    client_version = "4.0.3"
+                    client_version = "4.0.4"
                 },
                 authenticated: false);
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);

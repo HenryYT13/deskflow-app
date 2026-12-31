@@ -441,6 +441,7 @@ public struct MacPairingGateView: View {
     @State private var sessionId: String? = nil
     @State private var isLoadingQR: Bool = false
     @State private var pollingTask: Task<Void, Never>? = nil
+    @State private var showingSupportSheet: Bool = false
 
     public init(client: DeskFlowApiClient) {
         self.client = client
@@ -663,10 +664,34 @@ public struct MacPairingGateView: View {
                     }
                     .frame(maxWidth: 680)
 
+                    Button {
+                        showingSupportSheet = true
+                    } label: {
+                        Label(
+                            client.appLanguage == "vi" ? "Ủng hộ DeskFlow (Tùy chọn)" : "Support DeskFlow (Optional)",
+                            systemImage: "heart.fill"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Color(hex: "#fb7185"))
+
                     Spacer(minLength: 40)
                 }
                 .padding(.horizontal, 24)
             }
+        }
+        .sheet(isPresented: $showingSupportSheet) {
+            VStack(alignment: .trailing, spacing: 0) {
+                Button(client.appLanguage == "vi" ? "Đóng" : "Close") {
+                    showingSupportSheet = false
+                }
+                .padding([.top, .trailing], 16)
+                ScrollView {
+                    DonationMacView(client: client)
+                        .padding(20)
+                }
+            }
+            .frame(minWidth: 520, minHeight: 480)
         }
         .onAppear {
             startPairingSession()
@@ -3291,14 +3316,74 @@ private struct DayTimetableCard: View {
     }
 }
 
-private struct SettingsMacView: View {
+public struct MacSettingsWindowRoot: View {
+    @ObservedObject var client: DeskFlowApiClient
+    @State private var showDonateSheet: Bool = false
+
+    public init(client: DeskFlowApiClient) {
+        self.client = client
+    }
+
+    public var body: some View {
+        ScrollView {
+            SettingsMacView(client: client, onOpenDonate: { showDonateSheet = true })
+                .padding(24)
+        }
+        .sheet(isPresented: $showDonateSheet) {
+            VStack(alignment: .trailing, spacing: 0) {
+                Button(client.appLanguage == "vi" ? "Đóng" : "Close") {
+                    showDonateSheet = false
+                }
+                .padding([.top, .trailing], 16)
+                ScrollView {
+                    DonationMacView(client: client)
+                        .padding(20)
+                }
+            }
+            .frame(minWidth: 520, minHeight: 480)
+        }
+    }
+}
+
+public struct SettingsMacView: View {
     @ObservedObject var client: DeskFlowApiClient
     var onOpenDonate: () -> Void = {}
     @State private var showingRenameAlert: Bool = false
     @State private var renameTargetDeviceId: String = ""
     @State private var renameTargetNewName: String = ""
+    @State private var supportStats: DonationStatisticsDto? = nil
+    @State private var isLoadingSupport: Bool = true
+    @State private var supportError: String? = nil
 
-    var body: some View {
+    public init(client: DeskFlowApiClient, onOpenDonate: @escaping () -> Void = {}) {
+        self.client = client
+        self.onOpenDonate = onOpenDonate
+    }
+
+    private func formatVnd(_ value: Int) -> String {
+        let f = NumberFormatter()
+        f.numberStyle = .currency
+        f.currencyCode = "VND"
+        f.locale = Locale(identifier: "vi_VN")
+        f.maximumFractionDigits = 0
+        return f.string(from: NSNumber(value: value)) ?? "\(value) VND"
+    }
+
+    private func loadSupportSummary() async {
+        let isVi = client.appLanguage == "vi"
+        isLoadingSupport = true
+        supportError = nil
+        if let fetched = await client.getDonationStatistics() {
+            supportStats = fetched
+        } else {
+            supportError = isVi
+                ? "Không thể tải trạng thái ủng hộ từ máy chủ."
+                : "Unable to load support status from server."
+        }
+        isLoadingSupport = false
+    }
+
+    public var body: some View {
         let isVi = client.appLanguage == "vi"
         VStack(alignment: .leading, spacing: 16) {
             Text(isVi ? "Cài đặt & Giao diện ứng dụng" : "Settings & Appearance")
@@ -3315,12 +3400,41 @@ private struct SettingsMacView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
 
+                    HStack(spacing: 8) {
+                        if isLoadingSupport {
+                            ProgressView().scaleEffect(0.7)
+                            Text(isVi ? "Đang tải trạng thái ủng hộ từ máy chủ…" : "Loading support status from server…")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        } else if let supportError {
+                            Text(supportError)
+                                .font(.caption)
+                                .foregroundColor(.orange)
+                            Spacer()
+                            Button(isVi ? "Thử lại" : "Retry") {
+                                Task { await loadSupportSummary() }
+                            }
+                            .buttonStyle(.bordered)
+                        } else if let supportStats {
+                            Text(
+                                isVi
+                                    ? "Tổng ủng hộ đã xác nhận: \(formatVnd(supportStats.completedAmountVnd)) (\(supportStats.completedCount) lượt)"
+                                    : "Confirmed community support: \(formatVnd(supportStats.completedAmountVnd)) (\(supportStats.completedCount) confirmed)"
+                            )
+                            .font(.caption.weight(.medium))
+                            .foregroundColor(.primary)
+                        }
+                    }
+
                     Button(isVi ? "Mở trang Ủng hộ & QR" : "Open Support & QR") {
                         onOpenDonate()
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(Color(hex: "#fb7185"))
                 }
+            }
+            .task {
+                await loadSupportSummary()
             }
 
             // 1. Language & Independent ESP32 Dark Mode

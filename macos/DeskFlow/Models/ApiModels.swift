@@ -48,6 +48,25 @@ public struct DonationResponseDto: Codable {
     public let payment: DonationPaymentDto?
 }
 
+public struct DonationStatisticsDto: Codable {
+    public let completedCount: Int
+    public let completedAmountVnd: Int
+    enum CodingKeys: String, CodingKey {
+        case completedCount = "completed_count"
+        case completedAmountVnd = "completed_amount_vnd"
+    }
+}
+
+public struct DonationStatisticsResponseDto: Codable {
+    public let success: Bool
+    public let statistics: DonationStatisticsDto
+}
+
+public struct DonationHistoryResponseDto: Codable {
+    public let success: Bool
+    public let donations: [DonationDto]
+}
+
 public struct ScheduledDarkModeEvaluator {
     public static func parseMinutes(_ timeStr: String, fallback: Int) -> Int {
         let trimmed = timeStr.trimmingCharacters(in: .whitespacesAndNewlines)

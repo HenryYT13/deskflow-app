@@ -518,6 +518,41 @@ public class DeskFlowTests
         var xaml = File.ReadAllText(xamlPath!);
         Assert.Contains("x:Name=\"SupportDeskFlowCard\"", xaml);
         Assert.Contains("x:Name=\"OpenDonationButton\"", xaml);
+        Assert.Contains("x:Name=\"SupportStatsText\"", xaml);
+        Assert.Contains("x:Name=\"SupportRetryButton\"", xaml);
+        Assert.Contains("x:Name=\"DonationQrErrorText\"", xaml);
+        Assert.Contains("x:Name=\"GateSupportButton\"", xaml);
+        Assert.Contains("ImageFailed=\"DonationQrImage_ImageFailed\"", xaml);
         Assert.Contains("Click=\"OpenDonation_Click\"", xaml);
+        Assert.DoesNotContain("102888932897", xaml);
+        Assert.DoesNotContain("SEVQR", xaml);
+    }
+
+    [Fact]
+    public async Task GetDonationStatisticsAsync_DecodesBackendTotals()
+    {
+        var handler = new StubHttpMessageHandler(req =>
+        {
+            Assert.Equal(HttpMethod.Get, req.Method);
+            Assert.Equal("/api/donations/statistics", req.RequestUri?.AbsolutePath);
+            Assert.Null(req.Headers.Authorization);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"success":true,"statistics":{"completed_count":4,"completed_amount_vnd":200000}}""",
+                    Encoding.UTF8,
+                    "application/json")
+            });
+        });
+
+        var client = new DeskFlowApiClient(
+            new WindowsAppSettings { ApiUrl = "https://mock.deskflow.local" },
+            new HttpClient(handler));
+
+        var (ok, stats, err) = await client.GetDonationStatisticsAsync();
+        Assert.True(ok, err);
+        Assert.NotNull(stats);
+        Assert.Equal(4, stats!.CompletedCount);
+        Assert.Equal(200000, stats.CompletedAmountVnd);
     }
 }

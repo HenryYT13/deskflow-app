@@ -207,10 +207,27 @@ public enum MacSelfTestRunner {
             try assertCondition(client.timetableData?.today?.morning?.first == "Tiết 1: Toán", "Timetable today morning must match")
             print("  [PASS] testTimetableFetchContract")
 
+            // 3i. Donation statistics & unavailable-payment configuration contract
+            MockURLProtocol.handler = { req in
+                let resp = HTTPURLResponse(url: req.url!, statusCode: req.httpMethod == "POST" ? 201 : 200, httpVersion: nil, headerFields: nil)!
+                if req.url?.path == "/api/donations/statistics" {
+                    return (resp, Data(#"{"success":true,"statistics":{"completed_count":3,"completed_amount_vnd":150000}}"#.utf8))
+                }
+                if req.url?.path == "/api/donations" {
+                    return (resp, Data(#"{"success":true,"donation":{"id":"don_mac_1","payment_code":"DFDMAC01","amount_vnd":null,"anonymous":true,"status":"pending","created_at":1700000000,"expires_at":1700086400},"payment":null}"#.utf8))
+                }
+                return (resp, Data(#"{"success":true}"#.utf8))
+            }
+            let stats = await client.getDonationStatistics()
+            try assertCondition(stats?.completedCount == 3 && stats?.completedAmountVnd == 150000, "getDonationStatistics must decode server counts and totals")
+            let unconfigured = await client.createDonation(amountVnd: nil, donorName: nil, message: nil, anonymous: true)
+            try assertCondition(unconfigured?.donation.status == "pending" && unconfigured?.payment == nil, "createDonation must tolerate server payment == null gracefully")
+            print("  [PASS] testDonationStatisticsAndUnavailableConfigContract")
+
             // Cleanup test defaults
             UserDefaults.standard.removeSuite(named: "DeskFlowUnitTests")
 
-            print("[DeskFlow-macOS-Tests] ALL 10 TEST SUITES PASSED (0 failures).")
+            print("[DeskFlow-macOS-Tests] ALL 11 TEST SUITES PASSED (0 failures).")
             return 0
         } catch {
             print("[DeskFlow-macOS-Tests] FAILED: \(error.localizedDescription)")

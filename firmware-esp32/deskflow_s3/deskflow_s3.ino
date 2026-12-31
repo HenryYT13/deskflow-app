@@ -13,7 +13,7 @@
 #include <mbedtls/base64.h>
 #include <esp_ota_ops.h>
 
-#define DESKFLOW_FW_VERSION "4.0.3"
+#define DESKFLOW_FW_VERSION "4.0.4"
 
 // Centralized ESP32-S3 GPIO, memory & expansion flags
 #include "s3_hardware_config.h"

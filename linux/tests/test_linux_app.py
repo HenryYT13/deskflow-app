@@ -637,9 +637,18 @@ class SettingsDonateRegressionTests(unittest.TestCase):
         self.assertIn("self.support_group = Adw.PreferencesGroup", source)
         self.assertIn("self.support_row = Adw.ActionRow", source)
         self.assertIn("self.support_donate_btn = Gtk.Button", source)
+        self.assertIn("self.support_stats_row = Adw.ActionRow", source)
+        self.assertIn("self.support_stats_retry = Gtk.Button", source)
+        self.assertIn("self.donation_qr_error = Gtk.Label", source)
+        self.assertIn("self.gate_support_btn = gate_support_btn", source)
+        self.assertIn("def _select_page(", source)
+        self.assertIn("self._select_page(\"donate\")", source)
+        self.assertIn("Payment information is not configured on the server", source)
         self.assertIn("Ủng hộ DeskFlow", source)
         self.assertIn("Support DeskFlow", source)
         self.assertIn("Completely optional", source)
+        self.assertNotIn("102888932897", source)
+        self.assertNotIn("SEVQR", source)
 
 
 if __name__ == "__main__":

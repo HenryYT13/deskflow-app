@@ -77,6 +77,7 @@ fun DeskFlowUnifiedScreen(
 ) {
     // Default selected tab is Home (center item in 5-item NavigationBar)
     var selectedTab by rememberSaveable { mutableStateOf(AppScreens.ROUTE_HOME) }
+    var donationReturnRoute by rememberSaveable { mutableStateOf(AppScreens.ROUTE_SETTINGS) }
     var showBackBlockedDialog by remember { mutableStateOf(false) }
     var showScreenSwitcher by remember { mutableStateOf(false) }
     var showAiCopilot by remember { mutableStateOf(false) }
@@ -87,7 +88,9 @@ fun DeskFlowUnifiedScreen(
 
     // Intercept system back button
     BackHandler(enabled = selectedTab != AppScreens.ROUTE_HOME || focusState.isActive) {
-        if (selectedTab != AppScreens.ROUTE_HOME) {
+        if (selectedTab == AppScreens.ROUTE_DONATION) {
+            selectedTab = donationReturnRoute
+        } else if (selectedTab != AppScreens.ROUTE_HOME) {
             selectedTab = AppScreens.ROUTE_HOME
         } else if (focusState.isActive) {
             showBackBlockedDialog = true
@@ -258,7 +261,10 @@ fun DeskFlowUnifiedScreen(
                     securePreferences = securePreferences,
                     onBack = { selectedTab = AppScreens.ROUTE_HOME },
                     onUnpaired = onUnpaired,
-                    onDonate = { selectedTab = AppScreens.ROUTE_DONATION },
+                    onDonate = {
+                        donationReturnRoute = AppScreens.ROUTE_SETTINGS
+                        selectedTab = AppScreens.ROUTE_DONATION
+                    },
                     onOpenScreenSwitcher = { showScreenSwitcher = true }
                 )
                 AppScreens.ROUTE_MORSE -> MorseConverterScreen(
@@ -267,7 +273,7 @@ fun DeskFlowUnifiedScreen(
                 )
                 AppScreens.ROUTE_DONATION -> DonationScreen(
                     repository = repository,
-                    onBack = { selectedTab = AppScreens.ROUTE_HOME }
+                    onBack = { selectedTab = donationReturnRoute }
                 )
             }
         }

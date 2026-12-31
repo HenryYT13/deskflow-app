@@ -67,9 +67,10 @@
                         </StackPanel>
                     </Border>
 
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="6">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="12">
                         <FontIcon Glyph="&#xE774;" FontSize="12" Foreground="#94A3B8" VerticalAlignment="Center" />
-                        <TextBlock x:Name="GateServerUrlText" Text="Máy chủ: https://df.api.thetechdude.io.vn" FontSize="12" Foreground="#94A3B8" FontFamily="Consolas" />
+                        <TextBlock x:Name="GateServerUrlText" Text="Máy chủ: https://df.api.thetechdude.io.vn" FontSize="12" Foreground="#94A3B8" FontFamily="Consolas" VerticalAlignment="Center" />
+                        <Button x:Name="GateSupportButton" Content="Ủng hộ DeskFlow (Tùy chọn)" Click="GateSupportButton_Click" />
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -951,18 +952,28 @@
                     <!-- 4. CÀI ĐẶT & GIAO DIỆN (SETTINGS & APPEARANCE)                            -->
                     <!-- ========================================================================= -->
                     <StackPanel x:Name="DonationPanel" Spacing="16" Visibility="Collapsed">
-                        <TextBlock Text="Ủng hộ DeskFlow" FontSize="26" FontWeight="Bold" />
-                        <TextBlock Text="Thanh toán chỉ hoàn tất sau khi DeskFlow Backend xác minh giao dịch." Foreground="#94A3B8" TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                            <TextBlock x:Name="DonationHeaderTitle" Text="Ủng hộ DeskFlow" FontSize="26" FontWeight="Bold" VerticalAlignment="Center" />
+                            <Button x:Name="DonationBackToGateButton" Content="Quay lại ghép nối" Click="DonationBackToGate_Click" Visibility="Collapsed" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock x:Name="DonationHeaderSubtitle" Text="Hoàn toàn tự nguyện — thanh toán chỉ hoàn tất sau khi DeskFlow Backend xác minh giao dịch." Foreground="#94A3B8" TextWrapping="Wrap" />
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="10" Padding="16">
                             <StackPanel Spacing="10">
                                 <TextBox x:Name="DonationNameBox" Header="Tên (không bắt buộc)" />
                                 <TextBox x:Name="DonationMessageBox" Header="Lời nhắn (không bắt buộc)" />
                                 <CheckBox x:Name="DonationAnonymousBox" Content="Ủng hộ ẩn danh" />
-                                <Button x:Name="DonationCreateButton" Content="Tạo yêu cầu ủng hộ" Click="DonationCreate_Click" Style="{StaticResource AccentButtonStyle}" />
+                                <Button x:Name="DonationCreateButton" Content="Tạo mã QR ủng hộ" Click="DonationCreate_Click" Style="{StaticResource AccentButtonStyle}" />
                                 <TextBlock x:Name="DonationStatusText" TextWrapping="Wrap" />
-                                <Image x:Name="DonationQrImage" Width="220" Height="220" Stretch="Uniform" />
+                                <Image x:Name="DonationQrImage" Width="220" Height="220" Stretch="Uniform" ImageFailed="DonationQrImage_ImageFailed" />
+                                <TextBlock x:Name="DonationQrErrorText" Foreground="#F59E0B" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" />
                                 <Button x:Name="DonationCopyButton" Content="Sao chép nội dung" Click="DonationCopy_Click" Visibility="Collapsed" />
                                 <InfoBar x:Name="DonationNotice" Severity="Success" IsClosable="True" />
+                            </StackPanel>
+                        </Border>
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="14">
+                            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                <TextBlock x:Name="DonationSummaryText" Text="Đang tải thống kê ủng hộ từ máy chủ…" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                <Button x:Name="DonationSummaryRetryButton" Content="Thử lại" Click="SupportRetry_Click" Visibility="Collapsed" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -973,8 +984,12 @@
                         <!-- Ủng hộ DeskFlow (Tùy chọn / Optional Support DeskFlow) -->
                         <Border x:Name="SupportDeskFlowCard" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16">
                             <StackPanel Spacing="10">
-                                <TextBlock x:Name="SupportCardTitle" Text="Ủng hộ DeskFlow" FontWeight="Bold" FontSize="15" />
+                                <TextBlock x:Name="SupportCardTitle" Text="Ủng hộ DeskFlow (Tùy chọn)" FontWeight="Bold" FontSize="15" />
                                 <TextBlock x:Name="SupportCardSubtitle" Text="Hoàn toàn tự nguyện — mọi tính năng DeskFlow đều miễn phí và không bị giới hạn. Mã QR và thông tin chuyển khoản được cấp trực tiếp từ DeskFlow Backend." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                    <TextBlock x:Name="SupportStatsText" Text="Đang tải trạng thái ủng hộ từ máy chủ…" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                    <Button x:Name="SupportRetryButton" Content="Thử lại" Click="SupportRetry_Click" Visibility="Collapsed" />
+                                </StackPanel>
                                 <Button x:Name="OpenDonationButton" Content="Mở trang Ủng hộ &amp; QR" Click="OpenDonation_Click" Style="{StaticResource AccentButtonStyle}" />
                             </StackPanel>
                         </Border>

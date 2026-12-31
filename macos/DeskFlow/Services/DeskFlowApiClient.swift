@@ -187,7 +187,7 @@ public final class DeskFlowApiClient: ObservableObject {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         req.setValue("no-cache", forHTTPHeaderField: "Pragma")
-        req.setValue("DeskFlow-macOS-SwiftUI/4.0.3", forHTTPHeaderField: "User-Agent")
+        req.setValue("DeskFlow-macOS-SwiftUI/4.0.4", forHTTPHeaderField: "User-Agent")
         let hasAuth = authenticated && !(deviceToken ?? "").isEmpty
         if hasAuth, let token = deviceToken {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -271,7 +271,7 @@ public final class DeskFlowApiClient: ObservableObject {
                     "code": clean,
                     "device_name": deviceName,
                     "platform": "macos",
-                    "client_version": "4.0.3"
+                    "client_version": "4.0.4"
                 ],
                 authenticated: false
             )
@@ -342,6 +342,26 @@ public final class DeskFlowApiClient: ObservableObject {
             let (data, response) = try await session.data(for: req)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
             return try JSONDecoder().decode(DonationResponseDto.self, from: data)
+        } catch { return nil }
+    }
+
+    public func getDonationStatistics() async -> DonationStatisticsDto? {
+        do {
+            let req = try buildRequest(path: "/api/donations/statistics", authenticated: false)
+            let (data, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            return try JSONDecoder().decode(DonationStatisticsResponseDto.self, from: data).statistics
+        } catch { return nil }
+    }
+
+    public func getDonationHistory(ids: [String]) async -> [DonationDto]? {
+        let trimmed = Array(ids.prefix(50))
+        if trimmed.isEmpty { return [] }
+        do {
+            let req = try buildRequest(path: "/api/donations/history", method: "POST", body: ["donation_ids": trimmed], authenticated: false)
+            let (data, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            return try JSONDecoder().decode(DonationHistoryResponseDto.self, from: data).donations
         } catch { return nil }
     }
 

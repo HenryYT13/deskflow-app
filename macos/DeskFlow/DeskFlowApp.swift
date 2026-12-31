@@ -17,7 +17,7 @@ struct DeskFlowApp: App {
     init() {
         let args = CommandLine.arguments
         if args.contains("--version") {
-            print("Deskflow macOS (Swift + SwiftUI) v4.0.3")
+            print("Deskflow macOS (Swift + SwiftUI) v4.0.4")
             exit(0)
         }
         if args.contains("--run-tests") {
@@ -34,12 +34,17 @@ struct DeskFlowApp: App {
         }
         if args.contains("--self-test") {
             let client = DeskFlowApiClient()
-            let hosting = NSHostingController(rootView: MainSplitView(client: client))
-            _ = hosting.view.fittingSize
+            let mainHosting = NSHostingController(rootView: MainSplitView(client: client))
+            let settingsHosting = NSHostingController(rootView: SettingsMacView(client: client))
+            let donateHosting = NSHostingController(rootView: DonationMacView(client: client))
+            _ = mainHosting.view.fittingSize
+            _ = settingsHosting.view.fittingSize
+            _ = donateHosting.view.fittingSize
             var finished = false
             Task { @MainActor in
                 let healthy = await client.testHealth()
-                print("[DeskFlow-macOS] GUI Self-Test instantiated NSHostingController(MainSplitView) and verified health (healthy=\(healthy), status=\(client.healthStatusText)).")
+                let stats = await client.getDonationStatistics()
+                print("[DeskFlow-macOS] GUI Self-Test instantiated MainSplitView, SettingsMacView, DonationMacView (healthy=\(healthy), status=\(client.healthStatusText), donationStats=\(stats != nil)).")
                 finished = true
             }
             while !finished {
@@ -128,7 +133,14 @@ struct DeskFlowApp: App {
             }
         }
 
-        // (#191) macOS Top Menu Bar Live Status & Quick Controls
+        // Native macOS Settings window (⌘,) — ensures Settings & Support DeskFlow are always accessible
+        Settings {
+            MacSettingsWindowRoot(client: apiClient)
+                .frame(minWidth: 680, minHeight: 540)
+                .preferredColorScheme(effectiveColorScheme)
+        }
+
+        // macOS Top Menu Bar Live Status & Quick Controls
         MenuBarExtra(apiClient.menuBarLiveLabel, systemImage: "sparkles.tv") {
             Text(apiClient.menuBarLiveLabel)
                 .font(.headline)

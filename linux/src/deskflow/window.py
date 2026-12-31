@@ -431,6 +431,8 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
             return
         page_id = getattr(row, "page_id", "dashboard")
         self.content_stack.set_visible_child_name(page_id)
+        if page_id in ("settings", "donate"):
+            self._refresh_donation_statistics()
 
     def _generate_qr_texture(self, payload: str) -> Optional[Gdk.Texture]:
         try:
@@ -659,7 +661,40 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
         )
         group.add(server_row)
 
+        gate_support_btn = Gtk.Button(label="Ủng hộ DeskFlow (Tùy chọn)")
+        gate_support_btn.add_css_class("flat")
+        gate_support_btn.set_halign(Gtk.Align.CENTER)
+        gate_support_btn.connect("clicked", lambda *_: self._open_donate_from_gate())
+        box.append(gate_support_btn)
+        self.gate_support_btn = gate_support_btn
+
         return scroller
+
+    def _select_page(self, page_id: str) -> None:
+        self.content_stack.set_visible_child_name(page_id)
+        if hasattr(self, "sidebar_list"):
+            idx = 0
+            while True:
+                row = self.sidebar_list.get_row_at_index(idx)
+                if row is None:
+                    break
+                if getattr(row, "page_id", None) == page_id:
+                    self.sidebar_list.select_row(row)
+                    break
+                idx += 1
+        if page_id in ("settings", "donate"):
+            self._refresh_donation_statistics()
+
+    def _open_donate_from_gate(self) -> None:
+        if hasattr(self, "donation_back_to_gate_btn"):
+            self.donation_back_to_gate_btn.set_visible(not self.config_store.config.is_paired)
+        self.main_deck.set_visible_child_name("main")
+        self._select_page("donate")
+
+    def _back_to_gate_from_donate(self) -> None:
+        if hasattr(self, "donation_back_to_gate_btn"):
+            self.donation_back_to_gate_btn.set_visible(False)
+        self._sync_pairing_state()
 
     def _on_gate_pair_clicked(self) -> None:
         code = self.gate_code_entry.get_text().strip().upper()
@@ -3452,16 +3487,31 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
 
     def _build_donation_page(self) -> Gtk.Widget:
         page = Adw.PreferencesPage()
+        is_vi = self.config_store.config.language == "vi"
         group = Adw.PreferencesGroup(
-            title="Ủng hộ DeskFlow",
-            description="Giao dịch chỉ được xác nhận sau khi DeskFlow Backend xác minh.",
+            title="Ủng hộ DeskFlow" if is_vi else "Support DeskFlow",
+            description=(
+                "Hoàn toàn tự nguyện — giao dịch chỉ được xác nhận sau khi DeskFlow Backend xác minh."
+                if is_vi
+                else "Completely optional — payments complete only after DeskFlow Backend verifies them."
+            ),
         )
         page.add(group)
-        self.donation_name = Adw.EntryRow(title="Tên người ủng hộ (không bắt buộc)")
-        self.donation_message = Adw.EntryRow(title="Lời nhắn (không bắt buộc)")
+        self.donation_back_to_gate_btn = Gtk.Button(
+            label="Quay lại ghép nối" if is_vi else "Back to Pairing"
+        )
+        self.donation_back_to_gate_btn.set_visible(False)
+        self.donation_back_to_gate_btn.connect("clicked", lambda *_: self._back_to_gate_from_donate())
+        group.add(self.donation_back_to_gate_btn)
+        self.donation_name = Adw.EntryRow(
+            title="Tên người ủng hộ (không bắt buộc)" if is_vi else "Donor name (optional)"
+        )
+        self.donation_message = Adw.EntryRow(
+            title="Lời nhắn (không bắt buộc)" if is_vi else "Message (optional)"
+        )
         group.add(self.donation_name)
         group.add(self.donation_message)
-        create = Gtk.Button(label="Tạo yêu cầu ủng hộ")
+        create = Gtk.Button(label="Tạo mã QR ủng hộ" if is_vi else "Create support QR")
         create.add_css_class("suggested-action")
         create.connect("clicked", self._on_create_donation)
         group.add(create)
@@ -3469,25 +3519,98 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
         self._donation_id = ""
         self._donation_qr_url = None
         self._donation_memo = ""
-        self.donation_status = Gtk.Label(label="Chưa có yêu cầu ủng hộ.", xalign=0.0, wrap=True)
+        self.donation_status = Gtk.Label(
+            label="Chưa có yêu cầu ủng hộ." if is_vi else "No support request created yet.",
+            xalign=0.0,
+            wrap=True,
+        )
         self.donation_qr = Gtk.Picture()
         self.donation_qr.set_size_request(220, 220)
+        self.donation_qr_error = Gtk.Label(label="", xalign=0.0, wrap=True)
+        self.donation_qr_error.add_css_class("warning")
+        self.donation_qr_error.set_visible(False)
         group.add(self.donation_status)
         group.add(self.donation_qr)
-        self.donation_copy = Gtk.Button(label="Sao chép nội dung")
+        group.add(self.donation_qr_error)
+        self.donation_copy = Gtk.Button(label="Sao chép nội dung" if is_vi else "Copy memo")
         self.donation_copy.set_visible(False)
         self.donation_copy.connect("clicked", lambda button: button.get_clipboard().set(self._donation_memo))
         group.add(self.donation_copy)
+
+        stats_group = Adw.PreferencesGroup(
+            title="Tổng ủng hộ đã xác nhận" if is_vi else "Verified Community Support",
+        )
+        self.donation_stats_row = Adw.ActionRow(
+            title="Trạng thái máy chủ" if is_vi else "Backend status",
+            subtitle="Đang tải thống kê ủng hộ từ máy chủ…" if is_vi else "Loading verified totals from server…",
+        )
+        self.donation_stats_retry = Gtk.Button(label="Thử lại" if is_vi else "Retry", valign=Gtk.Align.CENTER)
+        self.donation_stats_retry.set_visible(False)
+        self.donation_stats_retry.connect("clicked", lambda *_: self._refresh_donation_statistics())
+        self.donation_stats_row.add_suffix(self.donation_stats_retry)
+        stats_group.add(self.donation_stats_row)
+        page.add(stats_group)
         return page
 
+    def _refresh_donation_statistics(self) -> None:
+        is_vi = self.config_store.config.language == "vi"
+        loading = "Đang tải trạng thái ủng hộ từ máy chủ…" if is_vi else "Loading support status from server…"
+        if hasattr(self, "support_stats_row"):
+            self.support_stats_row.set_subtitle(loading)
+        if hasattr(self, "support_stats_retry"):
+            self.support_stats_retry.set_visible(False)
+        if hasattr(self, "donation_stats_row"):
+            self.donation_stats_row.set_subtitle(loading)
+        if hasattr(self, "donation_stats_retry"):
+            self.donation_stats_retry.set_visible(False)
+
+        def done(result: ApiResult) -> None:
+            if result.ok and isinstance(result.data, dict) and isinstance(result.data.get("statistics"), dict):
+                stats = result.data["statistics"]
+                amt = int(stats.get("completed_amount_vnd") or 0)
+                cnt = int(stats.get("completed_count") or 0)
+                formatted = f"{amt:,}".replace(",", ".")
+                summary = (
+                    f"{formatted} ₫ ({cnt} lượt đã xác nhận)"
+                    if is_vi
+                    else f"{formatted} VND ({cnt} confirmed)"
+                )
+                if hasattr(self, "support_stats_row"):
+                    self.support_stats_row.set_subtitle(summary)
+                if hasattr(self, "donation_stats_row"):
+                    self.donation_stats_row.set_subtitle(summary)
+            else:
+                err = result.error_message or (
+                    "Không thể tải trạng thái ủng hộ từ máy chủ."
+                    if is_vi
+                    else "Unable to load support status from server."
+                )
+                if hasattr(self, "support_stats_row"):
+                    self.support_stats_row.set_subtitle(err)
+                if hasattr(self, "support_stats_retry"):
+                    self.support_stats_retry.set_visible(True)
+                if hasattr(self, "donation_stats_row"):
+                    self.donation_stats_row.set_subtitle(err)
+                if hasattr(self, "donation_stats_retry"):
+                    self.donation_stats_retry.set_visible(True)
+
+        self._run_bg(self.api_client.get_donation_statistics, done)
+
     def _on_create_donation(self, *_args: Any) -> None:
+        is_vi = self.config_store.config.language == "vi"
         self.donation_create.set_sensitive(False)
         name = self.donation_name.get_text() or None
         message = self.donation_message.get_text() or None
-        self.donation_status.set_text("Đang tạo yêu cầu qua DeskFlow Backend...")
+        self.donation_status.set_text(
+            "Đang tạo yêu cầu qua DeskFlow Backend..." if is_vi else "Creating support request via DeskFlow Backend..."
+        )
+        if hasattr(self, "donation_qr_error"):
+            self.donation_qr_error.set_visible(False)
         def done(result: ApiResult) -> None:
             if not result.ok or not isinstance(result.data, dict):
-                self.donation_status.set_text(result.error_message or "Không thể tạo yêu cầu.")
+                self.donation_status.set_text(
+                    result.error_message or ("Không thể tạo yêu cầu." if is_vi else "Could not create support request.")
+                )
                 self.donation_create.set_sensitive(True)
                 return
             session = result.data.get("donation") or {}
@@ -3506,21 +3629,27 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
         def done(result: ApiResult) -> None:
             if self._donation_id != donation_id:
                 return
+            is_vi = self.config_store.config.language == "vi"
             if result.ok and isinstance(result.data, dict):
                 session = result.data.get("donation") or {}
                 if session.get("id") == donation_id:
                     self._show_donation(result.data)
                     if session.get("status") != "pending":
                         self.donation_create.set_sensitive(True)
+                        self._refresh_donation_statistics()
                         amount = session.get("amount_vnd")
                         if session.get("status") == "completed" and type(amount) is int and amount > 0:
                             value = f"{amount:,}".replace(",", ".")
-                            toast = Adw.Toast.new(f"Đã nhận {value} ₫. Cảm ơn bạn đã ủng hộ DeskFlow!")
+                            toast = Adw.Toast.new(
+                                f"Đã nhận {value} ₫. Cảm ơn bạn đã ủng hộ DeskFlow!"
+                                if is_vi
+                                else f"Received {value} VND. Thank you for supporting DeskFlow!"
+                            )
                             toast.set_timeout(5)
                             self.toast_overlay.add_toast(toast)
                         return
             else:
-                self.donation_status.set_text("Mất kết nối. Đang thử lại…")
+                self.donation_status.set_text("Mất kết nối. Đang thử lại…" if is_vi else "Connection lost. Retrying…")
             if GLib.get_real_time() // 1_000_000 < expires_at:
                 GLib.timeout_add_seconds(3, self._poll_donation, donation_id, expires_at)
             else:
@@ -3531,18 +3660,31 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
         return False
 
     def _show_donation(self, data: Dict[str, Any]) -> None:
+        is_vi = self.config_store.config.language == "vi"
         donation = data.get("donation") or {}
         payment = data.get("payment") or {}
-        lines = [f"Trạng thái: {donation.get('status', 'unknown')}"]
+        status = str(donation.get("status", "unknown"))
+        lines = [f"{'Trạng thái' if is_vi else 'Status'}: {status}"]
         amount = donation.get("amount_vnd")
         if amount is not None:
-            lines.append(f"Số tiền: {amount:,} VNĐ")
+            lines.append(f"{'Số tiền' if is_vi else 'Amount'}: {amount:,} {'VNĐ' if is_vi else 'VND'}")
         self._donation_memo = payment.get("memo", "")
         self.donation_copy.set_visible(bool(self._donation_memo))
         if payment:
-            lines.extend([f"{payment['bank']} · {payment['account']}", payment.get("account_holder") or "",
-                          f"Nội dung: {self._donation_memo}"])
+            lines.extend([
+                f"{payment['bank']} · {payment['account']}",
+                payment.get("account_holder") or "",
+                f"{'Nội dung' if is_vi else 'Memo'}: {self._donation_memo}",
+            ])
+        elif status == "pending":
+            lines.append(
+                "Thông tin thanh toán chưa được cấu hình trên máy chủ. Vui lòng thử lại sau."
+                if is_vi
+                else "Payment information is not configured on the server. Please retry later."
+            )
         self.donation_status.set_text("\n".join(filter(None, lines)))
+        if hasattr(self, "donation_qr_error"):
+            self.donation_qr_error.set_visible(False)
         url = payment.get("qr_image_url")
         if self._donation_qr_url == url:
             return
@@ -3560,6 +3702,13 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
                     self.donation_qr.set_paintable(texture)
                     if texture is None:
                         self._donation_qr_url = None
+                        if hasattr(self, "donation_qr_error"):
+                            self.donation_qr_error.set_text(
+                                "Không thể tải ảnh QR từ máy chủ — vui lòng dùng thông tin chuyển khoản bên trên."
+                                if is_vi
+                                else "Could not load QR image from server — please use the transfer details above."
+                            )
+                            self.donation_qr_error.set_visible(True)
             self._run_bg(load_qr, show_qr)
 
     def _build_settings_page(self) -> Gtk.Widget:
@@ -3567,7 +3716,7 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
         is_vi = self.config_store.config.language == "vi"
 
         self.support_group = Adw.PreferencesGroup(
-            title="Ủng hộ DeskFlow" if is_vi else "Support DeskFlow",
+            title="Ủng hộ DeskFlow (Tùy chọn)" if is_vi else "Support DeskFlow (Optional)",
             description=(
                 "Hoàn toàn tự nguyện — mọi tính năng DeskFlow đều miễn phí và không bị giới hạn. "
                 "Mã QR và thông tin chuyển khoản được cấp trực tiếp từ DeskFlow Backend."
@@ -3589,10 +3738,23 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
             valign=Gtk.Align.CENTER,
         )
         self.support_donate_btn.add_css_class("suggested-action")
-        self.support_donate_btn.connect("clicked", lambda *_: self.content_stack.set_visible_child_name("donate"))
+        self.support_donate_btn.connect("clicked", lambda *_: self._select_page("donate"))
         self.support_row.add_suffix(self.support_donate_btn)
         self.support_row.set_activatable_widget(self.support_donate_btn)
         self.support_group.add(self.support_row)
+
+        self.support_stats_row = Adw.ActionRow(
+            title="Tổng ủng hộ đã xác nhận" if is_vi else "Verified community support",
+            subtitle="Đang tải trạng thái ủng hộ từ máy chủ…" if is_vi else "Loading support status from server…",
+        )
+        self.support_stats_retry = Gtk.Button(
+            label="Thử lại" if is_vi else "Retry",
+            valign=Gtk.Align.CENTER,
+        )
+        self.support_stats_retry.set_visible(False)
+        self.support_stats_retry.connect("clicked", lambda *_: self._refresh_donation_statistics())
+        self.support_stats_row.add_suffix(self.support_stats_retry)
+        self.support_group.add(self.support_stats_row)
         page.add(self.support_group)
 
         # Theme & Scheduled Dark Mode group

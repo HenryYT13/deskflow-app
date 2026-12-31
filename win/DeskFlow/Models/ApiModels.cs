@@ -796,3 +796,15 @@ public sealed class DonationResponseDto
     [JsonPropertyName("donation")] public DonationDto? Donation { get; set; }
     [JsonPropertyName("payment")] public DonationPaymentDto? Payment { get; set; }
 }
+
+public sealed class DonationStatisticsDto
+{
+    [JsonPropertyName("completed_count")] public int CompletedCount { get; set; }
+    [JsonPropertyName("completed_amount_vnd")] public long CompletedAmountVnd { get; set; }
+}
+
+public sealed class DonationStatisticsResponseDto
+{
+    [JsonPropertyName("success")] public bool Success { get; set; }
+    [JsonPropertyName("statistics")] public DonationStatisticsDto? Statistics { get; set; }
+}

@@ -38,6 +38,7 @@ import com.deskflow.app.ui.theme.ScheduledDarkModeEvaluator
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.launch
+import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -76,7 +77,34 @@ fun SettingsScreen(
     var healthTestResult by remember { mutableStateOf<ApiHealthTestResult?>(null) }
     var isTestingHealth by remember { mutableStateOf(false) }
 
+    // Optional Support / Donate DeskFlow live summary state
+    var supportLoading by remember { mutableStateOf(true) }
+    var supportSummaryText by remember { mutableStateOf<String?>(null) }
+    var supportError by remember { mutableStateOf<String?>(null) }
+    val supportCurrencyFormat = remember { NumberFormat.getCurrencyInstance(Locale("vi", "VN")) }
+
     val context = LocalContext.current
+
+    fun refreshSupportSummary() {
+        coroutineScope.launch {
+            supportLoading = true
+            supportError = null
+            when (val res = repository.getDonationStatistics()) {
+                is ApiResult.Success -> {
+                    val s = res.data.statistics
+                    supportSummaryText = "${supportCurrencyFormat.format(s.completedAmountVnd)} • ${s.completedCount}"
+                }
+                is ApiResult.Error -> {
+                    supportError = res.message.ifBlank { context.getString(R.string.donation_summary_error) }
+                }
+            }
+            supportLoading = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refreshSupportSummary()
+    }
 
     // Other Device QR Login state
     var pendingPairSessionId by remember { mutableStateOf<String?>(null) }
@@ -523,13 +551,57 @@ fun SettingsScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        Surface(
+                            color = Color(0xFFFB7185).copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.donation_optional_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFB7185),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                     Text(
                         text = stringResource(R.string.donation_settings_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    OutlinedButton(onClick = onDonate, modifier = Modifier.fillMaxWidth()) {
+                    when {
+                        supportLoading -> Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = stringResource(R.string.donation_loading_summary),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        supportError != null -> Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = supportError!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { refreshSupportSummary() }) {
+                                Text(stringResource(R.string.donation_retry))
+                            }
+                        }
+                        supportSummaryText != null -> Text(
+                            text = "${stringResource(R.string.donation_confirmed_total)}: $supportSummaryText",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Button(onClick = onDonate, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.donation_settings_action))
                     }
                 }
