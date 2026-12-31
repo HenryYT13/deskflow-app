@@ -38,7 +38,7 @@ final class DeskFlowIOSCoreTests: XCTestCase {
             XCTAssertEqual(request.httpMethod, "POST")
             XCTAssertEqual(request.url?.path, "/api/focus/pair")
             XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
-            let body = try XCTUnwrap(request.httpBody)
+            let body = try XCTUnwrap(requestBodyData(request))
             let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
             XCTAssertEqual(object["pairing_code"], "ABCD1234")
             XCTAssertEqual(object["device_name"], "Test iPhone")
@@ -112,6 +112,23 @@ final class DeskFlowIOSCoreTests: XCTestCase {
         XCTAssertFalse(client.isPaired)
         XCTAssertNil(client.deviceId)
     }
+}
+
+private func requestBodyData(_ request: URLRequest) -> Data? {
+    if let body = request.httpBody { return body }
+    guard let stream = request.httpBodyStream else { return nil }
+    stream.open()
+    defer { stream.close() }
+    var data = Data()
+    let bufferSize = 4096
+    let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
+    defer { buffer.deallocate() }
+    while stream.hasBytesAvailable {
+        let count = stream.read(buffer, maxLength: bufferSize)
+        if count <= 0 { break }
+        data.append(buffer, count: count)
+    }
+    return data
 }
 
 private func makeTestSession(_ protocolClass: URLProtocol.Type) -> URLSession {
