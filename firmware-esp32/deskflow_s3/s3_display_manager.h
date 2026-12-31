@@ -41,6 +41,7 @@ class S3PsramCanvas : public Adafruit_GFX {
   void drawFastVLine(int16_t x, int16_t y, int16_t h, uint16_t color) override;
   void drawFastHLine(int16_t x, int16_t y, int16_t w, uint16_t color) override;
   void fillScreen(uint16_t color) override;
+  void drawRGBBitmapFast(int16_t x, int16_t y, const uint16_t* bitmap, int16_t w, int16_t h);
 
  private:
   uint16_t* _buffer = nullptr;

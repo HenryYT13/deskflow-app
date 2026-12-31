@@ -8,6 +8,7 @@
 
 #include <Arduino.h>
 #include "s3_hardware_config.h"
+#include "audio_output.h"
 
 #ifndef BUZZER_PIN
 #define BUZZER_PIN 32

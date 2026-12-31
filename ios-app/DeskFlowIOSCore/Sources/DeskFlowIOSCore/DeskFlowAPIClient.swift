@@ -33,6 +33,11 @@ public final class DeskFlowAPIClient: ObservableObject {
     @Published public private(set) var systemStatus: SystemStatusResponse?
     @Published public private(set) var notes: [DeskFlowNote] = []
     @Published public private(set) var countdowns: [DeskFlowCountdown] = []
+    @Published public private(set) var spotifyStatus = SpotifyStatus()
+    @Published public private(set) var alarms: [DeskFlowAlarm] = []
+    @Published public private(set) var timetable: TimetableResponse?
+    @Published public private(set) var devices: [PairedDevice] = []
+    @Published public private(set) var settings = StationSettings()
 
     public init(
         baseURL: URL? = nil,
@@ -193,6 +198,142 @@ public final class DeskFlowAPIClient: ObservableObject {
         return countdowns
     }
 
+    // MARK: - Spotify Remote Control
+
+    public func fetchSpotifyStatus() async throws -> SpotifyStatus {
+        let status: SpotifyStatus = try await send(path: "/api/app/spotify/status")
+        spotifyStatus = status
+        return status
+    }
+
+    public func spotifyPlayback(command: String, deviceId: String? = nil) async throws {
+        let cleanCmd = command.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard ["play", "pause", "toggle", "next", "previous"].contains(cleanCmd) else {
+            throw DeskFlowAPIError.validation("Unsupported Spotify playback command.")
+        }
+        try await sendBodyIgnoringResponse(
+            path: "/api/app/spotify/playback",
+            method: "POST",
+            body: SpotifyPlaybackBody(command: cleanCmd, deviceId: deviceId)
+        )
+    }
+
+    public func setSpotifyVolume(_ volume: Int) async throws {
+        let clamped = max(0, min(volume, 100))
+        try await sendBodyIgnoringResponse(
+            path: "/api/app/spotify/volume",
+            method: "POST",
+            body: SpotifyVolumeBody(volume: clamped)
+        )
+    }
+
+    // MARK: - Station Display, LED, Clock, Morse & Alarms
+
+    public func switchDisplayView(_ view: String) async throws {
+        let cleanView = view.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanView.isEmpty else { throw DeskFlowAPIError.validation("Display view cannot be empty.") }
+        do {
+            try await sendBodyIgnoringResponse(path: "/api/app/control/display/view", method: "POST", body: ViewBody(view: cleanView))
+        } catch let DeskFlowAPIError.server(status, _, _, _) where status == 404 || status == 405 {
+            try await sendBodyIgnoringResponse(path: "/api/app/control/display/switch-view", method: "POST", body: ViewBody(view: cleanView))
+        }
+    }
+
+    public func setClockStyle(_ style: String) async throws {
+        let cleanStyle = style.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanStyle.isEmpty else { throw DeskFlowAPIError.validation("Clock style cannot be empty.") }
+        try await sendBodyIgnoringResponse(path: "/api/app/control/clock-style", method: "POST", body: ClockStyleBody(style: cleanStyle))
+    }
+
+    public func setLampPower(on: Bool) async throws {
+        try await sendBodyIgnoringResponse(path: "/api/app/control/led", method: "POST", body: LedActionBody(action: on ? "on" : "off"))
+    }
+
+    public func setLampColor(_ hex: String) async throws {
+        try await sendBodyIgnoringResponse(path: "/api/app/control/lamp/color", method: "POST", body: LampColorBody(color: hex))
+    }
+
+    public func setLampBrightness(_ percent: Int) async throws {
+        let clamped = max(0, min(percent, 100))
+        try await sendBodyIgnoringResponse(path: "/api/app/control/lamp/dim", method: "POST", body: LampDimBody(led: clamped))
+    }
+
+    public func sendMorse(pattern: String, unitMs: Int = 80, freq: Int = 1000) async throws {
+        let clean = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { throw DeskFlowAPIError.validation("Morse pattern cannot be empty.") }
+        try await sendBodyIgnoringResponse(
+            path: "/api/app/control/morse/play",
+            method: "POST",
+            body: MorsePlayBody(pattern: clean, unitMs: max(30, min(unitMs, 400)), freq: max(400, min(freq, 5000)))
+        )
+    }
+
+    public func stopMorse() async throws {
+        try await sendEmpty(path: "/api/app/control/morse/stop", method: "POST")
+    }
+
+    public func fetchAlarms() async throws -> [DeskFlowAlarm] {
+        let envelope: AlarmsEnvelope = try await send(path: "/api/app/control/alarms")
+        alarms = envelope.allAlarms
+        return alarms
+    }
+
+    public func createAlarm(time: String, label: String, mathChallenge: Bool = false) async throws -> [DeskFlowAlarm] {
+        let cleanTime = time.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTime.isEmpty else { throw DeskFlowAPIError.validation("Alarm time is required (HH:MM).") }
+        let envelope: AlarmsEnvelope = try await send(
+            path: "/api/app/control/alarms",
+            method: "POST",
+            body: AlarmCreateBody(time: cleanTime, label: label.trimmingCharacters(in: .whitespacesAndNewlines), mathChallenge: mathChallenge, enabled: true)
+        )
+        alarms = envelope.allAlarms
+        return alarms
+    }
+
+    public func toggleAlarm(id: String) async throws -> [DeskFlowAlarm] {
+        let envelope: AlarmsEnvelope = try await send(path: "/api/app/control/alarms/\(encode(id))/toggle", method: "POST")
+        alarms = envelope.allAlarms
+        return alarms
+    }
+
+    public func deleteAlarm(id: String) async throws -> [DeskFlowAlarm] {
+        let envelope: AlarmsEnvelope = try await send(path: "/api/app/control/alarms/\(encode(id))", method: "DELETE")
+        alarms = envelope.allAlarms
+        return alarms
+    }
+
+    public func emergencyStopAlarm() async throws {
+        try await sendEmpty(path: "/api/app/control/alarm/emergency-stop", method: "POST")
+    }
+
+    public func fetchTimetableToday() async throws -> TimetableResponse {
+        let tt: TimetableResponse = try await send(path: "/api/app/control/timetable/today")
+        timetable = tt
+        return tt
+    }
+
+    public func fetchDevices() async throws -> [PairedDevice] {
+        let envelope: DevicesEnvelope = try await send(path: "/api/focus/devices")
+        devices = envelope.allDevices
+        return devices
+    }
+
+    public func fetchSettings() async throws -> StationSettings {
+        let envelope: SettingsEnvelope = try await send(path: "/api/app/control/settings")
+        settings = envelope.resolved
+        return settings
+    }
+
+    public func updateSettings(_ updated: StationSettings) async throws {
+        try await sendBodyIgnoringResponse(path: "/api/app/control/settings", method: "POST", body: updated)
+        settings = updated
+    }
+
+    private func sendBodyIgnoringResponse<B: Encodable>(path: String, method: String, body: B) async throws {
+        let request = try makeRequest(path: path, method: method, body: body, authenticated: true)
+        _ = try await perform(request)
+    }
+
     private func sendEmpty(path: String, method: String) async throws {
         let request = try makeRequest(path: path, method: method, body: Optional<String>.none, authenticated: true)
         _ = try await perform(request)
@@ -226,6 +367,11 @@ public final class DeskFlowAPIClient: ObservableObject {
         systemStatus = nil
         notes = []
         countdowns = []
+        spotifyStatus = SpotifyStatus()
+        alarms = []
+        timetable = nil
+        devices = []
+        settings = StationSettings()
     }
 
     private func parseError(status: Int, data: Data) -> DeskFlowAPIError {
@@ -335,4 +481,28 @@ private struct CountdownBody: Encodable {
     let title: String
     let targetDate: String
     enum CodingKeys: String, CodingKey { case name, title, targetDate = "target_date" }
+}
+private struct SpotifyPlaybackBody: Encodable {
+    let command: String
+    let deviceId: String?
+    enum CodingKeys: String, CodingKey { case command; case deviceId = "device_id" }
+}
+private struct SpotifyVolumeBody: Encodable { let volume: Int }
+private struct ViewBody: Encodable { let view: String }
+private struct ClockStyleBody: Encodable { let style: String }
+private struct LedActionBody: Encodable { let action: String }
+private struct LampColorBody: Encodable { let color: String }
+private struct LampDimBody: Encodable { let led: Int }
+private struct MorsePlayBody: Encodable {
+    let pattern: String
+    let unitMs: Int
+    let freq: Int
+    enum CodingKeys: String, CodingKey { case pattern; case unitMs = "unit_ms"; case freq }
+}
+private struct AlarmCreateBody: Encodable {
+    let time: String
+    let label: String
+    let mathChallenge: Bool
+    let enabled: Bool
+    enum CodingKeys: String, CodingKey { case time, label, enabled; case mathChallenge = "math_challenge" }
 }

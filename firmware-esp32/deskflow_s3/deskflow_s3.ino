@@ -1,13 +1,15 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
-#include <HTTPUpdate.h>
+#include <DeskFlowOtaEsp32.h>
+#include <DeskFlowStationTls.h>
 #include <WebServer.h>
 #include <PubSubClient.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
 #include <vector>
 #include <time.h>
+#include <mbedtls/base64.h>
 
 #define DESKFLOW_FW_VERSION "4.0.1"
 
@@ -35,6 +37,20 @@
 #include "s3_display_manager.h"
 #include "storage_manager.h"
 #include "audio_manager.h"
+#include "audio_output.h"
+#include "sd_audio_player.h"
+#include "airplay_receiver.h"
+#include "speaker_tone.h"
+#include <driver/gpio.h>
+#include <esp_sntp.h>
+#include <esp_system.h>
+
+// Network status indicator levels (declared early for Arduino .ino auto-prototypes)
+enum class NetworkIndicatorState : uint8_t {
+  Offline = 0,     // Wi-Fi disconnected or no DHCP IP -> Red 'x'
+  WifiLocal = 1,   // Wi-Fi + IP active (LAN/AirPlay healthy), MQTT offline -> Cyan 'v'
+  OnlineMqtt = 2   // Wi-Fi + IP + MQTT backend connected -> Green 'v'
+};
 
 Adafruit_ST7789* hwTft = nullptr;
 Adafruit_GFX* tft = nullptr;
@@ -48,6 +64,8 @@ SdCardDriver sdCardDriver;
 StorageManager storageManager(sdCardDriver);
 I2sAudioDriver i2sAudioDriver;
 AudioManager audioManager(i2sAudioDriver);
+SdAudioPlayer sdAudioPlayer(storageManager, audioManager);
+AirPlayReceiver airplayReceiver;
 
 // Dynamic Theme Color Palette RGB565 (Initialized to Dark Mode)
 uint16_t themeBg     = 0x0863;  // #0b0f19
@@ -92,7 +110,8 @@ enum MenuState {
 };
 MenuState menuState = MENU_MAIN;
 int menuCurrentItem = 0;
-const int MENU_MAIN_ITEM_COUNT = 14;
+const int MENU_MAIN_ITEM_COUNT = 15;
+bool virtualBatteryEnabled = false;  // Presentation-only UI override ("Pin ao"), persisted in NVS ("virt_bat"), default OFF
 int ledKelvin = 4500;
 String pairCodeValue = "";
 String pairQrBits = "";
@@ -152,7 +171,7 @@ const ViewMenuItem VIEW_MENU_ITEMS[VIEW_MENU_COUNT] = {
   { "game",      "15. Arcade Game Hub" },
   { "analog",    "16. Đồng hồ Kim" },
   { "lunar",     "17. Lịch Âm & Năm" },
-  { "stopwatch", "18. Bấm giờ (#30)" }
+  { "stopwatch", "18. Bấm giờ" }
 };
 
 // English mirror used when the station language is EN.
@@ -174,7 +193,7 @@ const char* const VIEW_MENU_TITLES_EN[VIEW_MENU_COUNT] = {
   "15. Arcade Game Hub",
   "16. Analog Clock",
   "17. Lunar & Year",
-  "18. Stopwatch (#30)"
+  "18. Stopwatch"
 };
 
 const char* viewMenuTitle(int index) {
@@ -234,18 +253,203 @@ int calDetailIdx = 0;
 bool calForceRedraw = true;
 
 Preferences prefs;
+
+// The portal password is never logged or served by the web interface.
+String apPassword;
+bool apStorageReady = false;
+bool apRunning = false;
+bool apManual = false;
+unsigned long apPopupUntil = 0;
+unsigned long apLastAttempt = 0;
+
+
+#ifndef DESKFLOW_MQTT_DEFAULT_HOST
+#define DESKFLOW_MQTT_DEFAULT_HOST "mqtt.thetechdude.io.vn"
+#endif
+#ifndef DESKFLOW_MQTT_DEFAULT_PORT
+#define DESKFLOW_MQTT_DEFAULT_PORT 8883
+#endif
+#ifndef DESKFLOW_MQTT_DEFAULT_USER
+#define DESKFLOW_MQTT_DEFAULT_USER "deskflow-station"
+#endif
+#ifndef DESKFLOW_MQTT_DEFAULT_PASS
+#define DESKFLOW_MQTT_DEFAULT_PASS ""
+#endif
+
 WebServer server(80);
-WiFiClient espClient;
+WiFiClientSecure espClient;
 PubSubClient mqtt(espClient);
 
 String wifiListJson = "[]";
-String mqttBroker = "10th012013.duckdns.org";
-int mqttPort = 1883;
+String mqttBroker = DESKFLOW_MQTT_DEFAULT_HOST;
+int mqttPort = DESKFLOW_MQTT_DEFAULT_PORT;
+String mqttUser = DESKFLOW_MQTT_DEFAULT_USER;
+String mqttPass = DESKFLOW_MQTT_DEFAULT_PASS;
+
+// Network recovery is deliberately owned by loop(): Wi-Fi callbacks only set flags.
+volatile bool wifiGotIpEvent = false;
+volatile bool wifiDisconnectedEvent = false;
+volatile uint8_t wifiDisconnectReason = 0;
+bool wifiScanInProgress = false;
+unsigned long wifiScanStartedAt = 0;
+unsigned long wifiNextRetryAt = 0;
+uint8_t wifiRetryAttempt = 0;
+uint8_t wifiFallbackIndex = 0;
+unsigned long mqttNextRetryAt = 0;
+uint8_t mqttRetryAttempt = 0;
+unsigned long lastNetworkDiag = 0;
+unsigned long sntpStartAt = 0;
+bool sntpStarted = false;
+
+const unsigned long WIFI_SCAN_TIMEOUT_MS = 15000;
+const unsigned long NETWORK_RETRY_BASE_MS = 5000;
+const unsigned long NETWORK_RETRY_MAX_MS = 120000;
+
+unsigned long networkRetryDelay(uint8_t attempt) {
+  unsigned long delayMs = NETWORK_RETRY_BASE_MS;
+  for (uint8_t i = 0; i < attempt && delayMs < NETWORK_RETRY_MAX_MS; ++i) {
+    delayMs = min(delayMs * 2UL, NETWORK_RETRY_MAX_MS);
+  }
+  return min(delayMs + (esp_random() % 1500UL), NETWORK_RETRY_MAX_MS);
+}
+
+void onWifiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
+  if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+    wifiGotIpEvent = true;
+  } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+    wifiDisconnectReason = info.wifi_sta_disconnected.reason;
+    wifiDisconnectedEvent = true;
+  }
+}
+
+void syncNetworkIndicatorState(bool wifiOnline);
+
+void processWifiEvents() {
+  if (wifiGotIpEvent) {
+    wifiGotIpEvent = false;
+    syncNetworkIndicatorState(WiFi.status() == WL_CONNECTED && WiFi.localIP()[0] != 0);
+    addLog("WIFI", "Got IP " + WiFi.localIP().toString() + " gateway=" + WiFi.gatewayIP().toString() +
+                    " dns=" + WiFi.dnsIP().toString() + " rssi=" + String(WiFi.RSSI()));
+    uint8_t staMac[6] = {0};
+    WiFi.macAddress(staMac);
+    airplayReceiver.onWifiConnected(static_cast<uint32_t>(WiFi.localIP()), staMac);
+#if DESKFLOW_ENABLE_AIRPLAY
+    addLog("AIRPLAY", String("Active as ") + DESKFLOW_AIRPLAY_DEVICE_NAME + " (" + AirPlayReceiver::protocolVersion() + ")");
+#endif
+  }
+  if (wifiDisconnectedEvent) {
+    wifiDisconnectedEvent = false;
+    syncNetworkIndicatorState(false);
+    airplayReceiver.onWifiDisconnected();
+    addLog("WIFI", "Disconnected reason=" + String(wifiDisconnectReason) + " (" +
+                    String(WiFi.disconnectReasonName((wifi_err_reason_t)wifiDisconnectReason)) + ")");
+  }
+}
+
+void completeWifiScan(int networkCount);
+void startWifiRecoveryScan() {
+  if (wifiScanInProgress || WiFi.status() == WL_CONNECTED || wifiListJson.length() <= 5 ||
+      (long)(millis() - wifiNextRetryAt) < 0) return;
+
+  // Pause background STA reconnect before scanning: ESP-IDF 5.x rejects
+  // esp_wifi_scan_start() with ESP_ERR_WIFI_STATE while STA is connecting.
+  WiFi.setAutoReconnect(false);
+  WiFi.disconnect(false, false);
+  WiFi.scanDelete();
+  int result = WiFi.scanNetworks(true, false);
+  wifiScanStartedAt = millis();
+  if (result == WIFI_SCAN_FAILED) {
+    addLog("WIFI", "Async scan failed; retry scheduled");
+    wifiNextRetryAt = millis() + networkRetryDelay(wifiRetryAttempt++);
+    return;
+  }
+  wifiScanInProgress = true;
+  if (result >= 0) completeWifiScan(result);
+}
+
+void completeWifiScan(int networkCount) {
+  if (!wifiScanInProgress && networkCount < 0) return;
+
+  DynamicJsonDocument doc(8192);
+  deserializeJson(doc, wifiListJson);
+  JsonArray savedArr = doc.as<JsonArray>();
+  String bestSSID = "";
+  String bestPass = "";
+  int bestRSSI = -999;
+  for (int i = 0; i < networkCount; ++i) {
+    String foundSSID = WiFi.SSID(i);
+    for (JsonObject saved : savedArr) {
+      if (saved["ssid"].as<String>() == foundSSID && WiFi.RSSI(i) > bestRSSI) {
+        bestRSSI = WiFi.RSSI(i);
+        bestSSID = foundSSID;
+        bestPass = saved["pass"].as<String>();
+      }
+    }
+  }
+  if (bestSSID.length() == 0 && savedArr.size() > 0) {
+    size_t idx = wifiFallbackIndex % savedArr.size();
+    wifiFallbackIndex = static_cast<uint8_t>((idx + 1) % savedArr.size());
+    bestSSID = savedArr[idx]["ssid"].as<String>();
+    bestPass = savedArr[idx]["pass"].as<String>();
+  }
+  WiFi.scanDelete();
+  wifiScanInProgress = false;
+  if (bestSSID.length() == 0) {
+    addLog("WIFI", "No saved network available");
+    wifiNextRetryAt = millis() + networkRetryDelay(wifiRetryAttempt++);
+    return;
+  }
+  addLog("WIFI", "Connecting to saved network [" + bestSSID + "] (scan=" + String(networkCount) +
+                  ", RSSI=" + String(bestRSSI) + ")");
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(bestSSID.c_str(), bestPass.length() > 0 ? bestPass.c_str() : nullptr);
+  wifiNextRetryAt = millis() + networkRetryDelay(wifiRetryAttempt++);
+}
+
+void serviceWifiRecovery() {
+  if (WiFi.status() == WL_CONNECTED) {
+    if (wifiScanInProgress) {
+      WiFi.scanDelete();
+      wifiScanInProgress = false;
+    }
+    wifiRetryAttempt = 0;
+    wifiNextRetryAt = millis() + NETWORK_RETRY_BASE_MS;
+    return;
+  }
+  if (wifiScanInProgress) {
+    if (millis() - wifiScanStartedAt >= WIFI_SCAN_TIMEOUT_MS) {
+      WiFi.scanDelete();
+      wifiScanInProgress = false;
+      addLog("WIFI", "Async scan timeout; retry scheduled");
+      wifiNextRetryAt = millis() + networkRetryDelay(wifiRetryAttempt++);
+      return;
+    }
+    int result = WiFi.scanComplete();
+    if (result >= 0) completeWifiScan(result);
+    else if (result == WIFI_SCAN_FAILED) {
+      WiFi.scanDelete();
+      wifiScanInProgress = false;
+      addLog("WIFI", "Async scan failed; retry scheduled");
+      wifiNextRetryAt = millis() + networkRetryDelay(wifiRetryAttempt++);
+    }
+    return;
+  }
+  startWifiRecoveryScan();
+}
 
 // Quản lý Buzzer thường
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+SpeakerTone speakerTone;
+bool speakerClipActive = false;
+bool speakerTestActive = false;
+bool speakerClipStarted = false;
+unsigned long speakerClipStart = 0;
+unsigned long speakerClipLimit = 0;
+#else
 bool isBuzzing = false;
 unsigned long buzzStartTime = 0;
 unsigned long buzzDuration = 250;
+#endif
 
 // Quản lý Báo thức liên tục (Math Alarm)
 bool isAlarmActive = false;
@@ -276,6 +480,7 @@ struct ServerStats {
   String currentTrack = "Chua phat nhac";
   String currentArtist = "N/A";
   int progressPct = 0;
+  bool spotifyPlaying = false;
   String lyricCurr = "";
   String lyricNext = "";
   String weatherText = "28*C";
@@ -368,25 +573,32 @@ unsigned long lastLedEffectFrame = 0;
 uint16_t ledEffectStep = 0;
 bool isWakeupCheckActive = false;
 unsigned long wakeupCheckDeadlineMs = 0;
-String pendingOtaUrl = "";
-String pendingOtaVersion = "";
+bool pendingOtaRequest = false;
+unsigned long otaErrorUntil = 0;
 String customBootTitle = "DeskFlow Station";
 String customBootSub = "v" DESKFLOW_FW_VERSION;
 String customBootBmp = ""; // 16x16 1-bit bitmap encoded as 64 hex chars (or 32x32 as 256 hex chars)
 
-// (#67) Live notification ticker + (#75) Screenshot + (#157) Webhook LED flash
+// Live notification ticker + Screenshot + Webhook LED flash
 String notifTickerText = "";
 unsigned long notifTickerUntilMs = 0;
 bool pendingScreenshotCapture = false;
 unsigned long webhookFlashUntilMs = 0;
 String webhookFlashHex = "#22C55E";
 
-// v2.4.0 state (#315, #317, #52)
+// v2.4.0 state
 int phoneBattPct = -1;
 bool phoneBattCharging = false;
 String incomingCallCaller = "";
 unsigned long incomingCallUntil = 0;
 int clockFontMode = 0;
+
+// Spotify Vinyl Cover Art (48x48 little-endian RGB565 pushed over deskflow/display)
+static constexpr int DESKFLOW_VINYL_COVER_SIZE = 48;
+uint16_t vinylCoverRgb565[DESKFLOW_VINYL_COVER_SIZE * DESKFLOW_VINYL_COVER_SIZE];
+bool vinylCoverReady = false;
+String vinylCoverTrack = "";
+uint32_t vinylCoverVersion = 0;
 
 #include "arcade_games.h"
 #include "extra_views.h"
@@ -478,7 +690,7 @@ void updateLedEffects() {
   strip.setBrightness(255);
 
   if (ledEffect == "clock") {
-    // (#76) 24-LED Analog Ring Clock (12 even hour ticks, hour=Amber, min=Cyan, sec=Green)
+    // 24-LED Analog Ring Clock (12 even hour ticks, hour=Amber, min=Cyan, sec=Green)
     struct tm tInfo;
     float k = ledBrightness / 100.0f;
     for (int i = 0; i < NUM_LEDS; i++) {
@@ -911,30 +1123,141 @@ void initBuzzer() {
   digitalWrite(BUZZER_PIN, HIGH);
 }
 
+void deskflowAudioTone(uint16_t frequencyHz) {
+#if DESKFLOW_ENABLE_AUDIO && DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  audioManager.startTone(frequencyHz, false);
+#else
+  if (frequencyHz == 0) {
+    noTone(BUZZER_PIN);
+    digitalWrite(BUZZER_PIN, HIGH);
+  } else {
+    tone(BUZZER_PIN, frequencyHz);
+  }
+#endif
+}
+
+void deskflowAudioTonePreempt(uint16_t frequencyHz) {
+#if DESKFLOW_ENABLE_AUDIO && DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  if (sdAudioPlayer.isPlaying()) {
+    sdAudioPlayer.stop();
+  }
+  audioManager.startTone(frequencyHz, true);
+#else
+  deskflowAudioTone(frequencyHz);
+#endif
+}
+
+void deskflowAudioStopTone() {
+#if DESKFLOW_ENABLE_AUDIO && DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  audioManager.stopTone();
+#else
+  noTone(BUZZER_PIN);
+  digitalWrite(BUZZER_PIN, HIGH);
+#endif
+}
+
 bool navBeepEnabled = false; // Keep navigation/button moves silent by default
+
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+extern bool isMorsePlaying;
+
+static void muteSpeakerBeforeRestart() {
+  gpio_set_level(static_cast<gpio_num_t>(I2S_AMP_EN_PIN), I2S_AMP_ACTIVE_HIGH ? 0 : 1);
+}
+
+static void stopSpeakerClip(const char* testResult) {
+  if (!speakerClipActive) return;
+  audioManager.requestSpeakerEnable(false);
+  if (speakerTestActive) addLog("AUDIO", testResult);
+  speakerClipActive = false;
+  speakerTestActive = false;
+}
+
+// Only the station loop owns audio state. MQTT and HTTP handlers run there too.
+static bool queueSpeakerTone(unsigned int frequency, unsigned long durationMs, bool diagnostic) {
+  if (isAlarmActive || isMorsePlaying || melodyPlaying || speakerTestActive) return false;
+  if (audioManager.isSourceActive(AudioSource::AirPlay)) return false;
+  if (durationMs > SpeakerTone::maxDurationMs) durationMs = SpeakerTone::maxDurationMs;
+  if (!speakerTone.begin(DESKFLOW_AUDIO_SAMPLE_RATE, frequency, durationMs)) return false;
+  stopSpeakerClip("Speaker test stopped");
+  speakerClipActive = true;
+  speakerTestActive = diagnostic;
+  speakerClipStarted = false;
+  speakerClipStart = millis();
+  // Includes power sequencing and bounded recovery time after a slow loop.
+  speakerClipLimit = durationMs + 1500;
+  return true;
+}
+
+static void updateSpeakerClip() {
+  if (!speakerClipActive) return;
+  if (isAlarmActive || isMorsePlaying || melodyPlaying) {
+    stopSpeakerClip("Speaker test interrupted by buzzer");
+    return;
+  }
+  if (millis() - speakerClipStart >= speakerClipLimit) {
+    stopSpeakerClip("Speaker test timed out");
+    return;
+  }
+
+  if (!speakerClipStarted) {
+    if (!audioManager.requestSpeakerEnable(true)) {
+      addLog("AUDIO", "Speaker unavailable: I2S or PCM buffer initialization failed");
+      stopSpeakerClip("Speaker test failed to start");
+      return;
+    }
+    speakerClipStarted = true;
+  }
+  const auto state = audioManager.powerState();
+  if (state == AudioPowerState::Fault) {
+    addLog("AUDIO", "Speaker I2S write failed");
+    stopSpeakerClip("Speaker test failed during I2S write");
+    return;
+  }
+  if (speakerTone.finished()) {
+    if (state == AudioPowerState::Idle) stopSpeakerClip("Speaker test PCM sent to I2S");
+    return;
+  }
+
+  // Limit queued PCM to the DMA queue depth and bound synthesis per loop.
+  constexpr size_t chunk = AudioManager::DMA_BOUNCE_SAMPLES;
+  constexpr size_t stagingLimit = size_t(DESKFLOW_AUDIO_DMA_BUF_COUNT) * DESKFLOW_AUDIO_DMA_BUF_LEN;
+  int16_t pcm[chunk];
+  for (size_t i = 0; i < 4 && !speakerTone.finished(); ++i) {
+    const size_t capacity = min(stagingLimit, audioManager.ringCapacitySamples());
+    const size_t available = capacity - audioManager.ringBufferedSamples();
+    if (!available) break;
+    const size_t samples = speakerTone.read(pcm, min(chunk, available));
+    if (audioManager.enqueueRingPcm16(pcm, samples) != samples) {
+      stopSpeakerClip("Speaker test failed to queue PCM");
+      return;
+    }
+  }
+  if (speakerTone.finished()) audioManager.finishPlayback();
+}
+#endif
 
 void triggerBuzz(unsigned long durationMs = 250, bool force = false) {
   if ((!buzzerEnabled || !navBeepEnabled) && !force) return;
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  queueSpeakerTone(2400, durationMs, false);
+#else
   isBuzzing = true;
   buzzStartTime = millis();
   buzzDuration = durationMs;
   tone(BUZZER_PIN, 2400);
   addLog("BUZZER", ">>> BUZZER TRIGGERED: " + String(durationMs) + "ms");
-}
-
-// Plays a short tone at an explicit frequency (used by the buzzer test row).
-void triggerBuzzTone(unsigned long durationMs, unsigned int freqHz) {
-  if (!buzzerEnabled) return;
-  isBuzzing = true;
-  buzzStartTime = millis();
-  buzzDuration = durationMs;
-  tone(BUZZER_PIN, freqHz);
-  addLog("BUZZER", ">>> TEST TONE " + String(freqHz) + "Hz " + String(durationMs) + "ms");
+#endif
 }
 
 void stopBuzzer() {
-  noTone(BUZZER_PIN);
-  digitalWrite(BUZZER_PIN, HIGH);
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  stopSpeakerClip("Speaker test stopped");
+  deskflowAudioStopTone();
+#else
+  isBuzzing = false;
+  deskflowAudioStopTone();
+#endif
 }
 
 // ================= NON-BLOCKING MORSE PLAYER =================
@@ -953,8 +1276,7 @@ void stopMorsePlayback() {
     morseToneActive = false;
     morseSequence = "";
     morseSeqIndex = 0;
-    noTone(BUZZER_PIN);
-    digitalWrite(BUZZER_PIN, HIGH);
+    deskflowAudioStopTone();
     addLog("MORSE", "Mã Morse: Đã dừng phát.");
   }
 }
@@ -989,8 +1311,7 @@ void updateMorsePlayback() {
   }
 
   if (morseToneActive) {
-    noTone(BUZZER_PIN);
-    digitalWrite(BUZZER_PIN, HIGH);
+    deskflowAudioStopTone();
     morseToneActive = false;
     morseStepStartTime = now;
     morseStepDuration = morseUnitMs; // 1 unit gap between elements
@@ -1003,13 +1324,13 @@ void updateMorsePlayback() {
       morseToneActive = true;
       morseStepStartTime = now;
       morseStepDuration = morseUnitMs;
-      if (buzzerEnabled) tone(BUZZER_PIN, morseFrequency);
+      if (buzzerEnabled) deskflowAudioTone(morseFrequency);
       return;
     } else if (c == '-') {
       morseToneActive = true;
       morseStepStartTime = now;
       morseStepDuration = morseUnitMs * 3;
-      if (buzzerEnabled) tone(BUZZER_PIN, morseFrequency);
+      if (buzzerEnabled) deskflowAudioTone(morseFrequency);
       return;
     } else if (c == ' ') {
       morseStepStartTime = now;
@@ -1372,9 +1693,33 @@ int calculateBatteryPct(float v) {
   return constrain(pct, 0, 100);
 }
 
+int getDisplayBatteryPct(float realVoltage) {
+  return virtualBatteryEnabled ? 100 : calculateBatteryPct(realVoltage);
+}
+
+void syncNetworkIndicatorState(bool wifiOnline) {
+  srvStats.internet = wifiOnline;
+  screenNeedUpdate = true;
+}
+
+NetworkIndicatorState computeNetworkIndicatorState() {
+  if (WiFi.status() != WL_CONNECTED || WiFi.localIP()[0] == 0) {
+    return NetworkIndicatorState::Offline;
+  }
+  return mqtt.connected() ? NetworkIndicatorState::OnlineMqtt : NetworkIndicatorState::WifiLocal;
+}
+
+const char* networkIndicatorStateName(NetworkIndicatorState st) {
+  switch (st) {
+    case NetworkIndicatorState::Offline:    return "offline";
+    case NetworkIndicatorState::WifiLocal:  return "wifi_local";
+    case NetworkIndicatorState::OnlineMqtt: return "online";
+    default:                                return "unknown";
+  }
+}
+
 bool checkLocalInternet() {
-  if (WiFi.status() != WL_CONNECTED) return false;
-  return mqtt.connected();
+  return WiFi.status() == WL_CONNECTED && WiFi.localIP()[0] != 0;
 }
 
 String getFormattedRealTime(bool withAmPm = true) {
@@ -1510,11 +1855,16 @@ void drawSettingsMenu() {
         snprintf(buf, sizeof(buf), "%s%s", pfx.c_str(), tr("CẬP NHẬT OTA", "OTA UPDATE"));
         drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
         drawUtf8Text(24, y + 28, tr("PLAY: Kiểm tra & Nạp mới", "PLAY: Check & Flash"), 1, COL_MUTED, COL_CARD, 196);
-      } else if (i == 12) {
-        snprintf(buf, sizeof(buf), "%s%s", pfx.c_str(), tr("KHỞI ĐỘNG SERVER", "RESTART SERVER"));
-        drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
-        drawUtf8Text(24, y + 28, tr("PLAY: Restart DeskFlow", "PLAY: Restart DeskFlow"), 1, COL_MUTED, COL_CARD, 196);
       } else if (i == 13) {
+        snprintf(buf, sizeof(buf), "%s%s: %s", pfx.c_str(), "WIFI AP", apManual ? "ON" : "AUTO");
+        drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
+        drawUtf8Text(24, y + 28, tr("PLAY: Bật/tắt AP thủ công", "PLAY: Toggle manual AP"), 1, COL_MUTED, COL_CARD, 196);
+      } else if (i == 14) {
+        snprintf(buf, sizeof(buf), "%s%s: %s", pfx.c_str(), tr("PIN ẢO", "VIRTUAL BATTERY"),
+                 virtualBatteryEnabled ? tr("BẬT (100%)", "ON (100%)") : tr("TẮT", "OFF"));
+        drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
+        drawUtf8Text(24, y + 28, tr("PLAY: Hiển thị pin 100% (Demo USB)", "PLAY: Show 100% battery (USB Demo)"), 1, COL_MUTED, COL_CARD, 196);
+      } else if (i == 12) {
         snprintf(buf, sizeof(buf), "%s%s", pfx.c_str(), tr("THOÁT CÀI ĐẶT", "EXIT SETTINGS"));
         drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
         drawUtf8Text(24, y + 28, tr("PLAY hoặc giữ >>/<<", "PLAY or hold >>/<<"), 1, COL_MUTED, COL_CARD, 196);
@@ -1667,23 +2017,32 @@ void drawSettingsMenu() {
     tft->drawFastHLine(10, 296, 220, COL_BORDER);
 
   } else if (menuState == MENU_VOLUME) {
-    printCenteredText(tr("ÂM LƯỢNG SPOTIFY (%)", "SPOTIFY VOLUME (%)"), 52, 1, COL_CYAN, COL_BG);
+    const bool apActive = airplayReceiver.isSessionActive();
+    AirPlaySnapshot apSnap = apActive ? airplayReceiver.snapshot() : AirPlaySnapshot{};
+    printCenteredText(apActive ? tr("ÂM LƯỢNG AIRPLAY (%)", "AIRPLAY VOLUME (%)")
+                               : tr("ÂM LƯỢNG SPOTIFY (%)", "SPOTIFY VOLUME (%)"),
+                      52, 1, COL_CYAN, COL_BG);
 
     tft->fillRoundRect(16, 75, 208, 195, 8, COL_CARD);
     tft->drawRoundRect(16, 75, 208, 195, 8, COL_BORDER);
 
     tft->setTextSize(4);
-    tft->setTextColor(COL_GREEN, COL_CARD);
-    String volStr = spotifyVolumeKnown ? (String(spotifyVolume) + "%") : "--%";
+    tft->setTextColor(apActive ? COL_CYAN : COL_GREEN, COL_CARD);
+    String volStr = apActive ? (String(apSnap.volumePct) + "%")
+                             : (spotifyVolumeKnown ? (String(spotifyVolume) + "%") : "--%");
     int vw = (int)volStr.length() * 24;
     tft->setCursor((240 - vw) / 2, 110);
     tft->print(volStr);
 
-    drawProgressBarSmooth(28, 175, 184, 16, spotifyVolume, COL_GREEN);
+    drawProgressBarSmooth(28, 175, 184, 16, apActive ? apSnap.volumePct : spotifyVolume,
+                          apActive ? COL_CYAN : COL_GREEN);
 
     printCenteredText(tr("PREV: -5% | NEXT: +5%", "PREV: -5% | NEXT: +5%"), 210, 1, COL_WHITE, COL_CARD);
     printCenteredText(tr("Nhấn PLAY để Thoát", "Press PLAY to exit"), 235, 1, COL_CYAN, COL_CARD);
-    if (!spotifyVolumeKnown) {
+    if (apActive) {
+      String capTxt = String("AirPlay 1 • Max ") + String(apSnap.safeMaxVolumePct) + "%";
+      printCenteredText(capTxt, 258, 1, COL_MUTED, COL_CARD);
+    } else if (!spotifyVolumeKnown) {
       printCenteredText(tr("Chưa có dữ liệu Spotify", "No Spotify data yet"), 258, 1, COL_MUTED, COL_CARD);
     }
 
@@ -1725,10 +2084,16 @@ void drawSettingsMenu() {
         drawUtf8Text(22, y + 6, String(buf), 1, titleCol, COL_CARD, 196);
         drawUtf8Text(24, y + 22, tr("PLAY: Bật/tắt tiếng bấm nút", "PLAY: Toggle button beep"), 1, COL_MUTED, COL_CARD, 194);
       } else if (i == 3) {
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+        snprintf(buf, sizeof(buf), "%s%s", pfx.c_str(), tr("THỬ LOA", "TEST SPEAKER"));
+        drawUtf8Text(22, y + 6, String(buf), 1, titleCol, COL_CARD, 196);
+        drawUtf8Text(24, y + 22, tr("PLAY: Phát thử / dừng", "PLAY: Test / stop"), 1, COL_MUTED, COL_CARD, 194);
+#else
         snprintf(buf, sizeof(buf), "%s%s", pfx.c_str(), tr("THỬ TIẾNG CÒI (TEST)", "TEST BUZZER"));
         drawUtf8Text(22, y + 6, String(buf), 1, titleCol, COL_CARD, 196);
         snprintf(buf, sizeof(buf), tr("PLAY: Phát thử %dHz", "PLAY: Test %dHz"), MORSE_TEST_FREQ);
         drawUtf8Text(24, y + 22, String(buf), 1, COL_MUTED, COL_CARD, 194);
+#endif
       } else if (i == 4) {
         snprintf(buf, sizeof(buf), "%s%s", pfx.c_str(), tr("QUAY LẠI MENU CHÍNH", "BACK TO MAIN MENU"));
         drawUtf8Text(22, y + 6, String(buf), 1, titleCol, COL_CARD, 196);
@@ -2401,49 +2766,64 @@ void drawWakeupCheckView(bool viewChanged) {
 }
 
 void performOtaUpdate(const String& url, const String& ver) {
-  noTone(BUZZER_PIN);
-  isBuzzing = false;
-  if (!url.length() || WiFi.status() != WL_CONNECTED) return;
-  addLog("OTA", "Starting OTA -> " + ver + " (" + url + ")");
+  // OTA requires a provisioned trust store and authenticated station transport.
+  (void)url;
+  (void)ver;
+  addLog("OTA", "Blocked: firmware verification unavailable");
   if (mqtt.connected()) {
-    mqtt.publish("deskflow/status_update", "{\"action\":\"ota_progress\",\"status\":\"downloading\"}");
+    mqtt.publish("deskflow/status_update", "{\"action\":\"ota_progress\",\"status\":\"failed:verification_unavailable\"}");
   }
-  if (tft) {
-    tft->fillScreen(COL_BG);
-    printCenteredText("DESKFLOW OTA", 90, 2, COL_CYAN, COL_BG);
-    printCenteredText("Updating v" + ver + "...", 135, 1, COL_WHITE, COL_BG);
-    printCenteredText("Do NOT unplug power!", 165, 1, COL_AMBER, COL_BG);
-    if (s3Display.isDoubleBuffered() && tft == s3Display.renderTarget()) {
-      s3Display.present(true);
-    }
-  }
-  WiFiClientSecure secClient;
-  secClient.setInsecure();
-  httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  t_httpUpdate_return ret = httpUpdate.update(secClient, url);
-  if (ret == HTTP_UPDATE_FAILED) {
-    String err = httpUpdate.getLastErrorString();
-    addLog("OTA", "Failed: " + err);
-    if (mqtt.connected()) {
-      String p = "{\"action\":\"ota_progress\",\"status\":\"failed:" + err + "\"}";
-      mqtt.publish("deskflow/status_update", p.c_str());
-    }
-    if (tft) {
-      tft->fillScreen(COL_BG);
-      printCenteredText("OTA FAILED", 120, 2, 0xF800, COL_BG);
-      printCenteredText(err.substring(0, 34), 155, 1, COL_WHITE, COL_BG);
-      if (s3Display.isDoubleBuffered() && tft == s3Display.renderTarget()) {
-        s3Display.present(true);
-      }
-      delay(2500);
-      lastRenderedView = "";
+  otaErrorUntil = millis() + 5000UL;
+  lastMenuSignature = "";
+  screenNeedUpdate = true;
+}
+
+void updateProvisioningAp() {
+  bool wanted = apManual || WiFi.status() != WL_CONNECTED;
+  if (!wanted && apRunning) {
+    // Keep the STA interface and its existing connection active.
+    WiFi.softAPdisconnect(true);
+    apRunning = false;
+    apPopupUntil = 0;
+    screenNeedUpdate = true;
+    lastMenuSignature = "";
+  } else if (wanted && !apRunning && apStorageReady &&
+             (apLastAttempt == 0 || millis() - apLastAttempt >= 5000)) {
+    apLastAttempt = millis() ? millis() : 1;
+    if (WiFi.softAP("DeskFlow", apPassword.c_str(), 1, 0, 4)) {
+      apRunning = true;
+      WiFi.softAPsetHostname("deskflow-station");
+      apPopupUntil = millis() + 15000;
       screenNeedUpdate = true;
+      lastMenuSignature = "";
     }
   }
 }
 
 void drawPhysicalScreen() {
   if (!tft) return;
+
+  if (otaErrorUntil && (long)(otaErrorUntil - millis()) > 0 && !isAlarmActive) {
+    tft->fillScreen(COL_BG);
+    printCenteredText("OTA BLOCKED", 120, 2, 0xF800, COL_BG);
+    printCenteredText("Verification unavailable", 155, 1, COL_WHITE, COL_BG);
+    if (s3Display.isDoubleBuffered() && tft == s3Display.renderTarget()) s3Display.present(true);
+    return;
+  }
+
+  if (apPopupUntil && (long)(apPopupUntil - millis()) > 0 && !isAlarmActive) {
+    tft->fillRoundRect(8, 90, 224, 125, 8, 0xF800);
+    printCenteredText(WiFi.status() == WL_CONNECTED
+      ? tr("AP thủ công đang bật", "Manual AP enabled")
+      : tr("Wi-Fi chưa kết nối", "Wi-Fi disconnected"), 100, 1, COL_WHITE, 0xF800);
+    printCenteredText(tr("Kết nối để cấu hình", "Connect to configure"), 120, 1, COL_WHITE, 0xF800);
+    printCenteredText("SSID: DeskFlow", 140, 1, COL_WHITE, 0xF800);
+    printCenteredText(tr("Mật khẩu:", "Password:"), 160, 1, COL_WHITE, 0xF800);
+    printCenteredText(apPassword, 178, 1, COL_WHITE, 0xF800);
+    printCenteredText("192.168.4.1", 198, 1, COL_WHITE, 0xF800);
+    if (s3Display.isDoubleBuffered() && tft == s3Display.renderTarget()) s3Display.present(true);
+    return;
+  }
 
   if (inSettingsMenu) {
     drawSettingsMenu();
@@ -2471,7 +2851,7 @@ void drawPhysicalScreen() {
     printCenteredText("DeskFlow Station OS", 304, 1, COL_MUTED, COL_BG);
   }
 
-  // (#67) Live bottom notification ticker
+  // Live bottom notification ticker
   static String lastFooterMsg = "";
   String footerNow = (notifTickerText.length() > 0 && millis() < notifTickerUntilMs) ? notifTickerText : "DeskFlow Station OS";
   if (viewChanged || footerNow != lastFooterMsg) {
@@ -2486,24 +2866,29 @@ void drawPhysicalScreen() {
 
   // 1. HEADER
   static String lastHeaderTime = "";
-  static bool lastHeaderNet = false;
+  static int lastHeaderNetState = -1;
   static String lastHeaderWeather = "";
   static int lastHeaderBat = -1;
+  static bool lastHeaderVirtBat = false;
 
   if (viewChanged) {
     lastHeaderTime = "";
+    lastHeaderNetState = -1;
     lastHeaderWeather = "";
     lastHeaderBat = -1;
   }
 
-  if (viewChanged || srvStats.internet != lastHeaderNet) {
+  NetworkIndicatorState curNetState = computeNetworkIndicatorState();
+  if (viewChanged || static_cast<int>(curNetState) != lastHeaderNetState) {
     tft->fillRect(12, 3, 14, 16, COL_BG);
-    if (srvStats.internet) {
+    if (curNetState == NetworkIndicatorState::OnlineMqtt) {
       drawUtf8Text(14, 8, "v", 1, COL_GREEN, COL_BG);
+    } else if (curNetState == NetworkIndicatorState::WifiLocal) {
+      drawUtf8Text(14, 8, "v", 1, COL_CYAN, COL_BG);
     } else {
       drawUtf8Text(14, 8, "x", 1, 0xF800, COL_BG);
     }
-    lastHeaderNet = srvStats.internet;
+    lastHeaderNetState = static_cast<int>(curNetState);
   }
 
   String wCompact = srvStats.weatherText;
@@ -2557,14 +2942,21 @@ void drawPhysicalScreen() {
     lastHeaderFocus = curFocusIndicator;
   }
 
-  int curBatPct = calculateBatteryPct(readBatteryVoltage());
-  if (viewChanged || curBatPct != lastHeaderBat) {
-    tft->fillRect(188, 3, 44, 16, COL_BG);
-    drawUtf8Text(188, 8, "Z", 1, COL_AMBER, COL_BG);
+  int curBatPct = getDisplayBatteryPct(readBatteryVoltage());
+  if (viewChanged || curBatPct != lastHeaderBat || virtualBatteryEnabled != lastHeaderVirtBat) {
+    tft->fillRect(184, 3, 52, 16, COL_BG);
+    uint16_t batCol = (curBatPct >= 60) ? COL_GREEN : ((curBatPct >= 20) ? COL_AMBER : 0xF800);
+    // Compact battery icon (13x8 body + 2x4 terminal)
+    tft->drawRect(185, 7, 13, 8, batCol);
+    tft->fillRect(198, 9, 2, 4, batCol);
+    int fillW = (curBatPct * 9 + 50) / 100;
+    if (fillW > 9) fillW = 9;
+    if (fillW > 0) tft->fillRect(187, 9, fillW, 4, batCol);
     char batBuf[8];
     snprintf(batBuf, sizeof(batBuf), "%d%%", curBatPct);
-    drawUtf8Text(199, 8, String(batBuf), 1, COL_MUTED, COL_BG);
+    drawUtf8Text(202, 8, String(batBuf), 1, virtualBatteryEnabled ? COL_GREEN : COL_MUTED, COL_BG);
     lastHeaderBat = curBatPct;
+    lastHeaderVirtBat = virtualBatteryEnabled;
   }
 
   // 2. VIEW MAIN
@@ -2592,22 +2984,41 @@ void drawPhysicalScreen() {
       lastMainWeather = wStr;
     }
 
-    if (viewChanged || srvStats.currentTrack != lastMainTrack || srvStats.currentArtist != lastMainArtist) {
-      tft->fillRoundRect(15, 142, 210, 48, 8, COL_CARD);
-      tft->drawRoundRect(15, 142, 210, 48, 8, COL_BORDER);
-
-      drawUtf8Text(24, 154, "SP", 1, COL_GREEN, COL_CARD);
-
-      drawUtf8Text(46, 154, srvStats.currentTrack, 1, COL_WHITE, COL_CARD, 170);
-
-      if (srvStats.currentArtist.length() > 0 && srvStats.currentArtist != "N/A") {
-        drawUtf8Text(46, 168, srvStats.currentArtist, 1, COL_MUTED, COL_CARD, 170);
+    const bool apHomeActive = airplayReceiver.isSessionActive();
+    AirPlaySnapshot apHome = apHomeActive ? airplayReceiver.snapshot() : AirPlaySnapshot{};
+    String cardTrack = srvStats.currentTrack;
+    String cardSub = (srvStats.currentArtist.length() > 0 && srvStats.currentArtist != "N/A")
+                         ? srvStats.currentArtist
+                         : String("Spotify Desktop");
+    const char* cardBadge = "SP";
+    uint16_t badgeCol = COL_GREEN;
+    if (apHomeActive) {
+      cardBadge = "AP";
+      badgeCol = COL_CYAN;
+      if (apHome.title[0] != '\0') {
+        cardTrack = String(apHome.title);
+      } else if (apHome.state == AirPlayState::Playing) {
+        cardTrack = tr("Đang phát AirPlay", "AirPlay Playing");
+      } else if (apHome.state == AirPlayState::Paused) {
+        cardTrack = tr("AirPlay Tạm dừng", "AirPlay Paused");
       } else {
-        drawUtf8Text(46, 168, "Spotify Desktop", 1, COL_MUTED, COL_CARD, 170);
+        cardTrack = tr("AirPlay Đã kết nối", "AirPlay Connected");
       }
+      String apArtist = (apHome.artist[0] != '\0') ? String(apHome.artist) : String("AirPlay");
+      cardSub = apArtist + " • " + String(apHome.volumePct) + "%";
+    }
 
-      lastMainTrack = srvStats.currentTrack;
-      lastMainArtist = srvStats.currentArtist;
+    if (viewChanged || cardTrack != lastMainTrack || cardSub != lastMainArtist) {
+      tft->fillRoundRect(15, 142, 210, 48, 8, COL_CARD);
+      tft->drawRoundRect(15, 142, 210, 48, 8, apHomeActive ? COL_CYAN : COL_BORDER);
+
+      drawUtf8Text(24, 154, cardBadge, 1, badgeCol, COL_CARD);
+
+      drawUtf8Text(46, 154, cardTrack, 1, COL_WHITE, COL_CARD, 170);
+      drawUtf8Text(46, 168, cardSub, 1, COL_MUTED, COL_CARD, 170);
+
+      lastMainTrack = cardTrack;
+      lastMainArtist = cardSub;
     }
 
     static String lastMainNote = "";
@@ -2691,18 +3102,26 @@ void drawPhysicalScreen() {
       lastSrvUptime = srvStats.uptime;
     }
 
-    // Dynamic ESP32 Battery voltage and pct
+    // Dynamic ESP32 Battery voltage and pct (real ADC always read; Pin ao overrides UI only)
+    static bool lastEspVirtBat = false;
     float vEsp = readBatteryVoltage();
-    int pctEsp = calculateBatteryPct(vEsp);
-    if (viewChanged || pctEsp != lastEspBatPct) {
+    int realPctEsp = calculateBatteryPct(vEsp);
+    int dispPctEsp = virtualBatteryEnabled ? 100 : realPctEsp;
+    if (viewChanged || dispPctEsp != lastEspBatPct || virtualBatteryEnabled != lastEspVirtBat) {
       tft->fillRect(16, 163, 208, 16, COL_BG);
       const char* espLbl = tr("ESP32 Pin: ", "ESP32 batt: ");
       drawUtf8Text(16, 168, espLbl, 1, COL_WHITE, COL_BG);
-      char espBuf[32];
-      snprintf(espBuf, sizeof(espBuf), "%.2fV (%d%%)", vEsp, pctEsp);
-      drawUtf8Text(16 + vnTextWidth(vnFont12, espLbl), 168, String(espBuf), 1, COL_AMBER, COL_BG);
-      drawProgressBarSmooth(16, 184, 208, 8, constrain(pctEsp, 0, 100), COL_AMBER);
-      lastEspBatPct = pctEsp;
+      char espBuf[36];
+      if (virtualBatteryEnabled) {
+        snprintf(espBuf, sizeof(espBuf), "100%% (%s)", tr("Pin ao", "Virtual"));
+      } else {
+        snprintf(espBuf, sizeof(espBuf), "%.2fV (%d%%)", vEsp, realPctEsp);
+      }
+      uint16_t barCol = virtualBatteryEnabled ? COL_GREEN : COL_AMBER;
+      drawUtf8Text(16 + vnTextWidth(vnFont12, espLbl), 168, String(espBuf), 1, barCol, COL_BG);
+      drawProgressBarSmooth(16, 184, 208, 8, constrain(dispPctEsp, 0, 100), barCol);
+      lastEspBatPct = dispPctEsp;
+      lastEspVirtBat = virtualBatteryEnabled;
     }
   }
   // 4. VIEW TKB
@@ -2715,7 +3134,7 @@ void drawPhysicalScreen() {
         printCenteredText(tr("THỜI KHÓA BIỂU", "TIMETABLE"), 30, 2, COL_AMBER, COL_BG);
       }
 
-      // (#1) Live period & dismissal countdown pill
+      // Live period & dismissal countdown pill
       tft->fillRoundRect(10, 52, 220, 24, 5, COL_CARD);
       tft->drawRoundRect(10, 52, 220, 24, 5, COL_CYAN);
       String liveBar = srvStats.liveLabel.length() > 0
@@ -2794,7 +3213,7 @@ void drawPhysicalScreen() {
       }
     }
   }
-  // 5. VIEW WEATHER (#69 AQI & UV)
+  // 5. VIEW WEATHER (AQI & UV)
   else if (srvStats.activeView == "weather") {
     static String lastWText = "";
     static int lastWAqi = -1;
@@ -2820,7 +3239,7 @@ void drawPhysicalScreen() {
       drawUtf8Text(134, 202, "UV: " + String(srvStats.weatherUv, 1), 1, COL_AMBER, COL_CARD, 84);
       drawUtf8Text(134, 224, srvStats.weatherUvLabel.length() ? srvStats.weatherUvLabel : tr("Thấp", "Low"), 1, COL_WHITE, COL_CARD, 84);
 
-      // (#24) AQI Advice banner
+      // AQI Advice banner
       String advice = (srvStats.weatherAqi >= 4)
         ? tr("Không khí kém — Nên đeo khẩu trang", "Poor air — Wear a mask")
         : tr("Không khí ổn — Thoáng mát", "Air quality OK");
@@ -2841,27 +3260,47 @@ void drawPhysicalScreen() {
       lastPct = -1;
     }
 
-    if (srvStats.currentTrack != lastTrack) {
+    const bool apLyricsActive = airplayReceiver.isSessionActive();
+    AirPlaySnapshot apLyr = apLyricsActive ? airplayReceiver.snapshot() : AirPlaySnapshot{};
+    String hdrTrack = apLyricsActive
+                          ? (String("AirPlay • ") + String(apLyr.volumePct) + "%")
+                          : srvStats.currentTrack;
+    String lyricTxt = apLyricsActive
+                          ? (apLyr.title[0] != '\0'
+                                 ? String(apLyr.title)
+                                 : (apLyr.state == AirPlayState::Playing
+                                        ? String(tr("Đang phát AirPlay", "AirPlay Streaming"))
+                                        : String(tr("AirPlay Đã kết nối", "AirPlay Connected"))))
+                          : (srvStats.lyricCurr.length() > 0 ? srvStats.lyricCurr : String(tr("Chưa phát nhạc", "No music playing")));
+    String nextTxt = apLyricsActive
+                         ? (apLyr.artist[0] != '\0'
+                                ? String(apLyr.artist)
+                                : String(AirPlayReceiver::stateName(apLyr.state)))
+                         : srvStats.lyricNext;
+    int barPct = apLyricsActive
+                     ? (apLyr.durationSec > 0 ? static_cast<int>(apLyr.progressPct) : static_cast<int>(apLyr.volumePct))
+                     : srvStats.progressPct;
+
+    if (hdrTrack != lastTrack) {
       tft->fillRect(0, 26, 240, 22, COL_BG);
-      printVietnameseCentered(srvStats.currentTrack, 32, COL_MUTED);
-      lastTrack = srvStats.currentTrack;
+      printVietnameseCentered(hdrTrack, 32, apLyricsActive ? COL_CYAN : COL_MUTED);
+      lastTrack = hdrTrack;
     }
 
-    String lyricTxt = srvStats.lyricCurr.length() > 0 ? srvStats.lyricCurr : tr("Chưa phát nhạc", "No music playing");
     if (lyricTxt != lastLyric) {
       tft->fillRect(0, 48, 240, 142, COL_BG);
       printVietnameseWrappedCentered(lyricTxt, 115, COL_AMBER, 224, 20);
       lastLyric = lyricTxt;
     }
 
-    if (srvStats.lyricNext != lastNext) {
+    if (nextTxt != lastNext) {
       tft->fillRect(0, 190, 240, 36, COL_BG);
-      if (srvStats.lyricNext.length() > 0) {
-        printVietnameseCentered(srvStats.lyricNext, 202, COL_MUTED);
+      if (nextTxt.length() > 0) {
+        printVietnameseCentered(nextTxt, 202, COL_MUTED);
       } else {
         printCenteredText("~ ~ ~", 202, 1, COL_MUTED, COL_BG);
       }
-      lastNext = srvStats.lyricNext;
+      lastNext = nextTxt;
     }
 
     // Music progress bar: positioned ~30 pixels ABOVE the bottom separator line.
@@ -2869,9 +3308,9 @@ void drawPhysicalScreen() {
     const int separatorY = 296;
     const int musicBarH = 8;
     const int musicBarY = separatorY - 30 - musicBarH; // 258
-    if (srvStats.progressPct != lastPct) {
-      drawProgressBarSmooth(25, musicBarY, 190, musicBarH, srvStats.progressPct, COL_GREEN);
-      lastPct = srvStats.progressPct;
+    if (barPct != lastPct) {
+      drawProgressBarSmooth(25, musicBarY, 190, musicBarH, barPct, apLyricsActive ? COL_CYAN : COL_GREEN);
+      lastPct = barPct;
     }
   }
   // 7. VIEW MATH ALARM
@@ -2907,19 +3346,19 @@ void drawPhysicalScreen() {
   else if (srvStats.activeView == "game") {
     drawGameView(viewChanged);
   }
-  // 14. VIEW MATRIX RAIN (#51)
+  // 14. VIEW MATRIX RAIN
   else if (srvStats.activeView == "matrix") {
     drawMatrixRainView(viewChanged);
   }
-  // 15. VIEW SPOTIFY VINYL (#55)
+  // 15. VIEW SPOTIFY VINYL
   else if (srvStats.activeView == "vinyl") {
     drawSpotifyVinylView(viewChanged);
   }
-  // 16. VIEW GITHUB CONTRIBUTIONS & CI (#57)
+  // 16. VIEW GITHUB CONTRIBUTIONS & CI
   else if (srvStats.activeView == "github") {
     drawGitHubView(viewChanged);
   }
-  // 17. VIEW FORMULAS & PERIODIC TABLE (#11)
+  // 17. VIEW FORMULAS & PERIODIC TABLE
   else if (srvStats.activeView == "formulas") {
     drawFormulasView(viewChanged);
   }
@@ -2946,30 +3385,30 @@ void drawPhysicalScreen() {
 }
 
 void saveNetworkToArray(String ssid, String pass) {
-  DynamicJsonDocument doc(8192);
-  deserializeJson(doc, wifiListJson);
-  JsonArray arr = doc.as<JsonArray>();
+  DynamicJsonDocument oldDoc(8192);
+  deserializeJson(oldDoc, wifiListJson);
+  JsonArray oldArr = oldDoc.as<JsonArray>();
 
-  bool found = false;
-  for (JsonObject item : arr) {
-    if (item["ssid"].as<String>() == ssid) {
-      item["pass"] = pass;
-      found = true;
-      break;
+  // Place most recently configured network at index 0 so boot tries it first.
+  DynamicJsonDocument newDoc(8192);
+  JsonArray newArr = newDoc.to<JsonArray>();
+  JsonObject first = newArr.createNestedObject();
+  first["ssid"] = ssid;
+  first["pass"] = pass;
+
+  for (JsonObject item : oldArr) {
+    if (item["ssid"].as<String>() != ssid) {
+      JsonObject kept = newArr.createNestedObject();
+      kept["ssid"] = item["ssid"].as<String>();
+      kept["pass"] = item["pass"].as<String>();
     }
   }
 
-  if (!found) {
-    JsonObject newItem = arr.createNestedObject();
-    newItem["ssid"] = ssid;
-    newItem["pass"] = pass;
-  }
-
   String newJson;
-  serializeJson(doc, newJson);
+  serializeJson(newDoc, newJson);
   wifiListJson = newJson;
   prefs.putString("wifi_array", wifiListJson);
-  addLog("WIFI", "Da luu mang [" + ssid + "] vao NVS.");
+  addLog("WIFI", "Da luu mang [" + ssid + "] vao NVS (tong=" + String(newArr.size()) + ").");
 }
 
 void removeNetworkFromArray(String ssid) {
@@ -2992,43 +3431,26 @@ void removeNetworkFromArray(String ssid) {
 }
 
 void autoConnectMultiWiFi() {
+  // Never scan synchronously from setup() or loop(). Start with the first
+  // persisted credential; the recovery state machine can scan asynchronously
+  // after this bounded connection attempt fails.
   DynamicJsonDocument doc(8192);
   deserializeJson(doc, wifiListJson);
   JsonArray savedArr = doc.as<JsonArray>();
-
-  if (savedArr.size() == 0) return;
-
-  WiFi.disconnect(false, false);
-  delay(50);
-  int n = WiFi.scanNetworks(false, false);
-  if (n <= 0) {
-    WiFi.scanDelete();
+  if (savedArr.size() == 0) {
+    addLog("WIFI", "No saved networks; waiting for portal provisioning");
     return;
   }
 
-  String bestSSID = "";
-  String bestPass = "";
-  int bestRSSI = -999;
-
-  for (int i = 0; i < n; ++i) {
-    String foundSSID = WiFi.SSID(i);
-    int currentRSSI = WiFi.RSSI(i);
-    for (JsonObject saved : savedArr) {
-      if (saved["ssid"].as<String>() == foundSSID) {
-        if (currentRSSI > bestRSSI) {
-          bestRSSI = currentRSSI;
-          bestSSID = foundSSID;
-          bestPass = saved["pass"].as<String>();
-        }
-      }
-    }
-  }
-  WiFi.scanDelete();
-
-  if (bestSSID.length() > 0) {
-    addLog("WIFI", "Ket noi: " + bestSSID);
-    WiFi.begin(bestSSID.c_str(), bestPass.c_str());
-  }
+  String ssid = savedArr[0]["ssid"].as<String>();
+  String pass = savedArr[0]["pass"].as<String>();
+  if (ssid.length() == 0) return;
+  // Give STA a clean 5s window before automatic SoftAP starts on channel 1.
+  apLastAttempt = millis() ? millis() : 1;
+  addLog("WIFI", "Starting connection to saved network [" + ssid + "] (saved=" + String(savedArr.size()) + ")");
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(ssid.c_str(), pass.length() > 0 ? pass.c_str() : nullptr);
+  wifiNextRetryAt = millis() + 8000UL;
 }
 
 #if defined(ARDUINOJSON_VERSION_MAJOR) && (ARDUINOJSON_VERSION_MAJOR >= 7)
@@ -3207,6 +3629,9 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       if (doc.containsKey("buzzer_enabled")) {
         buzzerEnabled = doc["buzzer_enabled"] | true;
         prefs.putBool("buzz_en", buzzerEnabled);
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+        if (!buzzerEnabled) stopSpeakerClip("Speaker test stopped by mute");
+#endif
       }
       if (doc.containsKey("buzzer_duration")) {
         buzzerDurationSetting = doc["buzzer_duration"] | 40;
@@ -3505,9 +3930,24 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       pendingScreenshotCapture = true;
     }
     else if (topicStr == "deskflow/display" && action == "ota_update") {
-      pendingOtaUrl = doc["url"] | "";
-      pendingOtaVersion = doc["version"] | DESKFLOW_FW_VERSION;
-      addLog("OTA", "Queued OTA v" + pendingOtaVersion);
+      pendingOtaRequest = true;
+    }
+    else if (topicStr == "deskflow/display" && action == "sd_audio_play") {
+      String path = doc["path"] | "";
+      if (path.length() > 0 && sdAudioPlayer.playFile(path.c_str())) {
+        addLog("AUDIO", "SD WAV playing: " + path);
+      } else {
+        addLog("AUDIO", "SD WAV play failed: " + path);
+      }
+    }
+    else if (topicStr == "deskflow/display" && action == "sd_audio_stop") {
+      sdAudioPlayer.stop();
+      addLog("AUDIO", "SD WAV stopped");
+    }
+    else if (topicStr == "deskflow/display" && action == "audio_mute") {
+      bool muted = doc["muted"] | false;
+      audioManager.setMuted(muted);
+      addLog("AUDIO", muted ? "Speaker muted" : "Speaker unmuted");
     }
     else if (topicStr == "deskflow/display" && action == "pair_code_result") {
       pairCodeValue = doc["code"] | "";
@@ -3553,6 +3993,33 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       return;
     }
 
+    if (topicStr == "deskflow/display" && action == "spotify_cover") {
+      const int w = doc["w"] | 0;
+      const int h = doc["h"] | 0;
+      const char* b64 = doc["rgb565_b64"] | "";
+      if (w == DESKFLOW_VINYL_COVER_SIZE && h == DESKFLOW_VINYL_COVER_SIZE && b64[0] != '\0') {
+        size_t outLen = 0;
+        const int rc = mbedtls_base64_decode(
+            reinterpret_cast<unsigned char*>(vinylCoverRgb565),
+            sizeof(vinylCoverRgb565),
+            &outLen,
+            reinterpret_cast<const unsigned char*>(b64),
+            strlen(b64));
+        if (rc == 0 && outLen == sizeof(vinylCoverRgb565)) {
+          vinylCoverReady = true;
+          vinylCoverTrack = doc["track"] | "";
+          vinylCoverVersion++;
+          addLog("SPOTIFY", "Cover art loaded (" + String(w) + "x" + String(h) + ")");
+          if (!inSettingsMenu && !inViewMenu && srvStats.activeView == "vinyl") {
+            screenNeedUpdate = true;
+          }
+        } else {
+          addLog("SPOTIFY", "Cover decode err rc=" + String(rc) + " len=" + String((unsigned)outLen));
+        }
+      }
+      return;
+    }
+
     if (action == "spotify_update") {
       if (doc.containsKey("volume") && !doc["volume"].isNull()) {
         spotifyVolume = constrain((int)doc["volume"], 0, 100);
@@ -3561,6 +4028,15 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       srvStats.currentTrack = doc["track"] | "Unknown Track";
       srvStats.currentArtist = doc["artist"] | "N/A";
       srvStats.progressPct = doc["progress_pct"] | 0;
+      if (doc.containsKey("is_playing")) {
+        srvStats.spotifyPlaying = doc["is_playing"] | false;
+      }
+      if (srvStats.currentTrack == "Tạm dừng / Chưa phát" || srvStats.currentTrack == "Chua phat nhac") {
+        if (vinylCoverReady) {
+          vinylCoverReady = false;
+          vinylCoverVersion++;
+        }
+      }
       srvStats.lyricCurr = doc["lyric_curr"] | "";
       srvStats.lyricNext = doc["lyric_next"] | "";
       
@@ -3595,7 +4071,9 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     String action = doc["action"] | "";
     if (action == "stop_alarm") {
       isAlarmActive = false;
+#if !DESKFLOW_ENABLE_EXTERNAL_SPEAKER
       isBuzzing = false;
+#endif
       stopMorsePlayback();
       melodyStop();
       alarmTuneStop();
@@ -3682,20 +4160,86 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       triggerBuzz(d, true);
     }
   }
+  else if (topicStr == "deskflow/spotify/ack") {
+    bool ok = doc["success"] | false;
+    String cmd = doc["command"] | "";
+    String err = doc["error"] | "";
+    addLog("SPOTIFY_ACK", cmd + (ok ? " OK" : (" ERR=" + err)));
+  }
+}
+
+void migrateAndLoadMqttConfig() {
+  String storedHost = prefs.getString("broker", DESKFLOW_MQTT_DEFAULT_HOST);
+  int storedPort = prefs.getInt("b_port", DESKFLOW_MQTT_DEFAULT_PORT);
+  storedHost.trim();
+
+  bool migrated = false;
+  if (deskflow::station::isLegacyMqttBrokerHost(storedHost)) {
+    storedHost = DESKFLOW_MQTT_DEFAULT_HOST;
+    storedPort = DESKFLOW_MQTT_DEFAULT_PORT;
+    migrated = true;
+  } else if (storedHost.equalsIgnoreCase(DESKFLOW_MQTT_DEFAULT_HOST) && storedPort == 1883) {
+    storedPort = DESKFLOW_MQTT_DEFAULT_PORT;
+    migrated = true;
+  } else if (storedPort <= 0 || storedPort > 65535) {
+    storedPort = DESKFLOW_MQTT_DEFAULT_PORT;
+    migrated = true;
+  }
+
+  mqttBroker = storedHost;
+  mqttPort = storedPort;
+  if (migrated) {
+    prefs.putString("broker", mqttBroker);
+    prefs.putInt("b_port", mqttPort);
+    addLog("MQTT", "Migrated NVS broker -> " + mqttBroker + ":" + String(mqttPort));
+  }
+
+  String storedUser = prefs.getString("m_user", DESKFLOW_MQTT_DEFAULT_USER);
+  storedUser.trim();
+  mqttUser = storedUser.length() > 0 ? storedUser : String(DESKFLOW_MQTT_DEFAULT_USER);
+
+  String storedPass = prefs.getString("m_pass", "");
+  if (storedPass.length() > 0) {
+    mqttPass = storedPass;
+  } else {
+    mqttPass = String(DESKFLOW_MQTT_DEFAULT_PASS);
+  }
 }
 
 void reconnectMqtt() {
   if (!mqtt.connected() && WiFi.status() == WL_CONNECTED) {
-    if (mqttBroker.length() == 0) {
-      mqttBroker = "10th012013.duckdns.org";
-      mqtt.setServer(mqttBroker.c_str(), mqttPort);
+    IPAddress resolved;
+    if (!WiFi.hostByName(mqttBroker.c_str(), resolved)) {
+      addLog("DNS", "MQTT lookup failed for configured broker");
+      return;
+    }
+    addLog("DNS", "MQTT broker resolved to " + resolved.toString());
+
+    if (!deskflow::station::configureMqttTls(espClient)) {
+      addLog("MQTT", "Waiting for NTP time sync before TLS handshake");
+      return;
+    }
+    if (mqttUser.length() > 0 && mqttPass.length() == 0) {
+      addLog("MQTT", "MQTT credentials not provisioned; set password in portal");
+      return;
     }
 
-    String clientId = "DeskFlow-Station-" + String(random(0xffff), HEX);
-    addLog("MQTT", "Dang ket noi toi [" + mqttBroker + ":" + String(mqttPort) + "]...");
+    espClient.setTimeout(3);
+    mqtt.setSocketTimeout(3);
+    mqtt.setServer(mqttBroker.c_str(), mqttPort);
+    String clientId = "DeskFlow-Station-" + String((uint32_t)ESP.getEfuseMac(), HEX);
+    addLog("MQTT", "Connecting TLS to " + mqttBroker + ":" + String(mqttPort));
 
-    if (mqtt.connect(clientId.c_str())) {
-      addLog("MQTT", ">>> DA KET NOI BROKER THANH CONG!");
+    bool ok = (mqttUser.length() > 0)
+        ? mqtt.connect(clientId.c_str(), mqttUser.c_str(), mqttPass.c_str())
+        : mqtt.connect(clientId.c_str());
+
+    if (ok) {
+      mqttRetryAttempt = 0;
+      mqttNextRetryAt = millis() + NETWORK_RETRY_BASE_MS;
+      srvStats.internet = true;
+      screenNeedUpdate = true;
+      addLog("MQTT", ">>> DA KET NOI BROKER TLS THANH CONG!");
       mqtt.subscribe("deskflow/display");
       mqtt.subscribe("deskflow/telemetry");
       mqtt.subscribe("deskflow/laptop_stats");
@@ -3706,6 +4250,8 @@ void reconnectMqtt() {
       mqtt.subscribe("deskflow/quote");
       mqtt.subscribe("deskflow/clock_style");
       mqtt.subscribe("deskflow/focus/status");
+      mqtt.subscribe("deskflow/hardware");
+      mqtt.subscribe("deskflow/spotify/ack");
       if (pendingLocalLangSync) {
         sendClockStyleAck("applied", "");
         publishStationLanguageUpdate();
@@ -3716,7 +4262,7 @@ void reconnectMqtt() {
       updateThemePalette();
     } else {
       int rc = mqtt.state();
-      addLog("MQTT", "Loi ket noi! rc=" + String(rc));
+      addLog("MQTT", "Loi ket noi TLS! rc=" + String(rc));
     }
   }
 }
@@ -3726,9 +4272,11 @@ void publishDeviceStatus() {
   float v = readBatteryVoltage();
   int pct = calculateBatteryPct(v);
 
-  DynamicJsonDocument doc(320);
-  doc["battery_pct"] = pct;
+  DynamicJsonDocument doc(384);
+  doc["battery_pct"] = pct;  // Real ADC battery telemetry (never faked)
   doc["voltage"] = serialized(String(v, 2));
+  doc["virtual_battery"] = virtualBatteryEnabled;
+  doc["display_battery_pct"] = virtualBatteryEnabled ? 100 : pct;
   doc["wifi_rssi"] = WiFi.RSSI();
   doc["fw_version"] = DESKFLOW_FW_VERSION;
   // Report the screen currently shown so every client can stay in sync.
@@ -3946,10 +4494,14 @@ const char HTML_PAGE[] PROGMEM = R"rawliteral(
     </div>
 
     <div class="card">
-      <div class="topbar"><div class="title" style="font-size:14px; color:#fff;">⚙ IP Broker MQTT</div></div>
+      <div class="topbar"><div class="title" style="font-size:14px; color:#fff;">⚙ Broker MQTT (TLS 8883)</div></div>
       <div class="input-row">
-        <input type="text" id="cfgBroker" placeholder="10th012013.duckdns.org">
-        <input type="number" id="cfgPort" style="max-width:80px;" value="1883">
+        <input type="text" id="cfgBroker" placeholder="mqtt.thetechdude.io.vn">
+        <input type="number" id="cfgPort" style="max-width:80px;" value="8883">
+      </div>
+      <div class="input-row" style="margin-top:8px;">
+        <input type="text" id="cfgMqttUser" placeholder="deskflow-station">
+        <input type="password" id="cfgMqttPass" placeholder="Mật khẩu MQTT">
         <button class="btn-action" onclick="saveBroker()">Lưu</button>
       </div>
     </div>
@@ -3987,18 +4539,35 @@ const char HTML_PAGE[] PROGMEM = R"rawliteral(
         list.forEach(i => {
           const row = document.createElement('div');
           row.className = 'saved-item';
-          row.innerHTML = '<span>📶 ' + i.ssid + '</span><button class="del-btn" onclick="deleteWifi(\'' + encodeURIComponent(i.ssid) + '\')">Xóa</button>';
+          const label = document.createElement('span');
+          label.textContent = '📶 ' + i.ssid;
+          const button = document.createElement('button');
+          button.className = 'del-btn';
+          button.textContent = 'Xóa';
+          button.addEventListener('click', () => deleteWifi(i.ssid));
+          row.appendChild(label);
+          row.appendChild(button);
           box.appendChild(row);
         });
       });
     }
 
-    function scanWifi() {
+    function scanWifi(attempt) {
       const sel = document.getElementById('wifiList');
-      sel.innerHTML = '<option value="">⏳ Đang quét...</option>';
+      if (!attempt) {
+        sel.innerHTML = '<option value="">⏳ Đang quét...</option>';
+      }
       fetch('/api/scan_wifi')
         .then(r => r.json())
         .then(res => {
+          if (res && res.scanning) {
+            if ((attempt || 0) < 20) {
+              setTimeout(() => scanWifi((attempt || 0) + 1), 600);
+            } else {
+              sel.innerHTML = '<option value="">Quét quá thời gian (Thử lại)</option>';
+            }
+            return;
+          }
           sel.innerHTML = '';
           if (!res || res.length === 0) { 
             sel.innerHTML = '<option value="">Không tìm thấy Wi-Fi (Thử lại)</option>'; 
@@ -4024,13 +4593,23 @@ const char HTML_PAGE[] PROGMEM = R"rawliteral(
     }
 
     function deleteWifi(s) {
-      if (confirm('Xóa Wi-Fi này?')) fetch('/api/delete_wifi?ssid=' + s).then(() => loadSavedWifi());
+      if (confirm('Xóa Wi-Fi này?')) fetch('/api/delete_wifi?ssid=' + encodeURIComponent(s)).then(() => loadSavedWifi());
     }
 
     function saveBroker() {
       const ip = document.getElementById('cfgBroker').value;
       const port = document.getElementById('cfgPort').value;
-      fetch('/api/config_broker?ip=' + encodeURIComponent(ip) + '&port=' + port).then(r => r.text()).then(t => alert(t));
+      const user = document.getElementById('cfgMqttUser').value;
+      const pass = document.getElementById('cfgMqttPass').value;
+      const body = new URLSearchParams({ ip, port, user, pass });
+      fetch('/api/config_broker', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+      }).then(r => r.text()).then(t => {
+        document.getElementById('cfgMqttPass').value = '';
+        alert(t);
+      });
     }
 
     scanWifi();
@@ -4245,21 +4824,45 @@ void handleApiLed() {
 }
 
 void handleScanWifi() {
-  int n = WiFi.scanNetworks(false, true);
-  
+  // Defer background recovery while user is actively scanning from portal.
+  wifiNextRetryAt = millis() + 10000UL;
+  int n = WiFi.scanComplete();
+  if (n == WIFI_SCAN_RUNNING) {
+    server.send(200, "application/json", "{\"scanning\":true}");
+    return;
+  }
   if (n < 0) {
-    server.send(200, "application/json", "[]");
+    if (WiFi.status() != WL_CONNECTED) {
+      WiFi.setAutoReconnect(false);
+      WiFi.disconnect(false, false);
+    }
+    WiFi.scanNetworks(true, true);
+    server.send(200, "application/json", "{\"scanning\":true}");
     return;
   }
 
   String json = "[";
+  JsonDocument ssidValue;
   for (int i = 0; i < n; ++i) {
-    if (WiFi.SSID(i).length() == 0) continue;
+    String ssid = WiFi.SSID(i);
+    if (ssid.isEmpty()) continue;
+    // Deduplicate repeated BSSIDs with the same SSID (keep first/strongest entry)
+    bool dup = false;
+    for (int j = 0; j < i; ++j) {
+      if (WiFi.SSID(j) == ssid) { dup = true; break; }
+    }
+    if (dup) continue;
     if (json.length() > 1) json += ",";
-    json += "{\"ssid\":\"" + WiFi.SSID(i) + "\",\"rssi\":" + String(WiFi.RSSI(i)) + "}";
+    String encodedSsid;
+    ssidValue.set(ssid);
+    serializeJson(ssidValue, encodedSsid);
+    json += "{\"ssid\":";
+    json += encodedSsid;
+    json += ",\"rssi\":" + String(WiFi.RSSI(i)) + "}";
   }
   json += "]";
   WiFi.scanDelete();
+  wifiScanInProgress = false;
   server.send(200, "application/json", json);
 }
 
@@ -4268,7 +4871,13 @@ void handleConnectWifi() {
     String ssid = server.arg("ssid");
     String pass = server.arg("pass");
     saveNetworkToArray(ssid, pass);
-    WiFi.begin(ssid.c_str(), pass.c_str());
+    WiFi.scanDelete();
+    wifiScanInProgress = false;
+    wifiRetryAttempt = 0;
+    wifiFallbackIndex = 0;
+    wifiNextRetryAt = millis() + 10000UL;
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(ssid.c_str(), pass.length() > 0 ? pass.c_str() : nullptr);
     server.send(200, "text/plain", "OK");
   } else server.send(400, "text/plain", "Missing ssid");
 }
@@ -4280,7 +4889,11 @@ void handleGetSavedWifi() {
   String json = "[";
   for (size_t i = 0; i < arr.size(); i++) {
     if (i > 0) json += ",";
-    json += "{\"ssid\":\"" + arr[i]["ssid"].as<String>() + "\"}";
+    String encodedSsid;
+    serializeJson(arr[i]["ssid"], encodedSsid);
+    json += "{\"ssid\":";
+    json += encodedSsid;
+    json += "}";
   }
   json += "]";
   server.send(200, "application/json", json);
@@ -4294,20 +4907,50 @@ void handleDeleteWifi() {
 }
 
 void handleConfigBroker() {
-  if (server.hasArg("ip")) {
-    mqttBroker = server.arg("ip");
-    if (mqttBroker.length() == 0) mqttBroker = "10th012013.duckdns.org";
-    if (server.hasArg("port")) mqttPort = server.arg("port").toInt();
-    prefs.putString("broker", mqttBroker);
-    prefs.putInt("b_port", mqttPort);
+  if (server.hasArg("ip") || server.hasArg("user") || server.hasArg("pass")) {
+    if (server.hasArg("ip")) {
+      String nextHost = server.arg("ip");
+      nextHost.trim();
+      mqttBroker = nextHost.length() > 0 ? nextHost : String(DESKFLOW_MQTT_DEFAULT_HOST);
+      prefs.putString("broker", mqttBroker);
+    }
+    if (server.hasArg("port")) {
+      int p = server.arg("port").toInt();
+      if (p > 0 && p <= 65535) {
+        mqttPort = p;
+        prefs.putInt("b_port", mqttPort);
+      }
+    }
+    if (server.hasArg("user")) {
+      String nextUser = server.arg("user");
+      nextUser.trim();
+      if (nextUser.length() > 0) {
+        mqttUser = nextUser;
+        prefs.putString("m_user", mqttUser);
+      }
+    }
+    if (server.hasArg("pass")) {
+      String nextPass = server.arg("pass");
+      if (nextPass.length() > 0) {
+        mqttPass = nextPass;
+        prefs.putString("m_pass", mqttPass);
+      }
+    }
+    mqtt.disconnect();
+    espClient.setTimeout(3);
+    mqtt.setSocketTimeout(3);
     mqtt.setServer(mqttBroker.c_str(), mqttPort);
-    server.send(200, "text/plain; charset=utf-8", "Đã lưu Broker: " + mqttBroker);
-  } else server.send(400, "text/plain", "Missing ip");
+    mqttRetryAttempt = 0;
+    mqttNextRetryAt = 0;
+    server.send(200, "text/plain; charset=utf-8", "Đã lưu Broker TLS: " + mqttBroker + ":" + String(mqttPort));
+  } else server.send(400, "text/plain", "Missing broker parameters");
 }
 
 void handleApiStatus() {
   float v = readBatteryVoltage();
-  DynamicJsonDocument doc(1024);
+  int realBatPct = calculateBatteryPct(v);
+  int dispBatPct = virtualBatteryEnabled ? 100 : realBatPct;
+  DynamicJsonDocument doc(1280);
   doc["cpu"] = srvStats.cpu;
   doc["ram"] = srvStats.ram_pct;
   doc["ram_used"] = srvStats.ram_used;
@@ -4317,10 +4960,19 @@ void handleApiStatus() {
   doc["lp_ram"] = srvStats.lp_ram;
   doc["lp_bat"] = srvStats.lp_bat;
 
-  doc["batV"] = serialized(String(v, 2));
-  doc["batPct"] = calculateBatteryPct(v);
-  doc["net"] = srvStats.internet;
+  doc["batV"] = serialized(String(v, 2));  // Real ADC voltage
+  doc["batPct"] = dispBatPct;              // Display % (100% when Pin ao ON)
+  doc["real_bat_pct"] = realBatPct;        // Real ADC percentage for diagnostics
+  doc["virtual_battery"] = virtualBatteryEnabled;
+  NetworkIndicatorState netSt = computeNetworkIndicatorState();
+  doc["wifi_connected"] = (netSt != NetworkIndicatorState::Offline);
+  doc["net"] = (netSt != NetworkIndicatorState::Offline);
+  doc["net_state"] = networkIndicatorStateName(netSt);
   doc["mqtt"] = mqtt.connected();
+  doc["mqtt_broker"] = mqttBroker;
+  doc["mqtt_port"] = mqttPort;
+  doc["mqtt_tls"] = true;
+  doc["mqtt_auth_configured"] = (mqttUser.length() > 0 && mqttPass.length() > 0);
   doc["ledState"] = ledState;
   doc["ledBlink"] = ledBlinkMode;
   doc["ledBrightness"] = ledBrightness;
@@ -4398,7 +5050,42 @@ void handleApiMemory() {
   doc["disp_skipped"] = disp.skippedCleanFlushes;
   doc["disp_last_ms"] = disp.lastFlushMs;
   doc["sd_state"] = storageManager.statusLabel();
-  doc["audio_state"] = AudioManager::powerStateName(audioManager.powerState());
+  const AudioDiagnostics ad = audioManager.diagnostics();
+  doc["audio_state"] = AudioManager::powerStateName(ad.powerState);
+  doc["audio_source"] = AudioManager::sourceName(ad.activeSource);
+  doc["audio_rate"] = ad.sampleRate;
+  doc["audio_volume"] = ad.volumePct;
+  doc["audio_ring_used"] = (unsigned long)ad.ringBufferedSamples;
+  doc["audio_ring_cap"] = (unsigned long)ad.ringCapacitySamples;
+  doc["audio_ring_overruns"] = ad.ringOverruns;
+  doc["audio_ring_underruns"] = ad.ringUnderruns;
+  doc["audio_dma_underruns"] = ad.dmaUnderruns;
+  doc["audio_task"] = ad.outputTaskRunning;
+
+  const AirPlaySnapshot ap = airplayReceiver.snapshot();
+  JsonObject apObj = doc.createNestedObject("airplay");
+  apObj["enabled"] = ap.enabled;
+  apObj["protocol"] = AirPlayReceiver::protocolVersion();
+  apObj["running"] = ap.serviceRunning;
+  apObj["mdns"] = ap.mdnsRegistered;
+  apObj["state"] = AirPlayReceiver::stateName(ap.state);
+  apObj["volume"] = ap.volumePct;
+  apObj["safe_max_volume"] = ap.safeMaxVolumePct;
+  apObj["title"] = ap.title;
+  apObj["artist"] = ap.artist;
+  apObj["codec"] = ap.codec;
+  apObj["client_ip"] = ap.clientIp;
+  apObj["packets_rx"] = ap.packetsReceived;
+  apObj["packets_resent"] = ap.packetsResent;
+  apObj["packets_drop"] = ap.packetsDropped;
+  apObj["rtp_buf"] = ap.rtpBufferedFrames;
+  apObj["sessions"] = ap.sessionsTotal;
+  apObj["dacp_available"] = ap.dacpAvailable;
+  apObj["dacp_discovered"] = ap.dacpDiscovered;
+  apObj["dacp_port"] = ap.dacpPort;
+  apObj["dacp_sent"] = ap.dacpCmdSent;
+  apObj["dacp_ok"] = ap.dacpCmdOk;
+  apObj["dacp_fail"] = ap.dacpCmdFail;
 
   String out;
   serializeJson(doc, out);
@@ -4406,6 +5093,7 @@ void handleApiMemory() {
 }
 
 void cycleNextView() {
+  String prevView = srvStats.activeView;
   if (srvStats.activeView == "main") {
     srvStats.activeView = "stats";
   } else if (srvStats.activeView == "stats") {
@@ -4431,7 +5119,8 @@ void cycleNextView() {
   }
 
   screenNeedUpdate = true;
-  addLog("VIEW", "Chuyen sang View: " + srvStats.activeView);
+  Serial.printf("[TOUCH] view transition: %s -> %s\n", prevView.c_str(), srvStats.activeView.c_str());
+  addLog("VIEW", "Chuyen sang View: " + prevView + " -> " + srvStats.activeView);
   publishDeviceStatus();  // let every app know the station screen changed
 }
 
@@ -4480,11 +5169,11 @@ void triggerPairCodeRequestFromMenu() {
   // Reliable HTTPS direct fetch (instant, works even if MQTT broker queue drops)
   if (WiFi.status() == WL_CONNECTED) {
     WiFiClientSecure client;
-    client.setInsecure();
     HTTPClient http;
     http.setTimeout(6000);
-    if (http.begin(client, "https://df.api.thetechdude.io.vn/api/app/station/pair-code")) {
+    if (deskflow::station::beginHttps(http, client, deskflow::station::HttpsRoute::pairCode)) {
       int code = http.GET();
+      addLog("HTTPS", "Pair-code response HTTP " + String(code));
       if (code == 200) {
         String body = http.getString();
         DynamicJsonDocument pdoc(4096);
@@ -4498,10 +5187,12 @@ void triggerPairCodeRequestFromMenu() {
           lastMenuSignature = "";
           screenNeedUpdate = true;
           triggerBuzz(45);
-          addLog("PAIR", "HTTPS fetched code " + pairCodeValue + " (" + String(pairQrSize) + "x" + String(pairQrSize) + ")");
+          addLog("PAIR", "HTTPS fetched pair code (" + String(pairQrSize) + "x" + String(pairQrSize) + ")");
         }
       }
       http.end();
+    } else {
+      addLog("TLS", "Pair-code HTTPS setup unavailable (check synchronized time/CA bundle)");
     }
   }
   if (pairCodeLoading && WiFi.status() != WL_CONNECTED) {
@@ -4513,49 +5204,7 @@ void triggerPairCodeRequestFromMenu() {
 }
 
 void triggerSelfOtaFromMenu() {
-  noTone(BUZZER_PIN);
-  isBuzzing = false;
-  if (WiFi.status() != WL_CONNECTED) {
-    if (tft) {
-      tft->fillScreen(COL_BG);
-      printCenteredText("DESKFLOW OTA", 95, 2, 0xF800, COL_BG);
-      printCenteredText(tr("Chưa kết nối Wi-Fi!", "Wi-Fi not connected!"), 135, 1, COL_WHITE, COL_BG);
-      delay(1800);
-      lastMenuSignature = "";
-      screenNeedUpdate = true;
-    }
-    return;
-  }
-  if (tft) {
-    tft->fillScreen(COL_BG);
-    printCenteredText("DESKFLOW OTA", 95, 2, COL_CYAN, COL_BG);
-    printCenteredText(tr("Đang kéo bản mới từ Server...", "Checking & pulling firmware..."), 135, 1, COL_WHITE, COL_BG);
-  }
-  // Free MQTT TLS socket RAM before starting HTTPS OTA
-  if (mqtt.connected()) mqtt.disconnect();
-  delay(80);
-  String ver = "latest";
-  String binUrl = "https://df.api.thetechdude.io.vn/api/app/control/ota/firmware.bin";
-  {
-    WiFiClientSecure client;
-    client.setInsecure();
-    HTTPClient http;
-    if (http.begin(client, "https://df.api.thetechdude.io.vn/api/app/station/ota-trigger")) {
-      http.setTimeout(25000);
-      int code = http.POST("{}");
-      if (code == 200) {
-        DynamicJsonDocument doc(512);
-        if (deserializeJson(doc, http.getString()) == DeserializationError::Ok) {
-          ver = doc["version"] | "latest";
-          binUrl = doc["bin_url"] | "https://df.api.thetechdude.io.vn/api/app/control/ota/firmware.bin";
-        }
-      }
-      http.end();
-    }
-  }
-  performOtaUpdate(binUrl, ver);
-  lastMenuSignature = "";
-  screenNeedUpdate = true;
+  performOtaUpdate("", "");
 }
 
 void handleMenuPlay() {
@@ -4623,10 +5272,20 @@ void handleMenuPlay() {
       addLog("PAIR", "Requested Full Access pair code & QR from backend");
     } else if (menuCurrentItem == 11) {
       triggerSelfOtaFromMenu();
-    } else if (menuCurrentItem == 12) {
-      triggerEmergencyBackendRestart();
-      addLog("SYSTEM", "Requested DeskFlow service restart via MQTT");
     } else if (menuCurrentItem == 13) {
+      apManual = !apManual;
+      if (apManual && apRunning) apPopupUntil = millis() + 15000;
+      updateProvisioningAp();
+      screenNeedUpdate = true;
+      lastMenuSignature = "";
+    } else if (menuCurrentItem == 14) {
+      virtualBatteryEnabled = !virtualBatteryEnabled;
+      prefs.putBool("virt_bat", virtualBatteryEnabled);
+      screenNeedUpdate = true;
+      lastMenuSignature = "";
+      triggerBuzz(45);
+      addLog("POWER", String("Pin ao (Virtual Battery): ") + (virtualBatteryEnabled ? "ON (100%)" : "OFF (real ADC)"));
+    } else if (menuCurrentItem == 12) {
       inSettingsMenu = false;
       menuState = MENU_MAIN;
       lastRenderedView = "";
@@ -4701,6 +5360,9 @@ void handleMenuPlay() {
     if (buzzerCurrentItem == 0) {
       buzzerEnabled = !buzzerEnabled;
       prefs.putBool("buzz_en", buzzerEnabled);
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+      if (!buzzerEnabled) stopSpeakerClip("Speaker test stopped by mute");
+#endif
       publishHardwareSettingsUpdate();
       screenNeedUpdate = true;
       if (buzzerEnabled) triggerBuzz(35);
@@ -4728,7 +5390,21 @@ void handleMenuPlay() {
       screenNeedUpdate = true;
       if (navBeepEnabled) triggerBuzz(35, true);
     } else if (buzzerCurrentItem == 3) {
-      triggerBuzzTone(buzzerDurationSetting, MORSE_TEST_FREQ);
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+      if (speakerTestActive) stopSpeakerClip("Speaker test stopped by user");
+      else if (queueSpeakerTone(MORSE_TEST_FREQ, 750, true)) addLog("AUDIO", "Speaker test queued");
+      else addLog("AUDIO", "Speaker test busy");
+#else
+      if (isBuzzing) {
+        isBuzzing = false;
+        stopBuzzer();
+      } else if (buzzerEnabled) {
+        isBuzzing = true;
+        buzzStartTime = millis();
+        buzzDuration = buzzerDurationSetting;
+        deskflowAudioTone(MORSE_TEST_FREQ);
+      }
+#endif
     } else if (buzzerCurrentItem == 4) {
       menuState = MENU_MAIN;
       screenNeedUpdate = true;
@@ -4786,11 +5462,15 @@ void handleMenuNext() {
     updateLampLed();
     screenNeedUpdate = true;
   } else if (menuState == MENU_VOLUME) {
-    spotifyVolumeKnown = true;
-    spotifyVolume = min(100, spotifyVolume + 5);
-    sendButtonAction("volume_up");
+    if (airplayReceiver.isSessionActive()) {
+      airplayReceiver.adjustVolumeDelta(5);
+    } else {
+      spotifyVolumeKnown = true;
+      spotifyVolume = min(100, spotifyVolume + 5);
+      sendButtonAction("volume_up");
+      triggerBuzz(20);
+    }
     screenNeedUpdate = true;
-    triggerBuzz(20);
   } else if (menuState == MENU_BUZZER_CONFIG) {
     buzzerCurrentItem = (buzzerCurrentItem + 1) % MENU_BUZZER_ITEM_COUNT;
     screenNeedUpdate = true;
@@ -4840,11 +5520,15 @@ void handleMenuPrev() {
     updateLampLed();
     screenNeedUpdate = true;
   } else if (menuState == MENU_VOLUME) {
-    spotifyVolumeKnown = true;
-    spotifyVolume = max(0, spotifyVolume - 5);
-    sendButtonAction("volume_down");
+    if (airplayReceiver.isSessionActive()) {
+      airplayReceiver.adjustVolumeDelta(-5);
+    } else {
+      spotifyVolumeKnown = true;
+      spotifyVolume = max(0, spotifyVolume - 5);
+      sendButtonAction("volume_down");
+      triggerBuzz(20);
+    }
     screenNeedUpdate = true;
-    triggerBuzz(20);
   } else if (menuState == MENU_BUZZER_CONFIG) {
     buzzerCurrentItem = (buzzerCurrentItem - 1 + MENU_BUZZER_ITEM_COUNT) % MENU_BUZZER_ITEM_COUNT;
     screenNeedUpdate = true;
@@ -4872,16 +5556,36 @@ void handleHardwareButtons() {
   if (millis() - lastDebounceTime < 30) return;
   lastDebounceTime = millis();
 
+  int rawPlay = digitalRead(BTN_PLAY);
+  int rawNext = digitalRead(BTN_NEXT);
+  int rawPrev = digitalRead(BTN_PREV);
+
 #if DESKFLOW_TOUCH_PANEL_TTP223
   // TTP223 outputs CMOS Active-HIGH when touched (LOW when released); Main PCB has 100k pull-downs.
-  bool curPlay = (digitalRead(BTN_PLAY) == HIGH) ? LOW : HIGH;
-  bool curNext = (digitalRead(BTN_NEXT) == HIGH) ? LOW : HIGH;
-  bool curPrev = (digitalRead(BTN_PREV) == HIGH) ? LOW : HIGH;
+  bool curPlay = (rawPlay == HIGH) ? LOW : HIGH;
+  bool curNext = (rawNext == HIGH) ? LOW : HIGH;
+  bool curPrev = (rawPrev == HIGH) ? LOW : HIGH;
 #else
-  bool curPlay = digitalRead(BTN_PLAY);
-  bool curNext = digitalRead(BTN_NEXT);
-  bool curPrev = digitalRead(BTN_PREV);
+  bool curPlay = (rawPlay == LOW) ? LOW : HIGH;
+  bool curNext = (rawNext == LOW) ? LOW : HIGH;
+  bool curPrev = (rawPrev == LOW) ? LOW : HIGH;
 #endif
+
+  // Temporary serial/portal debugging for raw GPIO state transitions
+  static int lastRawPlay = -1;
+  static int lastRawNext = -1;
+  static int lastRawPrev = -1;
+  if (rawPlay != lastRawPlay || rawNext != lastRawNext || rawPrev != lastRawPrev) {
+    lastRawPlay = rawPlay;
+    lastRawNext = rawNext;
+    lastRawPrev = rawPrev;
+    char dbgBuf[112];
+    snprintf(dbgBuf, sizeof(dbgBuf), "raw P(G%d)=%d N(G%d)=%d R(G%d)=%d -> pressed P=%d N=%d R=%d",
+             BTN_PLAY, rawPlay, BTN_NEXT, rawNext, BTN_PREV, rawPrev,
+             curPlay == LOW ? 1 : 0, curNext == LOW ? 1 : 0, curPrev == LOW ? 1 : 0);
+    Serial.printf("[TOUCH] %s\n", dbgBuf);
+    addLog("TOUCH", String(dbgBuf));
+  }
 
   // Quick physical acknowledge for Anti-Oversleep Wakeup Check
   if (isWakeupCheckActive && (curPlay == LOW || curNext == LOW || curPrev == LOW)) {
@@ -4895,6 +5599,37 @@ void handleHardwareButtons() {
     screenNeedUpdate = true;
     addLog("ALARM", "User pressed button -> Wakeup confirmed!");
     delay(220);
+    return;
+  }
+
+  // Do not let controls operate a hidden view while credentials are shown.
+  // A press dismisses the popup only after all buttons were first released.
+  static bool apPopupWasVisible = false;
+  static bool apPopupButtonsReleased = false;
+  static bool apPopupConsumeRelease = false;
+  bool anyButton = curPlay == LOW || curNext == LOW || curPrev == LOW;
+  bool apPopupVisible = apPopupUntil && (long)(apPopupUntil - millis()) > 0 && !isAlarmActive;
+  if (apPopupVisible) {
+    if (!apPopupWasVisible) apPopupButtonsReleased = false;
+    apPopupWasVisible = true;
+    playPressed = nextPressed = prevPressed = false;
+    if (!anyButton) apPopupButtonsReleased = true;
+    else if (apPopupButtonsReleased) {
+      apPopupUntil = 0;
+      apPopupConsumeRelease = true;
+      screenNeedUpdate = true;
+      lastMenuSignature = "";
+      menuForceFullRedraw = true;
+    }
+    return;
+  }
+  if (apPopupWasVisible) {
+    apPopupWasVisible = false;
+    apPopupConsumeRelease = anyButton;
+    playPressed = nextPressed = prevPressed = false;
+  }
+  if (apPopupConsumeRelease) {
+    if (!anyButton) apPopupConsumeRelease = false;
     return;
   }
 
@@ -4927,6 +5662,7 @@ void handleHardwareButtons() {
         screenNeedUpdate = true;
         triggerBuzz(60);
         addLog("VIEW", "Da chon man hinh (hold): " + srvStats.activeView);
+        if (mqtt.connected()) publishDeviceStatus();
       } else if (inSettingsMenu) {
         // A long PLAY is still a valid selection while the hardware settings
         // menu is open. Previously this branch did nothing, which made PLAY
@@ -4935,6 +5671,7 @@ void handleHardwareButtons() {
         addLog("BUTTON", "PLAY hold: activate selected settings item");
       } else {
         triggerBuzz(80, false);
+        addLog("TOUCH", "event: PLAY hold -> cycleNextView (from " + srvStats.activeView + ")");
         cycleNextView();
         if (srvStats.activeView != "focus") {
           sendButtonAction("hold_play");
@@ -4953,6 +5690,7 @@ void handleHardwareButtons() {
         screenNeedUpdate = true;
         triggerBuzz(60);
         addLog("VIEW", "Da chon man hinh: " + srvStats.activeView);
+        if (mqtt.connected()) publishDeviceStatus();
       } else if (srvStats.activeView == "calendar") {
         toggleCalendarSelectOrExit();
       } else if (srvStats.activeView == "stopwatch") {
@@ -4965,8 +5703,14 @@ void handleHardwareButtons() {
         screenNeedUpdate = true;
         triggerBuzz(30);
       } else {
-        triggerBuzz(30);
-        sendButtonAction("press_play");
+        if (airplayReceiver.isSessionActive()) {
+          bool ok = airplayReceiver.sendRemoteCommand(AirPlayRemoteCmd::PlayPause);
+          addLog("DACP", String("PLAY/PAUSE -> ") + (ok ? "queued" : "unavailable"));
+        } else {
+          triggerBuzz(30);
+          addLog("TOUCH", "event: PLAY short (view=" + srvStats.activeView + ")");
+          sendButtonAction("press_play");
+        }
       }
     }
   }
@@ -5026,8 +5770,14 @@ void handleHardwareButtons() {
           screenNeedUpdate = true;
           triggerBuzz(20);
         } else {
-          triggerBuzz(30);
-          sendButtonAction("press_next");
+          if (airplayReceiver.isSessionActive()) {
+            bool ok = airplayReceiver.sendRemoteCommand(AirPlayRemoteCmd::Next);
+            addLog("DACP", String("NEXT -> ") + (ok ? "queued" : "unavailable"));
+          } else {
+            triggerBuzz(30);
+            addLog("TOUCH", "event: NEXT short (view=" + srvStats.activeView + ")");
+            sendButtonAction("press_next");
+          }
         }
       }
     }
@@ -5093,8 +5843,14 @@ void handleHardwareButtons() {
           screenNeedUpdate = true;
           triggerBuzz(20);
         } else {
-          triggerBuzz(30);
-          sendButtonAction("press_prev");
+          if (airplayReceiver.isSessionActive()) {
+            bool ok = airplayReceiver.sendRemoteCommand(AirPlayRemoteCmd::Prev);
+            addLog("DACP", String("PREV -> ") + (ok ? "queued" : "unavailable"));
+          } else {
+            triggerBuzz(30);
+            addLog("TOUCH", "event: PREV short (view=" + srvStats.activeView + ")");
+            sendButtonAction("press_prev");
+          }
         }
       }
     }
@@ -5104,7 +5860,6 @@ void handleHardwareButtons() {
 unsigned long lastStatusPub = 0;
 unsigned long lastWatchdogCheck = 0;
 unsigned long lastScreenDraw = 0;
-unsigned long lastMqttRetry = 0;
 String lastMenuSignature = "";
 
 void setup() {
@@ -5112,6 +5867,10 @@ void setup() {
   WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
 #endif
 
+  i2sAudioDriver.ensureAmpPinSafeLow();
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  esp_register_shutdown_handler(muteSpeakerBeforeRestart);
+#endif
   Serial.begin(115200);
   delay(100);
 
@@ -5147,6 +5906,17 @@ void setup() {
   pinMode(BTN_NEXT, INPUT_PULLUP);
   pinMode(BTN_PREV, INPUT_PULLUP);
 #endif
+  {
+    char touchInitBuf[128];
+    snprintf(touchInitBuf, sizeof(touchInitBuf),
+             "mode=%s PLAY=G%d(%d) NEXT=G%d(%d) PREV=G%d(%d)",
+             DESKFLOW_TOUCH_PANEL_TTP223 ? "TTP223_ACTIVE_HIGH" : "TACTILE_ACTIVE_LOW",
+             BTN_PLAY, digitalRead(BTN_PLAY),
+             BTN_NEXT, digitalRead(BTN_NEXT),
+             BTN_PREV, digitalRead(BTN_PREV));
+    Serial.printf("[TOUCH] init %s\n", touchInitBuf);
+    addLog("TOUCH", String("init ") + touchInitBuf);
+  }
 
   pinMode(TFT_RST, OUTPUT);
   digitalWrite(TFT_RST, HIGH);
@@ -5167,18 +5937,34 @@ void setup() {
 #endif
   hwTft = new Adafruit_ST7789(&SPI, TFT_CS, TFT_DC, TFT_RST);
   tft = hwTft;
-  prefs.begin("deskflow", false);
+  WiFi.mode(WIFI_STA); // Enable the radio entropy source before generating credentials.
+  apStorageReady = prefs.begin("deskflow", false);
+  if (apStorageReady) {
+    apPassword = prefs.getString("ap_pass", "");
+    bool valid = apPassword.length() == 16;
+    for (unsigned int i = 0; valid && i < apPassword.length(); ++i) {
+      char c = apPassword[i];
+      valid = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    }
+    if (!valid) {
+      static const char hex[] = "0123456789abcdef";
+      apPassword = "";
+      for (int i = 0; i < 16; ++i) apPassword += hex[esp_random() & 15];
+      if (prefs.putString("ap_pass", apPassword) != 16 ||
+          prefs.getString("ap_pass", "") != apPassword) {
+        apStorageReady = false;
+        apPassword = "";
+      }
+    }
+  }
   customBootTitle = prefs.getString("boot_title", "DeskFlow S3 Station");
   customBootSub = prefs.getString("boot_sub", "v" DESKFLOW_FW_VERSION " N16R8");
   customBootBmp = prefs.getString("boot_bmp", "");
 
   if (hwTft) {
     hwTft->init(240, 320);
-#if DESKFLOW_ENABLE_SDCARD
-    hwTft->setSPISpeed(40000000);
-#else
-    hwTft->setSPISpeed(80000000);
-#endif
+    hwTft->setSPISpeed(DESKFLOW_TFT_SPI_HZ);
+    addLog("DISP", "SPI Hz=" + String((unsigned long)DESKFLOW_TFT_SPI_HZ));
     hwTft->invertDisplay(false);
     hwTft->setRotation(0);
     if (s3Display.begin(hwTft)) {
@@ -5192,17 +5978,31 @@ void setup() {
   if (storageManager.begin(SPI)) {
     addLog("SD", "MicroSD mounted (" + String((unsigned long)(storageManager.totalBytes() / (1024ULL * 1024ULL))) + " MB)");
   }
-  audioManager.begin();
+  if (!audioManager.begin()) {
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+    addLog("AUDIO", "Speaker PCM buffers unavailable");
+#endif
+  }
+  audioManager.setVolumePercent(40);
+  airplayReceiver.begin(audioManager,
+                        DESKFLOW_AIRPLAY_DEVICE_NAME,
+                        DESKFLOW_AIRPLAY_RTSP_PORT,
+                        DESKFLOW_AIRPLAY_MAX_VOLUME_PCT);
+  addLog("AUDIO", "I2S port=" + String(DESKFLOW_AUDIO_I2S_PORT) +
+                  " amp=off, PCM=" + String(DESKFLOW_ENABLE_AUDIO) +
+                  ", AirPlay=" + String(DESKFLOW_ENABLE_AIRPLAY));
 
-  WiFi.mode(WIFI_AP_STA);
+  WiFi.onEvent(onWifiEvent);
   WiFi.setAutoReconnect(true);
   WiFi.persistent(true);
   WiFi.setTxPower(WIFI_POWER_17dBm);
   WiFi.setSleep(false);
-  WiFi.softAP("DeskFlow-Station", "", 1, 0, 4);
-  WiFi.softAPsetHostname("deskflow-station");
 
-  configTime(25200, 0, "pool.ntp.org", "time.google.com");
+
+  deskflow::station::watchForTimeSync();
+  // Defer configTime() until after Wi-Fi connects and initial hostByName() completes
+  // to avoid Arduino-ESP32 3.3.12 NetworkManager::hostByName() dns_clear_cache() racing
+  // with an in-flight SNTP DNS query (lwIP udp_new_ip_type core-lock assert).
 
   wifiListJson = prefs.getString("wifi_array", "[]");
   loadStationLanguage();
@@ -5212,6 +6012,7 @@ void setup() {
   darkModeSetting = prefs.getString("dk_mode", "off");
   darkModeStart = prefs.getString("dk_start", "22:00");
   darkModeEnd = prefs.getString("dk_end", "06:00");
+  virtualBatteryEnabled = prefs.getBool("virt_bat", false);
   updateThemePalette();
 
   appliedHardwareConfigVersion = prefs.getInt("hw_ver", 0);
@@ -5267,15 +6068,11 @@ void setup() {
     stationCountdownsCount = 1;
   }
 
-  mqttBroker = prefs.getString("broker", "10th012013.duckdns.org");
-  if (mqttBroker.length() == 0) {
-    mqttBroker = "10th012013.duckdns.org";
-  }
-  mqttPort = prefs.getInt("b_port", 1883);
+  migrateAndLoadMqttConfig();
 
   mqtt.setServer(mqttBroker.c_str(), mqttPort);
   mqtt.setCallback(onMqttMessage);
-  mqtt.setSocketTimeout(1);
+  mqtt.setSocketTimeout(5);
   mqtt.setBufferSize(8192);
 
   server.on("/", handleRoot);
@@ -5294,18 +6091,104 @@ void setup() {
   server.on("/api/action", handleApiAction);
   server.on("/api/logs", handleApiLogs);
   server.on("/api/clear_logs", handleClearLogs);
+  server.on("/api/sd/audio/list", []() {
+    server.send(200, "application/json", sdAudioPlayer.listAudioFilesJson());
+  });
+  server.on("/api/sd/audio/play", []() {
+    String path = server.arg("path");
+    if (path.length() == 0) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"missing_path\"}");
+      return;
+    }
+    bool ok = sdAudioPlayer.playFile(path.c_str());
+    server.send(ok ? 200 : 400, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"play_failed\"}");
+  });
+  server.on("/api/sd/audio/stop", []() {
+    sdAudioPlayer.stop();
+    server.send(200, "application/json", "{\"ok\":true}");
+  });
+  server.on("/api/audio/mute", []() {
+    if (server.hasArg("muted")) {
+      bool m = (server.arg("muted") == "1" || server.arg("muted") == "true");
+      audioManager.setMuted(m);
+    }
+    server.send(200, "application/json", String("{\"muted\":") + (audioManager.isMuted() ? "true" : "false") + "}");
+  });
   server.begin();
 
   autoConnectMultiWiFi();
+  if (WiFi.status() == WL_CONNECTED) {
+    uint8_t staMac[6] = {0};
+    WiFi.macAddress(staMac);
+    airplayReceiver.onWifiConnected(static_cast<uint32_t>(WiFi.localIP()), staMac);
+  }
 
-  addLog("BOOT", "Portal san sang tai http://192.168.4.1");
+  addLog("BOOT", "HTTP portal started; accessible on active network interfaces.");
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  if (buzzerEnabled && !audioManager.isMuted()) {
+    queueSpeakerTone(880, 75, false);
+  }
+#endif
 }
 
 void loop() {
+  updateProvisioningAp();
+  if (otaErrorUntil && (long)(millis() - otaErrorUntil) >= 0) {
+    otaErrorUntil = 0;
+    screenNeedUpdate = true;
+    lastRenderedView = "";
+    lastMenuSignature = "";
+    menuForceFullRedraw = true;
+  }
+  if (apPopupUntil && (long)(millis() - apPopupUntil) >= 0) {
+    apPopupUntil = 0;
+    screenNeedUpdate = true;
+    lastMenuSignature = "";
+    menuForceFullRedraw = true;
+  }
   server.handleClient();
   handleHardwareButtons();
   storageManager.update();
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  updateSpeakerClip();
+  sdAudioPlayer.update();
   audioManager.update();
+  airplayReceiver.update();
+  if (airplayReceiver.consumeUiDirty()) {
+    screenNeedUpdate = true;
+  }
+  // Power-rail guard: temporarily cap WS2812B current while AirPlay Class-D audio plays
+  static bool airplayLedDimmed = false;
+  static int airplaySavedLedBrightness = -1;
+  const bool apPlayingNow = airplayReceiver.isSessionActive();
+  if (apPlayingNow && !airplayLedDimmed) {
+    WiFi.setTxPower(WIFI_POWER_11dBm);
+    if (ledState && ledBrightness > DESKFLOW_AIRPLAY_LED_MAX_BRIGHTNESS) {
+      airplaySavedLedBrightness = ledBrightness;
+      ledBrightness = DESKFLOW_AIRPLAY_LED_MAX_BRIGHTNESS;
+      updateLampLed();
+    }
+    airplayLedDimmed = true;
+  } else if (!apPlayingNow && airplayLedDimmed) {
+    WiFi.setTxPower(WIFI_POWER_17dBm);
+    if (airplaySavedLedBrightness >= 0) {
+      ledBrightness = airplaySavedLedBrightness;
+      airplaySavedLedBrightness = -1;
+      updateLampLed();
+    }
+    airplayLedDimmed = false;
+  }
+  static AudioPowerState lastAudioState = AudioPowerState::Disabled;
+  const AudioPowerState audioState = audioManager.powerState();
+  if (audioState != lastAudioState) {
+    Serial.printf("[AUDIO] state=%s amp=%d queued=%u underrun=%lu cb=%d\n",
+                  AudioManager::powerStateName(audioState), audioManager.isSpeakerEnabled(),
+                  static_cast<unsigned>(audioManager.ringBufferedSamples()),
+                  static_cast<unsigned long>(audioManager.dmaUnderrunCount()),
+                  audioManager.dmaUnderrunCallbackArmed() ? 1 : 0);
+    lastAudioState = audioState;
+  }
+#endif
 
   // 1. Math Alarm: dedicated "DeskFlow Alert" tune + red LED strobe until solved
   if (isAlarmActive) {
@@ -5326,10 +6209,13 @@ void loop() {
     }
   }
   // 2. Tiếng bíp đơn lẻ theo lệnh /buzz
+#if !DESKFLOW_ENABLE_EXTERNAL_SPEAKER
   else if (isBuzzing && (millis() - buzzStartTime >= buzzDuration)) {
     isBuzzing = false;
     stopBuzzer();
   }
+
+#endif
 
   // 3. Non-blocking Morse playback (the alarm uses its own dedicated tune)
   updateMorsePlayback();
@@ -5363,11 +6249,9 @@ void loop() {
     updateLedEffects();
   }
 
-  if (pendingOtaUrl.length() > 0) {
-    String u = pendingOtaUrl;
-    String v = pendingOtaVersion;
-    pendingOtaUrl = "";
-    performOtaUpdate(u, v);
+  if (pendingOtaRequest) {
+    pendingOtaRequest = false;
+    performOtaUpdate("", "");
   }
 
   // Recalculate palette immediately when valid NTP time becomes available
@@ -5389,10 +6273,10 @@ void loop() {
   }
 
   unsigned long refreshThreshold = (srvStats.activeView == "game" || srvStats.activeView == "matrix" ||
-                                    srvStats.activeView == "vinyl" || srvStats.activeView == "analog" ||
-                                    srvStats.activeView == "stopwatch" || isClockAnimationActive())
+                                    srvStats.activeView == "analog" || srvStats.activeView == "stopwatch" ||
+                                    isClockAnimationActive())
                                      ? 16
-                                     : 1000;
+                                     : (srvStats.activeView == "vinyl" ? 110 : 1000);
 
   if (pendingScreenshotCapture) {
     pendingScreenshotCapture = false;
@@ -5414,7 +6298,9 @@ void loop() {
                            String(viewMenuPage) + "|" + String(ledState ? 1 : 0) + "|" +
                            String(ledBrightness) + "|" + String(ledSpeed) + "|" + String(ledKelvin) + "|" + String(stationEnglish ? 1 : 0) + "|" +
                            String(buzzerEnabled ? 1 : 0) + "|" + String(navBeepEnabled ? 1 : 0) + "|" + String(buzzerDurationSetting) + "|" +
+                           String(virtualBatteryEnabled ? 1 : 0) + "|" +
                            darkModeSetting + "|" + String(spotifyVolumeKnown ? spotifyVolume : -1) + "|" +
+                           String(airplayReceiver.isSessionActive() ? static_cast<int>(airplayReceiver.snapshot().volumePct) : -1) + "|" +
                            srvStats.activeView + "|" +
                            String(pairCodeLoading ? 1 : 0) + "|" + String(pairFetchFailed ? 1 : 0) + "|" +
                            pairCodeValue + "|" + String(pairQrSize);
@@ -5432,34 +6318,66 @@ void loop() {
   }
 
   static bool wasConnected = false;
-  static unsigned long lastWifiRetry = 0;
 
   if (WiFi.status() == WL_CONNECTED) {
     if (!wasConnected) {
       wasConnected = true;
+      sntpStarted = false;
+      sntpStartAt = millis() + 3000UL;
       addLog("WIFI", ">>> KET NOI THANH CONG! IP: " + WiFi.localIP().toString());
+      // Promote active SSID to index 0 so subsequent boots connect immediately
+      String curSsid = WiFi.SSID();
+      if (curSsid.length() > 0 && wifiListJson.length() > 5) {
+        DynamicJsonDocument doc(8192);
+        deserializeJson(doc, wifiListJson);
+        JsonArray arr = doc.as<JsonArray>();
+        if (arr.size() > 1 && arr[0]["ssid"].as<String>() != curSsid) {
+          for (JsonObject item : arr) {
+            if (item["ssid"].as<String>() == curSsid) {
+              saveNetworkToArray(curSsid, item["pass"].as<String>());
+              break;
+            }
+          }
+        }
+      }
       updateThemePalette();
     }
 
     if (!mqtt.connected()) {
-      if (millis() - lastMqttRetry >= 5000) {
-        lastMqttRetry = millis();
+      if ((long)(millis() - mqttNextRetryAt) >= 0) {
         reconnectMqtt();
+        mqttNextRetryAt = millis() + networkRetryDelay(mqttRetryAttempt++);
       }
     } else {
       mqtt.loop();
     }
+
+    if (!sntpStarted && sntpStartAt != 0 && (long)(millis() - sntpStartAt) >= 0) {
+      sntpStarted = true;
+      configTime(25200, 0, "pool.ntp.org", "time.google.com");
+    }
   } else {
     if (wasConnected) {
       wasConnected = false;
+      mqtt.disconnect();
+      if (sntpStarted) {
+        esp_sntp_stop();
+        sntpStarted = false;
+      }
+      sntpStartAt = 0;
       addLog("WIFI", "Mat ket noi STA.");
     }
-    if (millis() - lastWifiRetry > 15000) {
-      lastWifiRetry = millis();
-      if (wifiListJson.length() > 5) {
-        autoConnectMultiWiFi();
-      }
-    }
+    serviceWifiRecovery();
+  }
+  processWifiEvents();
+
+  if (millis() - lastNetworkDiag > 30000) {
+    lastNetworkDiag = millis();
+    NetworkIndicatorState nst = computeNetworkIndicatorState();
+    Serial.printf("[NET] wifi=%d ip=%s mqtt=%d state=%s rssi=%d heap=%lu min_heap=%lu\n",
+                  WiFi.status(), WiFi.localIP().toString().c_str(), mqtt.connected() ? 1 : 0,
+                  networkIndicatorStateName(nst), WiFi.RSSI(),
+                  (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap());
   }
 
   if (millis() - lastWatchdogCheck > 15000) {
@@ -5479,4 +6397,12 @@ void loop() {
     lastStatusPub = millis();
     publishDeviceStatus();
   }
+  static bool bootChecked = false;
+  if (!bootChecked) {
+    bootChecked = true;
+    if (!deskflow::ota::confirmBoot(hwTft != nullptr)) {
+      addLog("OTA", "Boot confirmation failed");
+    }
+  }
+
 }

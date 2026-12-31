@@ -1,56 +1,90 @@
 {
-  "broker": "127.0.0.1:1883",
+  "broker": {
+    "production_public_tls": "mqtts://mqtt.thetechdude.io.vn:8883",
+    "production_backend_loopback": "mqtt://127.0.0.1:1883",
+    "tls_required_for_stations": true,
+    "allow_anonymous": false,
+    "legacy_migrated_host": "10th012013.duckdns.org"
+  },
   "topics": {
-    "deskflow/command": {
-      "direction": "backend_to_esp32",
-      "actions": [
-        "set_view",
-        "lamp_color",
-        "lamp_off",
-        "dim_level",
-        "led_on",
-        "led_off",
-        "led_toggle",
-        "led_blink",
-        "buzz",
-        "morse_play",
-        "morse_stop",
-        "pomodoro_start",
-        "pomodoro_stop",
-        "focus_start",
-        "focus_off",
-        "close_tkb",
-        "dark_mode",
-        "set_clock"
-      ]
-    },
     "deskflow/display": {
       "direction": "backend_to_esp32",
       "actions": [
+        "switch_view",
+        "clock_style",
+        "station_language",
         "sticky_note",
         "clear_sticky_note",
         "sync_notes",
         "exam_countdown",
         "sync_countdowns",
-        "sync_alarms",
-        "ai_quote",
-        "weather_alert",
-        "weather_forecast",
-        "server_stats",
-        "clock_config"
+        "clear_countdown",
+        "sync_calendar",
+        "config_darkmode",
+        "hardware_settings",
+        "led",
+        "led_color",
+        "led_off",
+        "led_effect",
+        "dim",
+        "lamp_dim",
+        "boot_logo",
+        "game_mode",
+        "github_stats",
+        "notif_ticker",
+        "webhook_flash",
+        "take_screenshot",
+        "pair_code_result",
+        "spotify_update",
+        "spotify_volume",
+        "spotify_cover",
+        "sd_audio_play",
+        "sd_audio_stop",
+        "audio_mute"
+      ]
+    },
+    "deskflow/status_update": {
+      "direction": "esp32_to_backend",
+      "fields": [
+        "battery_pct",
+        "voltage",
+        "virtual_battery",
+        "display_battery_pct",
+        "wifi_rssi",
+        "fw_version",
+        "active_view",
+        "language",
+        "action"
       ]
     },
     "deskflow/telemetry": {
-      "direction": "esp32_to_backend",
+      "direction": "backend_to_esp32",
       "fields": [
-        "voltage",
-        "battery_pct",
-        "wifi_rssi",
-        "uptime_sec",
-        "free_heap",
-        "current_view",
-        "clock_style",
-        "clock_config_version"
+        "action",
+        "server",
+        "laptop",
+        "selected_device_id",
+        "source_online"
+      ]
+    },
+    "deskflow/spotify/ack": {
+      "direction": "backend_to_esp32",
+      "fields": [
+        "command",
+        "success",
+        "error",
+        "device"
+      ]
+    },
+    "deskflow/button_action": {
+      "direction": "esp32_to_backend",
+      "actions": [
+        "play",
+        "next",
+        "prev",
+        "hold_play",
+        "vol_up",
+        "vol_down"
       ]
     },
     "deskflow/clock_style_ack": {

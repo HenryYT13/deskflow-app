@@ -1,35 +1,22 @@
-# iOS feature parity and known limitations
+# iOS Feature Parity & Known Limitations (v4.0.1)
 
-Status values in this report describe the current iOS source, not claims about runtime verification.
+Status values reflect actual verified source and CI build coverage; physical iPhone verification is listed separately.
 
 | Feature | iOS status | Evidence / limitation |
 |---|---|---|
-| Production backend connection | IMPLEMENTED_NOT_VERIFIED | `DeskFlowAPIClient` uses `https://df.api.thetechdude.io.vn`; physical network behavior not tested here. |
-| Pairing | IMPLEMENTED_NOT_VERIFIED | `POST /api/focus/pair` with canonical `pairing_code`, compatibility `code`, `platform`, and `client_version`; exact 8-character validation; structured safe errors; Keychain token storage. |
-| Session restoration | IMPLEMENTED_NOT_VERIFIED | Token and non-secret device metadata are restored from Keychain; foreground refresh remains runtime-unverified. |
-| Focus status | IMPLEMENTED_NOT_VERIFIED | Reads `focus_active` or `enabled`; lifecycle refresh and local display tick are implemented but physical timing remains unverified. |
-| Start Focus | IMPLEMENTED_NOT_VERIFIED | Uses existing `/api/focus/enable` contract and initializes a server-authoritative display countdown. |
-| Math challenge unlock | IMPLEMENTED_NOT_VERIFIED | Uses `/api/focus/challenge` and `/api/focus/verify`; no silent bypass. |
-| Notes CRUD | IMPLEMENTED_NOT_VERIFIED | Load/create/delete with successful server payloads authoritative, including empty arrays. |
-| Countdowns CRUD | IMPLEMENTED_NOT_VERIFIED | Load/create/delete with successful server payloads authoritative, including empty arrays. |
-| Keychain token storage | IMPLEMENTED_NOT_VERIFIED | `kSecClassGenericPassword`; no UserDefaults token storage. |
-| 401 token clearing | IMPLEMENTED_NOT_VERIFIED | Clears the token and paired state on an authenticated 401. |
-| 403 insufficient scope | IMPLEMENTED_NOT_VERIFIED | Surfaces a read-only/re-pair error when the response contains `insufficient_scope`. |
-| Native SwiftUI UI | IMPLEMENTED_NOT_VERIFIED | iPhone/iPad-compatible SwiftUI source with Liquid Glass on iOS 26+ and material fallback on iOS 16+; full Xcode compile is CI-only in this environment. |
-| Simulator build | CI_REQUIRED | Workflow runs an unsigned simulator build on macOS GitHub Actions. |
-| Physical ARM64 build | CI_REQUIRED | Workflow runs `xcodebuild -sdk iphoneos` and packages `DeskFlow-iOS.ipa`. |
-| Sideloadly install | NOT_VERIFIED | Requires a real iPhone and Sideloadly. See `SIDELOADLY.md`. |
-| TestFlight upload | OPTIONAL / CONFIG_REQUIRED | Requires Apple Developer/App Store Connect credentials and repository secrets. |
-| Background Focus enforcement | MISSING | No iOS background lock/Screen Time enforcement is implemented. iOS restrictions prevent assuming desktop-style window locking. |
-| Notifications / alarms | MISSING | No UserNotifications integration in this slice. |
-| Widgets / Live Activities | MISSING | Not implemented. |
-| Calendar | MISSING | Not implemented in the iOS target. |
-| Weather / timetable | MISSING | Not implemented in the iOS target. |
-| Spotify | MISSING | Not implemented in the iOS target. |
-| LED / station controls | MISSING | Not implemented in the iOS target. |
-| Morse / melody | MISSING | Not implemented in the iOS target. |
-| AI Copilot / Android web-parity extras | MISSING | Not implemented in the iOS target. |
-| Bluetooth / Bonjour device discovery | MISSING | No local-device discovery path is implemented. |
-| App Store distribution | NOT VERIFIED | No App Store submission or review has occurred. |
-
-The iOS application is therefore a functional native vertical slice, not complete cross-platform parity. The workflow and reports explicitly distinguish build evidence, backend-contract implementation, and physical-device verification.
+| App Icon & Brand Logo | IMPLEMENTED | Full-bleed opaque RGB 1024×1024 + iPhone/iPad icon set in `Assets.xcassets/AppIcon.appiconset` plus matching SwiftUI `DeskFlowBrandMark`. |
+| Production Backend Connection | IMPLEMENTED | `DeskFlowAPIClient` targets `https://df.api.thetechdude.io.vn` (`User-Agent: DeskFlow-iOS-SwiftUI/4.0.1`). |
+| Pairing & Keychain Auth | IMPLEMENTED_UNIT_TESTED | `POST /api/focus/pair`, 8-char validation, Keychain token + session metadata, 401 session wipe, 403 `insufficient_scope` notice. |
+| Standalone Focus Mode (No Hardware) | IMPLEMENTED_UNIT_TESTED | `StandaloneFocusSession` runs locally with presets (15/25/45/60m) even when unpaired or offline; syncs with server math-challenge Focus when paired. |
+| Focus Math Challenge Unlock | IMPLEMENTED_UNIT_TESTED | Uses `/api/focus/challenge` and `/api/focus/verify` without any silent bypass. |
+| Notes & Countdowns CRUD | IMPLEMENTED_UNIT_TESTED | Authoritative backend payloads including empty collections. |
+| Spotify Remote Control & AirPlay Picker | IMPLEMENTED_UNIT_TESTED | `/api/app/spotify/status`, `/playback`, `/volume` plus native `AVRoutePickerView` to stream iPhone Spotify/Apple Music audio directly to DeskFlow via AirPlay 1 (RAOP). |
+| Station Hardware Controls | IMPLEMENTED_UNIT_TESTED | LED on/off/color/brightness, Display view switcher (with `/switch-view` fallback), Clock Style Studio, Morse studio, Emergency Alarm stop. |
+| Alarms & Timetable | IMPLEMENTED | Alarms list/create/toggle/delete and Today's Timetable view. |
+| App Intents (Siri & Shortcuts) | IMPLEMENTED | `StartDeskFlowFocusIntent`, `CheckDeskFlowFocusIntent`, `ToggleDeskFlowLampIntent`, `SwitchDeskFlowViewIntent`, `DeskFlowAppShortcuts` (`AppIntents`, iOS 16+). |
+| Local Notifications | IMPLEMENTED | `UNUserNotificationCenter` Focus-completion reminders (`DeskFlowNotificationManager`). |
+| Live Activities (`ActivityKit`) | PARTIAL (APP-SIDE) | `DeskFlowFocusAttributes` and `DeskFlowLiveActivityManager` implemented with `NSSupportsLiveActivities=true`; Lock Screen / Dynamic Island rendering requires a signed Widget Extension bundle (Apple Developer provisioning). |
+| WidgetKit Home Screen Extension | ENTITLEMENT_REQUIRED | Separate Widget Extension bundle ID + App Group provisioning requires a paid Apple Developer account; intentionally omitted from the unsigned sideload IPA so Sideloadly / AltStore installs succeed cleanly. |
+| System-Level Screen Time / App Blocking | ENTITLEMENT_REQUIRED | Apple's `FamilyControls` / `ManagedSettings` requires Apple-approved `com.apple.developer.family-controls` entitlement; not claimed or faked in unsigned builds. |
+| Unsigned ARM64 IPA & Simulator CI Build | CI_VERIFIED | Built automatically via GitHub Actions (`macos-15-intel`, Xcode 26.3) and attached to GitHub Release `v4.0.1`. |
+| Physical iPhone Runtime Verification | PENDING_HARDWARE | Sideloadly install, Siri Shortcuts invocation, AirPlay audio handoff, and notification delivery require physical iPhone testing. |

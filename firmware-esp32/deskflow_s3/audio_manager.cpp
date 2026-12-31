@@ -1,14 +1,27 @@
 #include "audio_manager.h"
+#include <math.h>
+#include <string.h>
 
 namespace {
+constexpr float DESKFLOW_TWO_PI = 6.28318530717958647692f;
+constexpr float TONE_PEAK_GAIN = 0.28f;
+constexpr size_t TONE_CHUNK_SAMPLES = 128;
+constexpr unsigned long TONE_IDLE_SHUTDOWN_MS = 350UL;
 constexpr unsigned long AMP_WARMUP_MS = 20UL;
-constexpr unsigned long AMP_SHUTDOWN_MS = 15UL;
+constexpr size_t FALLBACK_RING_SAMPLES = 2048;
+constexpr size_t MAX_DMA_WRITES_PER_UPDATE = 8;
+#if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
+constexpr unsigned long STREAM_IDLE_MUTE_MS = 400UL;
+constexpr uint32_t STREAM_I2S_WRITE_TIMEOUT_MS = 25UL;
+constexpr uint32_t OUTPUT_TASK_STACK_BYTES = 4096UL;
+constexpr uint32_t OUTPUT_TASK_PRIORITY = 4;  // Above Arduino loopTask (prio 1)
+#endif
 }
 
 AudioManager::AudioManager(I2sAudioDriver& driver) : _driver(driver) {}
 
 AudioManager::~AudioManager() {
-  releaseBuffers();
+  end();
 }
 
 const char* AudioManager::powerStateName(AudioPowerState state) {
@@ -23,6 +36,41 @@ const char* AudioManager::powerStateName(AudioPowerState state) {
   }
 }
 
+const char* AudioManager::sourceName(AudioSource source) {
+  switch (source) {
+    case AudioSource::None:             return "none";
+    case AudioSource::SystemTone:       return "system_tone";
+    case AudioSource::AirPlay:          return "airplay";
+    case AudioSource::LocalStorage:     return "local_storage";
+    case AudioSource::AndroidWifiAudio: return "android_wifi_audio";
+    case AudioSource::DlnaUpnp:         return "dlna_upnp";
+    default:                            return "unknown";
+  }
+}
+
+bool AudioManager::isStreamingSource(AudioSource source) {
+  return source == AudioSource::AirPlay ||
+         source == AudioSource::LocalStorage ||
+         source == AudioSource::AndroidWifiAudio ||
+         source == AudioSource::DlnaUpnp;
+}
+
+void AudioManager::lockState() const {
+#if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
+  if (_mutex != nullptr) {
+    xSemaphoreTake(_mutex, portMAX_DELAY);
+  }
+#endif
+}
+
+void AudioManager::unlockState() const {
+#if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
+  if (_mutex != nullptr) {
+    xSemaphoreGive(_mutex);
+  }
+#endif
+}
+
 void AudioManager::allocateBuffers() {
 #if DESKFLOW_ENABLE_AUDIO
   if (_dmaBounce == nullptr) {
@@ -30,21 +78,33 @@ void AudioManager::allocateBuffers() {
         MemoryManager::allocateInternal(
             DMA_BOUNCE_SAMPLES * sizeof(int16_t), true, "audio_dma_bounce"));
   }
-  if (_psramRing == nullptr && MemoryManager::isPSRAMAvailable()) {
-    size_t ringBytes = DESKFLOW_S3_AUDIO_RING_BYTES;
-    _psramRing = static_cast<int16_t*>(
-        MemoryManager::allocatePSRAM(ringBytes, false, "audio_psram_ring"));
-    _ringCapacitySamples = (_psramRing != nullptr) ? (ringBytes / sizeof(int16_t)) : 0;
+  if (_pcmRing == nullptr) {
+    if (MemoryManager::isPSRAMAvailable()) {
+      _pcmRing = static_cast<int16_t*>(
+          MemoryManager::allocatePSRAM(DESKFLOW_S3_AUDIO_RING_BYTES, false, "audio_psram_ring"));
+      if (_pcmRing) _ringCapacitySamples = DESKFLOW_S3_AUDIO_RING_BYTES / sizeof(int16_t);
+    }
+    if (!_pcmRing) {
+      _pcmRing = static_cast<int16_t*>(MemoryManager::allocateInternal(
+          FALLBACK_RING_SAMPLES * sizeof(int16_t), false, "audio_sram_ring"));
+      if (_pcmRing) _ringCapacitySamples = FALLBACK_RING_SAMPLES;
+    }
   }
   clearRing();
 #endif
 }
 
 void AudioManager::releaseBuffers() {
+  _toneActive = false;
+  _toneStopping = false;
+  _toneFrequencyHz = 0;
+  _tonePhase = 0.0f;
+  _toneEnvelope = 0.0f;
+  _toneIdleSinceMs = 0;
   clearRing();
-  if (_psramRing != nullptr) {
-    MemoryManager::free(_psramRing);
-    _psramRing = nullptr;
+  if (_pcmRing != nullptr) {
+    MemoryManager::free(_pcmRing);
+    _pcmRing = nullptr;
   }
   _ringCapacitySamples = 0;
   if (_dmaBounce != nullptr) {
@@ -54,122 +114,479 @@ void AudioManager::releaseBuffers() {
 }
 
 void AudioManager::clearRing() {
+  _finishWhenEmpty = false;
   _ringHead = 0;
   _ringTail = 0;
   _ringCount = 0;
 }
 
-bool AudioManager::begin(const AudioFormatConfig& cfg) {
-  _format = I2sAudioDriver::sanitizeConfig(cfg);
-  _stateEnteredMs = millis();
+size_t AudioManager::ringBufferedSamples() const {
+  lockState();
+  const size_t n = _ringCount;
+  unlockState();
+  return n;
+}
 
-#if !DESKFLOW_ENABLE_AUDIO
-  _driver.begin(_format);
+bool AudioManager::begin(const AudioFormatConfig& cfg) {
+  end();
+#if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
+  if (_mutex == nullptr) {
+    _mutex = xSemaphoreCreateRecursiveMutex();
+  }
+#endif
+  _format = I2sAudioDriver::sanitizeConfig(cfg);
+  _defaultFormat = _format;
+  _activeSource = AudioSource::None;
+  _streamPaused = false;
+  _ringOverruns = 0;
+  _ringUnderruns = 0;
+  _framesWritten = 0;
+#if DESKFLOW_ENABLE_AUDIO && DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  allocateBuffers();
+  if (!_dmaBounce || !_pcmRing) {
+    enterFault();
+    releaseBuffers();
+    return false;
+  }
+  _powerState = AudioPowerState::Idle;
+  return true;
+#else
+  return false;
+#endif
+}
+
+void AudioManager::stopOutputTask() {
+#if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
+  if (_outputTask != nullptr) {
+    _outputTaskStop = true;
+    for (int i = 0; i < 60 && _outputTask != nullptr; ++i) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    if (_outputTask != nullptr) {
+      TaskHandle_t handle = _outputTask;
+      _outputTask = nullptr;
+      vTaskDelete(handle);
+    }
+    _outputTaskStop = false;
+  }
+#endif
+}
+
+void AudioManager::startOutputTaskLocked() {
+#if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
+  if (_outputTask != nullptr) return;
+  _outputTaskStop = false;
+  // Pin to Core 1 (same core as loopTask prio 1) at higher priority so I2S DMA
+  // preempts TFT SPI flushes while keeping Core 0 free for Wi-Fi / LWIP / RTP.
+  xTaskCreatePinnedToCore(&AudioManager::outputTaskEntry,
+                          "df_audio_tx",
+                          OUTPUT_TASK_STACK_BYTES,
+                          this,
+                          OUTPUT_TASK_PRIORITY,
+                          &_outputTask,
+                          1);
+#endif
+}
+
+#if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
+void AudioManager::outputTaskEntry(void* arg) {
+  auto* self = static_cast<AudioManager*>(arg);
+  if (self != nullptr) {
+    self->outputTaskLoop();
+  }
+  if (self != nullptr) {
+    self->_outputTask = nullptr;
+  }
+  vTaskDelete(nullptr);
+}
+
+void AudioManager::outputTaskLoop() {
+  unsigned long emptySinceMs = 0;
+  bool ampWarmed = false;
+  unsigned long warmupStartMs = millis();
+  uint32_t rampPos = 0;
+  const uint32_t rampTotal = (_format.sampleRate >= 8000) ? (_format.sampleRate / 4) : 4000;  // 250 ms soft-start
+
+  while (!_outputTaskStop) {
+    size_t count = 0;
+    uint8_t effVol = 0;
+    uint8_t channels = 1;
+    bool paused = false;
+
+    lockState();
+    const bool active = isStreamingSource(_activeSource) &&
+                        (_powerState == AudioPowerState::WarmingUp ||
+                         _powerState == AudioPowerState::Ready);
+    paused = _streamPaused;
+    channels = _format.channels;
+    effVol = effectiveVolumePercent();
+
+    if (active && !paused && _pcmRing != nullptr && _dmaBounce != nullptr && _ringCount >= channels) {
+      count = (_ringCount < DMA_BOUNCE_SAMPLES) ? _ringCount : DMA_BOUNCE_SAMPLES;
+      count -= (count % channels);
+      for (size_t i = 0; i < count; ++i) {
+        int32_t s = static_cast<int32_t>(_pcmRing[_ringTail]) * effVol / 100;
+        if (rampPos < rampTotal) {
+          s = static_cast<int32_t>((static_cast<int64_t>(s) * rampPos) / rampTotal);
+          ++rampPos;
+        }
+        if (s > 32767) s = 32767;
+        else if (s < -32768) s = -32768;
+        _dmaBounce[i] = static_cast<int16_t>(s);
+        _ringTail = (_ringTail + 1) % _ringCapacitySamples;
+      }
+      _ringCount -= count;
+      if (_powerState == AudioPowerState::WarmingUp) {
+        _powerState = AudioPowerState::Ready;
+      }
+    }
+    unlockState();
+
+    if (!active) {
+      rampPos = 0;
+      vTaskDelay(pdMS_TO_TICKS(10));
+      continue;
+    }
+
+    if (count > 0) {
+      emptySinceMs = 0;
+      if (!ampWarmed && _dmaBounce != nullptr) {
+        // Pre-fill 2 silent chunks and enable amp before audible ramp begins
+        if (millis() - warmupStartMs >= AMP_WARMUP_MS) {
+          _driver.setAmplifierEnabled(true);
+          ampWarmed = true;
+          rampPos = 0;
+        }
+      } else if (ampWarmed && !_driver.isAmplifierEnabled()) {
+        _driver.setAmplifierEnabled(true);
+        rampPos = 0;
+      }
+      const size_t bytes = count * sizeof(int16_t);
+      const size_t written = _driver.writeSamples(_dmaBounce, bytes, STREAM_I2S_WRITE_TIMEOUT_MS);
+      if (!_driver.isInitialized()) {
+        lockState();
+        enterFault();
+        unlockState();
+        break;
+      }
+      if (written > 0) {
+        _framesWritten += static_cast<uint32_t>(written / (sizeof(int16_t) * channels));
+      }
+    } else {
+      // Ring empty or stream paused: keep DMA filled with clean silence and mute
+      // MAX98357A after STREAM_IDLE_MUTE_MS so hardware stays dead silent.
+      const unsigned long now = millis();
+      if (emptySinceMs == 0) {
+        emptySinceMs = now;
+        if (!paused && ampWarmed) {
+          ++_ringUnderruns;
+        }
+      }
+      if (_dmaBounce != nullptr) {
+        memset(_dmaBounce, 0, DMA_BOUNCE_SAMPLES * sizeof(int16_t));
+        _driver.writeSamples(_dmaBounce, DMA_BOUNCE_SAMPLES * sizeof(int16_t), STREAM_I2S_WRITE_TIMEOUT_MS);
+      }
+      if (paused || (now - emptySinceMs >= STREAM_IDLE_MUTE_MS)) {
+        if (_driver.isAmplifierEnabled()) {
+          _driver.setAmplifierEnabled(false);
+          rampPos = 0;
+        }
+        vTaskDelay(pdMS_TO_TICKS(15));
+      } else {
+        vTaskDelay(pdMS_TO_TICKS(4));
+      }
+    }
+  }
+}
+#endif
+
+void AudioManager::end() {
+  stopOutputTask();
+  lockState();
+  _driver.ensureAmpPinSafeLow();
+  _driver.end();
+  releaseBuffers();
+  _activeSource = AudioSource::None;
+  _streamPaused = false;
   _powerState = AudioPowerState::Disabled;
+  unlockState();
+#if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
+  if (_mutex != nullptr) {
+    vSemaphoreDelete(_mutex);
+    _mutex = nullptr;
+  }
+#endif
+}
+
+void AudioManager::enterFault() {
+  _driver.end();
+  clearRing();
+  _activeSource = AudioSource::None;
+  _streamPaused = false;
+  _powerState = AudioPowerState::Fault;
+}
+
+void AudioManager::update() {
+  // Streaming sources are drained by the dedicated FreeRTOS output task on ESP32.
+#if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
+  if (isStreamingSource(_activeSource) && _outputTask != nullptr) {
+    return;
+  }
+#endif
+
+  lockState();
+  const unsigned long now = millis();
+  if (_powerState == AudioPowerState::WarmingUp && now - _stateEnteredMs >= AMP_WARMUP_MS &&
+      (_ringCount != 0 || _toneActive)) {
+    // A valid PCM write must succeed before enabling the amplifier.
+    _powerState = AudioPowerState::Ready;
+    const size_t written = (_toneActive && _ringCount == 0) ? drainToneToDma() : drainRingToDma();
+    if (_powerState == AudioPowerState::Ready && written != 0) {
+      _driver.setAmplifierEnabled(true);
+    } else if (_powerState == AudioPowerState::Ready) {
+      _powerState = AudioPowerState::WarmingUp;
+    }
+    unlockState();
+    return;
+  }
+  if (_powerState == AudioPowerState::Ready) {
+    if (_toneActive || _toneStopping) {
+      drainToneToDma();
+    } else {
+      drainRingToDma();
+    }
+    if (_powerState == AudioPowerState::Ready &&
+        ((_finishWhenEmpty && _ringCount == 0) ||
+         (!_toneActive && !_toneStopping && _toneIdleSinceMs != 0 && _ringCount == 0 &&
+          _activeSource == AudioSource::SystemTone && (now - _toneIdleSinceMs >= TONE_IDLE_SHUTDOWN_MS)))) {
+      _toneIdleSinceMs = 0;
+      _powerState = AudioPowerState::ShuttingDown;
+      _stateEnteredMs = now;
+    }
+  } else if (_powerState == AudioPowerState::ShuttingDown) {
+    // Empty DMA descriptors transmit zero. Wait a full DMA rotation before
+    // muting the amplifier and stopping the clocks.
+    const uint32_t frames = uint32_t(_format.dmaBufCount) * _format.dmaBufLen;
+    const uint32_t drainMs = (1000UL * frames + _format.sampleRate - 1) / _format.sampleRate + 1;
+    if (now - _stateEnteredMs >= drainMs) {
+      unlockState();
+      requestSpeakerEnable(false);
+      return;
+    }
+  }
+  unlockState();
+}
+
+bool AudioManager::acquireSource(AudioSource source,
+                                 uint32_t sampleRate,
+                                 uint8_t bitsPerSample,
+                                 uint8_t channels,
+                                 bool allowPreempt,
+                                 uint8_t dmaBufCount) {
+#if !DESKFLOW_ENABLE_AUDIO || !DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  (void)source;
+  (void)sampleRate;
+  (void)bitsPerSample;
+  (void)channels;
+  (void)allowPreempt;
+  (void)dmaBufCount;
   return false;
 #else
-  _driver.ensureAmpPinSafeLow();
-  allocateBuffers();
-  _powerState = AudioPowerState::Idle;
+  if (source == AudioSource::None) return false;
+  if (sampleRate < 8000 || sampleRate > 48000 || bitsPerSample != 16 ||
+      (channels != 1 && channels != 2)) {
+    return false;
+  }
+
+  // Stop any existing streaming task before reconfiguring I2S.
+  if (isStreamingSource(_activeSource) && _activeSource != source) {
+    if (!allowPreempt) return false;
+    stopOutputTask();
+  }
+
+  lockState();
+  if (!_dmaBounce || !_pcmRing) {
+    unlockState();
+    return false;
+  }
+  if (_activeSource != AudioSource::None && _activeSource != source) {
+    if (!allowPreempt) {
+      unlockState();
+      return false;
+    }
+    _driver.end();
+    clearRing();
+    _activeSource = AudioSource::None;
+    _powerState = AudioPowerState::Idle;
+  }
+
+  if (_activeSource == source && _driver.isInitialized() &&
+      _format.sampleRate == sampleRate && _format.bitsPerSample == bitsPerSample &&
+      _format.channels == channels) {
+    _streamPaused = false;
+    unlockState();
+    return true;
+  }
+
+  if (_driver.isInitialized()) {
+    _driver.end();
+  }
+
+  AudioFormatConfig req = _format;
+  req.sampleRate = sampleRate;
+  req.bitsPerSample = bitsPerSample;
+  req.channels = channels;
+  req.dmaBufCount = dmaBufCount;
+  _format = I2sAudioDriver::sanitizeConfig(req);
+
+  if (!_driver.begin(_format)) {
+    enterFault();
+    unlockState();
+    return false;
+  }
+
+  clearRing();
+  _activeSource = source;
+  _streamPaused = false;
+  _ringOverruns = 0;
+  _ringUnderruns = 0;
+  _framesWritten = 0;
+  _powerState = AudioPowerState::WarmingUp;
+  _stateEnteredMs = millis();
+
+  if (isStreamingSource(source)) {
+    startOutputTaskLocked();
+  }
+  unlockState();
   return true;
 #endif
 }
 
-void AudioManager::end() {
-  _driver.ensureAmpPinSafeLow();
-  _driver.end();
-  releaseBuffers();
-  _powerState = DESKFLOW_ENABLE_AUDIO ? AudioPowerState::Idle : AudioPowerState::Disabled;
-  _stateEnteredMs = millis();
-}
+void AudioManager::releaseSource(AudioSource source) {
+  if (source == AudioSource::None) return;
+  lockState();
+  if (_activeSource != source) {
+    unlockState();
+    return;
+  }
+  unlockState();
 
-void AudioManager::update() {
-#if !DESKFLOW_ENABLE_AUDIO
-  return;
-#else
-  unsigned long now = millis();
-  if (_powerState == AudioPowerState::WarmingUp) {
-    _driver.writeSilenceFrames(64);
-    if ((now - _stateEnteredMs) >= AMP_WARMUP_MS) {
-      _driver.setAmplifierEnabled(true);
-      _powerState = AudioPowerState::Ready;
-      _stateEnteredMs = now;
-    }
-  } else if (_powerState == AudioPowerState::Ready) {
-    drainRingToDma();
-  } else if (_powerState == AudioPowerState::ShuttingDown) {
-    _driver.writeSilenceFrames(32);
-    if ((now - _stateEnteredMs) >= AMP_SHUTDOWN_MS) {
-      _driver.end();
+  if (isStreamingSource(source)) {
+    stopOutputTask();
+  }
+
+  lockState();
+  if (_activeSource == source) {
+    _driver.end();
+    clearRing();
+    _activeSource = AudioSource::None;
+    _streamPaused = false;
+    _format = _defaultFormat;
+    if (_powerState != AudioPowerState::Fault && _dmaBounce && _pcmRing) {
       _powerState = AudioPowerState::Idle;
-      _stateEnteredMs = now;
     }
   }
-#endif
+  unlockState();
+}
+
+void AudioManager::flushStream(AudioSource source) {
+  lockState();
+  if (_activeSource == source) {
+    clearRing();
+  }
+  unlockState();
+}
+
+void AudioManager::setStreamPaused(AudioSource source, bool paused) {
+  lockState();
+  if (_activeSource == source) {
+    _streamPaused = paused;
+    if (paused) {
+      clearRing();
+      _driver.setAmplifierEnabled(false);
+    }
+  }
+  unlockState();
 }
 
 bool AudioManager::requestSpeakerEnable(bool enable) {
 #if !DESKFLOW_ENABLE_AUDIO || !DESKFLOW_ENABLE_EXTERNAL_SPEAKER
   (void)enable;
-  _driver.setAmplifierEnabled(false);
-  _powerState = AudioPowerState::Disabled;
   return false;
 #else
-  if (enable) {
-    if (_powerState == AudioPowerState::Ready || _powerState == AudioPowerState::WarmingUp) {
-      return true;
-    }
-    if (!_driver.begin(_format)) {
-      _powerState = AudioPowerState::Fault;
-      _stateEnteredMs = millis();
+  lockState();
+  if (!enable) {
+    if (isStreamingSource(_activeSource)) {
+      // Do not tear down an active AirPlay/streaming session from SystemTone stop.
+      unlockState();
       return false;
     }
-    allocateBuffers();
-    _driver.writeSilenceFrames(_format.dmaBufLen);
-    _powerState = AudioPowerState::WarmingUp;
-    _stateEnteredMs = millis();
+    _driver.end();
+    clearRing();
+    _activeSource = AudioSource::None;
+    if (_powerState != AudioPowerState::Fault && _dmaBounce && _pcmRing) {
+      _powerState = AudioPowerState::Idle;
+    }
+    unlockState();
     return true;
   }
-
-  clearRing();
-  _driver.writeSilenceFrames(64);
-  _driver.setAmplifierEnabled(false);
-  if (_driver.isInitialized()) {
-    _powerState = AudioPowerState::ShuttingDown;
-    _stateEnteredMs = millis();
-  } else {
-    _powerState = AudioPowerState::Idle;
+  // Do not steal I2S from an active streaming source (e.g., AirPlay).
+  if (_activeSource != AudioSource::None && _activeSource != AudioSource::SystemTone) {
+    unlockState();
+    return false;
   }
+  if (_powerState == AudioPowerState::Ready || _powerState == AudioPowerState::WarmingUp) {
+    unlockState();
+    return true;
+  }
+  if (!_dmaBounce || !_pcmRing || _powerState == AudioPowerState::ShuttingDown) {
+    unlockState();
+    return false;
+  }
+  if (!_driver.begin(_format)) {
+    enterFault();
+    unlockState();
+    return false;
+  }
+  clearRing();
+  _activeSource = AudioSource::SystemTone;
+  _powerState = AudioPowerState::WarmingUp;
+  _stateEnteredMs = millis();
+  unlockState();
   return true;
 #endif
 }
 
-bool AudioManager::setFormat(uint32_t sampleRate, uint8_t bitsPerSample, uint8_t channels) {
-  AudioFormatConfig requested = _format;
-  requested.sampleRate = sampleRate;
-  requested.bitsPerSample = bitsPerSample;
-  requested.channels = channels;
-  _format = I2sAudioDriver::sanitizeConfig(requested);
-
-#if !DESKFLOW_ENABLE_AUDIO
-  return false;
-#else
-  if (_driver.isInitialized()) {
-    bool wasAmpOn = _driver.isAmplifierEnabled();
-    _driver.setAmplifierEnabled(false);
-    if (!_driver.reconfigure(_format)) {
-      _powerState = AudioPowerState::Fault;
-      return false;
-    }
-    _format = _driver.config();
-    clearRing();
-    if (wasAmpOn) {
-      _driver.writeSilenceFrames(_format.dmaBufLen);
-      _powerState = AudioPowerState::WarmingUp;
-      _stateEnteredMs = millis();
-    }
+bool AudioManager::finishPlayback() {
+  lockState();
+  if (_powerState != AudioPowerState::Ready && _powerState != AudioPowerState::WarmingUp) {
+    unlockState();
+    return false;
   }
+  _finishWhenEmpty = true;
+  unlockState();
   return true;
+}
+
+bool AudioManager::setFormat(uint32_t sampleRate, uint8_t bitsPerSample, uint8_t channels) {
+#if DESKFLOW_ENABLE_AUDIO
+  lockState();
+  if (_driver.isInitialized() || sampleRate < 8000 || sampleRate > 48000 ||
+      bitsPerSample != 16 || (channels != 1 && channels != 2)) {
+    unlockState();
+    return false;
+  }
+  _format.sampleRate = sampleRate;
+  _format.bitsPerSample = bitsPerSample;
+  _format.channels = channels;
+  clearRing();
+  unlockState();
+  return true;
+#else
+  (void)sampleRate;
+  (void)bitsPerSample;
+  (void)channels;
+  return false;
 #endif
 }
 
@@ -177,94 +594,235 @@ void AudioManager::setVolumePercent(uint8_t volumePct) {
   _volumePct = (volumePct > 100) ? 100 : volumePct;
 }
 
-size_t AudioManager::submitPcm16(const int16_t* samples, size_t sampleCount) {
-#if !DESKFLOW_ENABLE_AUDIO
-  (void)samples;
-  (void)sampleCount;
+void AudioManager::setSafeVolumeCapPercent(uint8_t maxPct) {
+  _safeVolumeCapPct = (maxPct > 100) ? 100 : maxPct;
+}
+
+void AudioManager::setMuted(bool muted) {
+  lockState();
+  _muted = muted;
+  if (_muted && _driver.isAmplifierEnabled()) {
+    _driver.setAmplifierEnabled(false);
+  }
+  unlockState();
+}
+
+uint8_t AudioManager::effectiveVolumePercent() const {
+  if (_muted) return 0;
+  return (_volumePct > _safeVolumeCapPct) ? _safeVolumeCapPct : _volumePct;
+}
+
+bool AudioManager::startTone(uint16_t frequencyHz, bool preemptStreaming) {
+#if !DESKFLOW_ENABLE_AUDIO || !DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  (void)frequencyHz;
+  (void)preemptStreaming;
+  return false;
+#else
+  if (frequencyHz == 0) {
+    stopTone();
+    return true;
+  }
+  if (isStreamingSource(_activeSource)) {
+    if (!preemptStreaming) return false;
+    if (!acquireSource(AudioSource::SystemTone, _defaultFormat.sampleRate, 16, 1, /*allowPreempt=*/true)) {
+      return false;
+    }
+  } else if (_activeSource != AudioSource::SystemTone ||
+             (_powerState != AudioPowerState::Ready && _powerState != AudioPowerState::WarmingUp)) {
+    if (_powerState == AudioPowerState::ShuttingDown) {
+      requestSpeakerEnable(false);
+    }
+    if (!requestSpeakerEnable(true)) return false;
+  }
+  lockState();
+  _toneFrequencyHz = frequencyHz;
+  if (!_toneActive) {
+    _tonePhase = 0.0f;
+    _toneEnvelope = 0.0f;
+  }
+  _toneActive = true;
+  _toneStopping = false;
+  _toneIdleSinceMs = 0;
+  _finishWhenEmpty = false;
+  unlockState();
+  return true;
+#endif
+}
+
+void AudioManager::stopTone() {
+  lockState();
+  if (_toneActive) {
+    _toneStopping = true;
+  } else {
+    _toneStopping = false;
+    _toneFrequencyHz = 0;
+    _toneEnvelope = 0.0f;
+  }
+  unlockState();
+}
+
+size_t AudioManager::drainToneToDma() {
+#if !DESKFLOW_ENABLE_AUDIO || !DESKFLOW_ENABLE_EXTERNAL_SPEAKER
   return 0;
 #else
-  if (_powerState != AudioPowerState::Ready || samples == nullptr || sampleCount == 0) {
+  if ((!_toneActive && !_toneStopping) || !isReady() || _format.bitsPerSample != 16 || _format.channels != 1) {
     return 0;
   }
-  if (_format.bitsPerSample != 16) {
-    return 0;
-  }
+  int16_t samples[TONE_CHUNK_SAMPLES];
+  const float sr = (_format.sampleRate >= 8000) ? static_cast<float>(_format.sampleRate) : 22050.0f;
+  const float phaseStep = DESKFLOW_TWO_PI * static_cast<float>(_toneFrequencyHz) / sr;
+  const float rampStep = 1.0f / (sr * 0.004f);  // 4 ms linear ramp eliminates start/stop clicks
+  const float peak = 32767.0f * TONE_PEAK_GAIN;
 
-  int16_t stackChunk[128];
-  int16_t* bounce = (_dmaBounce != nullptr) ? _dmaBounce : stackChunk;
-  size_t bounceCap = (_dmaBounce != nullptr) ? DMA_BOUNCE_SAMPLES : 128U;
-
-  int32_t scale = static_cast<int32_t>(_volumePct);
-  size_t totalWritten = 0;
-  size_t offset = 0;
-
-  while (offset < sampleCount) {
-    size_t chunkCount = sampleCount - offset;
-    if (chunkCount > bounceCap) chunkCount = bounceCap;
-    for (size_t i = 0; i < chunkCount; ++i) {
-      int32_t v = static_cast<int32_t>(samples[offset + i]);
-      bounce[i] = (_volumePct >= 100) ? static_cast<int16_t>(v) : static_cast<int16_t>((v * scale) / 100);
+  for (size_t i = 0; i < TONE_CHUNK_SAMPLES; ++i) {
+    if (_toneStopping) {
+      _toneEnvelope -= rampStep;
+      if (_toneEnvelope <= 0.0f) {
+        _toneEnvelope = 0.0f;
+        _toneActive = false;
+        _toneStopping = false;
+        _toneFrequencyHz = 0;
+        _toneIdleSinceMs = millis();
+      }
+    } else if (_toneActive && _toneEnvelope < 1.0f) {
+      _toneEnvelope += rampStep;
+      if (_toneEnvelope > 1.0f) _toneEnvelope = 1.0f;
     }
-    size_t chunkBytes = chunkCount * sizeof(int16_t);
-    size_t written = _driver.writeSamples(bounce, chunkBytes, 0);
-    totalWritten += written;
-    if (written < chunkBytes) break;
-    offset += chunkCount;
+    if (_toneEnvelope > 0.0f && _toneFrequencyHz > 0) {
+      samples[i] = static_cast<int16_t>(sinf(_tonePhase) * peak * _toneEnvelope);
+      _tonePhase += phaseStep;
+      if (_tonePhase >= DESKFLOW_TWO_PI) _tonePhase -= DESKFLOW_TWO_PI;
+    } else {
+      samples[i] = 0;
+    }
   }
-  return totalWritten;
+  return submitPcm16(samples, TONE_CHUNK_SAMPLES);
 #endif
+}
+
+size_t AudioManager::submitPcm16(const int16_t* samples, size_t sampleCount) {
+  if (!isReady() || !_dmaBounce || !samples || sampleCount == 0 || _format.bitsPerSample != 16 ||
+      sampleCount % _format.channels != 0) return 0;
+
+  const uint8_t effVol = effectiveVolumePercent();
+  const size_t count = sampleCount < DMA_BOUNCE_SAMPLES ? sampleCount : DMA_BOUNCE_SAMPLES;
+  for (size_t i = 0; i < count; ++i) {
+    _dmaBounce[i] = static_cast<int16_t>((int32_t(samples[i]) * effVol) / 100);
+  }
+  const size_t bytes = count * sizeof(int16_t);
+  const size_t written = _driver.writeSamples(_dmaBounce, bytes);
+  if (!_driver.isInitialized() || written > bytes || written % (sizeof(int16_t) * _format.channels) != 0) {
+    enterFault();
+    return 0;
+  }
+  _framesWritten += static_cast<uint32_t>(written / (sizeof(int16_t) * _format.channels));
+  return written;
 }
 
 size_t AudioManager::enqueueRingPcm16(const int16_t* samples, size_t sampleCount) {
-#if !DESKFLOW_ENABLE_AUDIO
-  (void)samples;
-  (void)sampleCount;
-  return 0;
-#else
-  if (_psramRing == nullptr || _ringCapacitySamples == 0 || samples == nullptr || sampleCount == 0) {
+  lockState();
+  if ((_powerState != AudioPowerState::WarmingUp && !isReady()) || _finishWhenEmpty ||
+      !_pcmRing || !samples || _format.bitsPerSample != 16 || sampleCount % _format.channels != 0) {
+    unlockState();
     return 0;
   }
-  size_t space = _ringCapacitySamples - _ringCount;
-  size_t toCopy = (sampleCount < space) ? sampleCount : space;
-  for (size_t i = 0; i < toCopy; ++i) {
-    _psramRing[_ringHead] = samples[i];
-    _ringHead = (_ringHead + 1U) % _ringCapacitySamples;
+
+  const size_t space = _ringCapacitySamples - _ringCount;
+  size_t count = sampleCount < space ? sampleCount : space;
+  count -= count % _format.channels;
+  if (count < sampleCount) {
+    ++_ringOverruns;
   }
-  _ringCount += toCopy;
-  return toCopy;
-#endif
+  for (size_t i = 0; i < count; ++i) {
+    _pcmRing[_ringHead] = samples[i];
+    _ringHead = (_ringHead + 1) % _ringCapacitySamples;
+  }
+  _ringCount += count;
+  unlockState();
+  return count;
+}
+
+size_t AudioManager::enqueueStereoDownmixPcm16(AudioSource source,
+                                               const int16_t* stereoSamples,
+                                               size_t stereoFrameCount) {
+  if (stereoSamples == nullptr || stereoFrameCount == 0) return 0;
+  lockState();
+  if (_activeSource != source ||
+      (_powerState != AudioPowerState::WarmingUp && _powerState != AudioPowerState::Ready) ||
+      !_pcmRing || _format.bitsPerSample != 16) {
+    unlockState();
+    return 0;
+  }
+
+  const size_t space = _ringCapacitySamples - _ringCount;
+  if (_format.channels == 1) {
+    const size_t frames = (stereoFrameCount < space) ? stereoFrameCount : space;
+    if (frames < stereoFrameCount) {
+      ++_ringOverruns;
+    }
+    for (size_t i = 0; i < frames; ++i) {
+      const int32_t left = stereoSamples[i * 2];
+      const int32_t right = stereoSamples[i * 2 + 1];
+      _pcmRing[_ringHead] = static_cast<int16_t>((left + right) >> 1);
+      _ringHead = (_ringHead + 1) % _ringCapacitySamples;
+    }
+    _ringCount += frames;
+    unlockState();
+    return frames;
+  } else {
+    const size_t maxFrames = space / 2;
+    const size_t frames = (stereoFrameCount < maxFrames) ? stereoFrameCount : maxFrames;
+    if (frames < stereoFrameCount) {
+      ++_ringOverruns;
+    }
+    for (size_t i = 0; i < frames * 2; ++i) {
+      _pcmRing[_ringHead] = stereoSamples[i];
+      _ringHead = (_ringHead + 1) % _ringCapacitySamples;
+    }
+    _ringCount += frames * 2;
+    unlockState();
+    return frames;
+  }
 }
 
 size_t AudioManager::drainRingToDma() {
-#if !DESKFLOW_ENABLE_AUDIO
-  return 0;
+  size_t total = 0;
+  alignas(4) int16_t chunk[DMA_BOUNCE_SAMPLES];
+  for (size_t n = 0; n < MAX_DMA_WRITES_PER_UPDATE && _ringCount != 0; ++n) {
+    const size_t count = _ringCount < DMA_BOUNCE_SAMPLES ? _ringCount : DMA_BOUNCE_SAMPLES;
+    for (size_t i = 0; i < count; ++i) chunk[i] = _pcmRing[(_ringTail + i) % _ringCapacitySamples];
+    const size_t written = submitPcm16(chunk, count);
+    if (!isReady()) break;
+    const size_t consumed = written / sizeof(int16_t);
+    _ringTail = (_ringTail + consumed) % _ringCapacitySamples;
+    _ringCount -= consumed;
+    total += written;
+    if (consumed < count) break;
+  }
+  return total;
+}
+
+AudioDiagnostics AudioManager::diagnostics() const {
+  AudioDiagnostics d;
+  lockState();
+  d.activeSource = _activeSource;
+  d.powerState = _powerState;
+  d.sampleRate = _format.sampleRate;
+  d.channels = _format.channels;
+  d.volumePct = _volumePct;
+  d.safeVolumeCapPct = _safeVolumeCapPct;
+  d.ringBufferedSamples = _ringCount;
+  d.ringCapacitySamples = _ringCapacitySamples;
+  d.ringOverruns = _ringOverruns;
+  d.ringUnderruns = _ringUnderruns;
+  d.dmaUnderruns = _driver.dmaUnderrunCount();
+  d.framesWritten = _framesWritten;
+  d.speakerEnabled = _driver.isAmplifierEnabled();
+#if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
+  d.outputTaskRunning = (_outputTask != nullptr);
 #else
-  if (_powerState != AudioPowerState::Ready || _psramRing == nullptr || _ringCount == 0 || _format.bitsPerSample != 16) {
-    return 0;
-  }
-
-  int16_t stackChunk[128];
-  int16_t* bounce = (_dmaBounce != nullptr) ? _dmaBounce : stackChunk;
-  size_t bounceCap = (_dmaBounce != nullptr) ? DMA_BOUNCE_SAMPLES : 128U;
-
-  int32_t scale = static_cast<int32_t>(_volumePct);
-  size_t totalBytes = 0;
-
-  while (_ringCount > 0) {
-    size_t count = (_ringCount < bounceCap) ? _ringCount : bounceCap;
-    for (size_t i = 0; i < count; ++i) {
-      size_t idx = (_ringTail + i) % _ringCapacitySamples;
-      int32_t v = static_cast<int32_t>(_psramRing[idx]);
-      bounce[i] = (_volumePct >= 100) ? static_cast<int16_t>(v) : static_cast<int16_t>((v * scale) / 100);
-    }
-    size_t reqBytes = count * sizeof(int16_t);
-    size_t written = _driver.writeSamples(bounce, reqBytes, 0);
-    size_t samplesConsumed = written / sizeof(int16_t);
-    _ringTail = (_ringTail + samplesConsumed) % _ringCapacitySamples;
-    _ringCount -= samplesConsumed;
-    totalBytes += written;
-    if (written < reqBytes) break;
-  }
-  return totalBytes;
+  d.outputTaskRunning = false;
 #endif
+  unlockState();
+  return d;
 }

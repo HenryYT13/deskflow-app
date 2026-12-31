@@ -3,6 +3,7 @@
 #define DESKFLOW_MELODY_H
 #include <Arduino.h>
 #include "s3_hardware_config.h"
+#include "audio_output.h"
 
 #ifndef BUZZER_PIN
 #define BUZZER_PIN 32
@@ -108,7 +109,7 @@ static int melodyParse(const uint8_t* d, size_t len) {
 }
 
 static void melodyStop() {
-  if (melodyPlaying || melodyToneOn) noTone(BUZZER_PIN);
+  if (melodyPlaying || melodyToneOn) deskflowAudioStopTone();
   melodyPlaying = false;
   melodyToneOn = false;
 }
@@ -145,7 +146,7 @@ static bool melodyUpdate(bool buzzerOn) {
     }
 
     if (elapsed >= gateMs && melodyToneOn) {
-      noTone(BUZZER_PIN);
+      deskflowAudioStopTone();
       melodyToneOn = false;
     }
 
@@ -157,8 +158,8 @@ static bool melodyUpdate(bool buzzerOn) {
   if (melodyIdx >= melodyCount) { melodyStop(); return false; }
   MelodyNote n = melodyNotes[melodyIdx++];
   melodyStepStart = now ? now : 1;
-  if (n.freq && buzzerOn) { tone(BUZZER_PIN, n.freq); melodyToneOn = true; }
-  else { noTone(BUZZER_PIN); melodyToneOn = false; }
+  if (n.freq && buzzerOn) { deskflowAudioTone(n.freq); melodyToneOn = true; }
+  else { deskflowAudioStopTone(); melodyToneOn = false; }
   return true;
 }
 

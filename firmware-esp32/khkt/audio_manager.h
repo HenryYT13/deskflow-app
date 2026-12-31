@@ -35,6 +35,13 @@ class AudioManager {
 
   void setVolumePercent(uint8_t volumePct);
   uint8_t volumePercent() const { return _volumePct; }
+  void setMuted(bool muted);
+  bool isMuted() const { return _muted; }
+
+  // Non-blocking synthesized tone support for unified audio output on MAX98357A
+  bool startTone(uint16_t frequencyHz);
+  void stopTone();
+  bool isToneActive() const { return _toneActive; }
 
   // Non-blocking PCM sample submission (returns bytes accepted by DMA).
   size_t submitPcm16(const int16_t* samples, size_t sampleCount);
@@ -46,11 +53,20 @@ class AudioManager {
   static const char* powerStateName(AudioPowerState state);
 
  private:
+  size_t drainToneToDma();
+
   I2sAudioDriver& _driver;
   AudioFormatConfig _format;
   AudioPowerState _powerState = AudioPowerState::Disabled;
   unsigned long _stateEnteredMs = 0;
   uint8_t _volumePct = 70;
+  bool _muted = false;
+  bool _toneActive = false;
+  bool _toneStopping = false;
+  uint16_t _toneFrequencyHz = 0;
+  float _tonePhase = 0.0f;
+  float _toneEnvelope = 0.0f;
+  unsigned long _toneIdleSinceMs = 0;
 };
 
 #endif  // DESKFLOW_AUDIO_MANAGER_H

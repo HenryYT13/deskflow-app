@@ -177,3 +177,204 @@ struct CountdownsEnvelope: Codable {
 
     var allCountdowns: [DeskFlowCountdown] { countdowns ?? data ?? [] }
 }
+
+public struct SpotifyStatus: Codable, Equatable, Sendable {
+    public let isPlaying: Bool?
+    public let track: String?
+    public let artist: String?
+    public let album: String?
+    public let progressPct: Int?
+    public let volume: Int?
+    public let deviceName: String?
+    public let coverUrl: String?
+    public let lyricCurr: String?
+    public let lyricNext: String?
+
+    public init(
+        isPlaying: Bool? = nil,
+        track: String? = nil,
+        artist: String? = nil,
+        album: String? = nil,
+        progressPct: Int? = nil,
+        volume: Int? = nil,
+        deviceName: String? = nil,
+        coverUrl: String? = nil,
+        lyricCurr: String? = nil,
+        lyricNext: String? = nil
+    ) {
+        self.isPlaying = isPlaying
+        self.track = track
+        self.artist = artist
+        self.album = album
+        self.progressPct = progressPct
+        self.volume = volume
+        self.deviceName = deviceName
+        self.coverUrl = coverUrl
+        self.lyricCurr = lyricCurr
+        self.lyricNext = lyricNext
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case isPlaying = "is_playing"
+        case track, artist, album, volume
+        case progressPct = "progress_pct"
+        case deviceName = "device_name"
+        case coverUrl = "cover_url"
+        case lyricCurr = "lyric_curr"
+        case lyricNext = "lyric_next"
+    }
+}
+
+public struct DeskFlowAlarm: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let time: String
+    public let label: String?
+    public let enabled: Bool?
+    public let mathChallenge: Bool?
+
+    public init(id: String, time: String, label: String? = nil, enabled: Bool? = true, mathChallenge: Bool? = false) {
+        self.id = id
+        self.time = time
+        self.label = label
+        self.enabled = enabled
+        self.mathChallenge = mathChallenge
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, time, label, enabled
+        case mathChallenge = "math_challenge"
+    }
+}
+
+struct AlarmsEnvelope: Codable {
+    let alarms: [DeskFlowAlarm]?
+    let data: [DeskFlowAlarm]?
+    var allAlarms: [DeskFlowAlarm] { alarms ?? data ?? [] }
+}
+
+public struct TimetableDay: Codable, Equatable, Sendable {
+    public let dayName: String?
+    public let morning: String?
+    public let afternoon: String?
+    public let uniform: String?
+
+    enum CodingKeys: String, CodingKey {
+        case dayName = "day_name"
+        case morning, afternoon, uniform
+    }
+}
+
+public struct TimetableResponse: Codable, Equatable, Sendable {
+    public let today: TimetableDay?
+    public let tomorrow: TimetableDay?
+    public let liveLabel: String?
+    public let liveSubject: String?
+
+    enum CodingKeys: String, CodingKey {
+        case today, tomorrow
+        case liveLabel = "live_label"
+        case liveSubject = "live_subject"
+    }
+}
+
+public struct PairedDevice: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let deviceName: String?
+    public let platform: String?
+    public let scopes: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case id = "device_id"
+        case deviceName = "device_name"
+        case platform, scopes
+    }
+}
+
+struct DevicesEnvelope: Codable {
+    let devices: [PairedDevice]?
+    let data: [PairedDevice]?
+    var allDevices: [PairedDevice] { devices ?? data ?? [] }
+}
+
+public struct StationSettings: Codable, Equatable, Sendable {
+    public var darkmodeMode: String?
+    public var darkmodeStart: String?
+    public var darkmodeEnd: String?
+    public var ledBrightness: Int?
+    public var buzzerEnabled: Bool?
+    public var clockStyle: String?
+
+    public init(
+        darkmodeMode: String? = nil,
+        darkmodeStart: String? = nil,
+        darkmodeEnd: String? = nil,
+        ledBrightness: Int? = nil,
+        buzzerEnabled: Bool? = nil,
+        clockStyle: String? = nil
+    ) {
+        self.darkmodeMode = darkmodeMode
+        self.darkmodeStart = darkmodeStart
+        self.darkmodeEnd = darkmodeEnd
+        self.ledBrightness = ledBrightness
+        self.buzzerEnabled = buzzerEnabled
+        self.clockStyle = clockStyle
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case darkmodeMode = "darkmode_mode"
+        case darkmodeStart = "darkmode_start"
+        case darkmodeEnd = "darkmode_end"
+        case ledBrightness = "led_brightness"
+        case buzzerEnabled = "buzzer_enabled"
+        case clockStyle = "clock_style"
+    }
+}
+
+struct SettingsEnvelope: Codable {
+    let settings: StationSettings?
+    let data: StationSettings?
+    var resolved: StationSettings { settings ?? data ?? StationSettings() }
+}
+
+/// Hardware-independent local Focus session state so iOS Focus sessions
+/// work smoothly even when the physical ESP32 station or backend is offline.
+public struct StandaloneFocusSession: Equatable, Sendable {
+    public var isActive: Bool
+    public var totalSeconds: Int
+    public var remainingSeconds: Int
+    public var reason: String
+    public var startedAt: Date?
+
+    public init(isActive: Bool = false, totalSeconds: Int = 0, remainingSeconds: Int = 0, reason: String = "Deep Work", startedAt: Date? = nil) {
+        self.isActive = isActive
+        self.totalSeconds = totalSeconds
+        self.remainingSeconds = remainingSeconds
+        self.reason = reason
+        self.startedAt = startedAt
+    }
+
+    public mutating func start(durationMinutes: Int, reason: String = "Deep Work", now: Date = Date()) {
+        let clamped = max(1, min(durationMinutes, 300))
+        self.isActive = true
+        self.totalSeconds = clamped * 60
+        self.remainingSeconds = clamped * 60
+        self.reason = reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Deep Work" : reason
+        self.startedAt = now
+    }
+
+    public mutating func tick() {
+        guard isActive else { return }
+        if remainingSeconds > 1 {
+            remainingSeconds -= 1
+        } else {
+            remainingSeconds = 0
+            isActive = false
+        }
+    }
+
+    public mutating func stop() {
+        isActive = false
+        remainingSeconds = 0
+        startedAt = nil
+    }
+}

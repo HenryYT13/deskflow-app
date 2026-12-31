@@ -112,6 +112,55 @@ final class DeskFlowIOSCoreTests: XCTestCase {
         XCTAssertFalse(client.isPaired)
         XCTAssertNil(client.deviceId)
     }
+
+    @MainActor
+    func testSpotifyAndDisplayViewFallbackContracts() async throws {
+        var paths: [String] = []
+        PairingURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            paths.append(path)
+            if path == "/api/app/spotify/status" {
+                return (200, Data(#"{"is_playing":true,"track":"As It Was","artist":"Harry Styles","progress_pct":42,"volume":80}"#.utf8))
+            }
+            if path == "/api/app/control/display/view" {
+                return (404, Data(#"{"error":"not_found"}"#.utf8))
+            }
+            return (200, Data(#"{"success":true}"#.utf8))
+        }
+        defer { PairingURLProtocol.handler = nil }
+
+        let client = DeskFlowAPIClient(
+            baseURL: URL(string: "https://example.test")!,
+            session: makeTestSession(PairingURLProtocol.self),
+            tokenStore: InMemoryTokenStore(token: "tok-ok"),
+            metadataStore: InMemorySessionMetadataStore(metadata: SessionMetadata(deviceId: "d1"))
+        )
+
+        let sp = try await client.fetchSpotifyStatus()
+        XCTAssertEqual(sp.track, "As It Was")
+        XCTAssertEqual(sp.isPlaying, true)
+
+        try await client.spotifyPlayback(command: "next")
+        try await client.switchDisplayView("vinyl")
+        try await client.setClockStyle("digital_neon")
+
+        XCTAssertTrue(paths.contains("/api/app/control/display/view"))
+        XCTAssertTrue(paths.contains("/api/app/control/display/switch-view"))
+        XCTAssertTrue(paths.contains("/api/app/control/clock-style"))
+    }
+
+    func testStandaloneFocusSessionRunsWithoutHardware() {
+        var session = StandaloneFocusSession()
+        session.start(durationMinutes: 1, reason: "Exam Prep")
+        XCTAssertTrue(session.isActive)
+        XCTAssertEqual(session.remainingSeconds, 60)
+        for _ in 0..<59 { session.tick() }
+        XCTAssertTrue(session.isActive)
+        XCTAssertEqual(session.remainingSeconds, 1)
+        session.tick()
+        XCTAssertFalse(session.isActive)
+        XCTAssertEqual(session.remainingSeconds, 0)
+    }
 }
 
 private func requestBodyData(_ request: URLRequest) -> Data? {

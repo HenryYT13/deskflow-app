@@ -7,6 +7,7 @@
 #define DESKFLOW_ALARM_TUNE_H
 
 #include <Arduino.h>
+#include "audio_output.h"
 
 #ifndef BUZZER_PIN
 #define BUZZER_PIN 32

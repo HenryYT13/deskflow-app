@@ -136,7 +136,7 @@ void sendClockStyleRequest() {
   addLog("CLOCK_REQ", "Yeu cau cau hinh dong ho moi nhat: " + out);
 }
 
-void handleClockConfigPayload(DynamicJsonDocument& doc) {
+void handleClockConfigPayload(const JsonDocument& doc) {
   int newVer = doc["config_version"] | clockCfg.configVersion;
   String reqStyle = doc["style"] | clockCfg.style;
   String errReason = "";

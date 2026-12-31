@@ -28,19 +28,19 @@
 #endif
 
 // --- Feature Flags ---
-// Peripherals that require external breakout wiring remain disabled (0) by default
-// so a stock ESP32-S3 N16R8 DevKit compiles and boots cleanly.
+// MicroSD remains opt-in. Speaker-enabled builds use GPIO18 to keep the
+// external MAX98357A muted until a notification starts.
 // PSRAM framebuffer & scalable memory tracking are enabled by default on S3.
 #ifndef DESKFLOW_ENABLE_SDCARD
 #define DESKFLOW_ENABLE_SDCARD 0
 #endif
 
 #ifndef DESKFLOW_ENABLE_AUDIO
-#define DESKFLOW_ENABLE_AUDIO 0
+#define DESKFLOW_ENABLE_AUDIO 1
 #endif
 
 #ifndef DESKFLOW_ENABLE_EXTERNAL_SPEAKER
-#define DESKFLOW_ENABLE_EXTERNAL_SPEAKER 0
+#define DESKFLOW_ENABLE_EXTERNAL_SPEAKER DESKFLOW_ENABLE_AUDIO
 #endif
 
 #ifndef DESKFLOW_ENABLE_PSRAM_FRAMEBUFFER
@@ -51,8 +51,74 @@
 #define DESKFLOW_ENABLE_MEM_TRACKING 1
 #endif
 
+// Native AirPlay 1 (RAOP) Wi-Fi Audio Receiver (ESP32-S3 + PSRAM + MAX98357A I2S)
+#ifndef DESKFLOW_ENABLE_AIRPLAY
+#if DESKFLOW_ENABLE_AUDIO && DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+#define DESKFLOW_ENABLE_AIRPLAY 1
+#else
+#define DESKFLOW_ENABLE_AIRPLAY 0
+#endif
+#endif
+
 #if DESKFLOW_ENABLE_EXTERNAL_SPEAKER && !DESKFLOW_ENABLE_AUDIO
 #error "DESKFLOW_ENABLE_EXTERNAL_SPEAKER=1 requires DESKFLOW_ENABLE_AUDIO=1"
+#endif
+
+#if DESKFLOW_ENABLE_AIRPLAY && (!DESKFLOW_ENABLE_AUDIO || !DESKFLOW_ENABLE_EXTERNAL_SPEAKER)
+#error "DESKFLOW_ENABLE_AIRPLAY=1 requires DESKFLOW_ENABLE_AUDIO=1 and DESKFLOW_ENABLE_EXTERNAL_SPEAKER=1"
+#endif
+
+#ifndef DESKFLOW_AIRPLAY_DEVICE_NAME
+#define DESKFLOW_AIRPLAY_DEVICE_NAME "DeskFlow"
+#endif
+
+#ifndef DESKFLOW_AIRPLAY_RTSP_PORT
+#define DESKFLOW_AIRPLAY_RTSP_PORT 5000
+#endif
+
+#ifndef DESKFLOW_AIRPLAY_SAMPLE_RATE
+#define DESKFLOW_AIRPLAY_SAMPLE_RATE 44100UL
+#endif
+
+// Power-supply safety: temporarily limited USB rail -> cap AirPlay linear gain
+// at 25% (~6.25% max Class-D power, ~8x lower peak current than 70%) and start low.
+#ifndef DESKFLOW_AIRPLAY_MAX_VOLUME_PCT
+#define DESKFLOW_AIRPLAY_MAX_VOLUME_PCT 25
+#endif
+
+#ifndef DESKFLOW_AIRPLAY_DEFAULT_VOLUME_PCT
+#define DESKFLOW_AIRPLAY_DEFAULT_VOLUME_PCT 12
+#endif
+
+// Temporarily cap NeoPixel brightness (%) while AirPlay audio is actively playing
+// on a limited USB supply to prevent simultaneous LED + Class-D brownout resets.
+#ifndef DESKFLOW_AIRPLAY_LED_MAX_BRIGHTNESS
+#define DESKFLOW_AIRPLAY_LED_MAX_BRIGHTNESS 15
+#endif
+
+#ifndef DESKFLOW_AIRPLAY_JITTER_BUF_BYTES
+// 256 KiB PSRAM jitter ring (~180 ALAC frames = ~1.44 s @ 44.1 kHz stereo)
+#define DESKFLOW_AIRPLAY_JITTER_BUF_BYTES (256UL * 1024UL)
+#endif
+
+#ifndef DESKFLOW_AIRPLAY_DMA_BUF_COUNT
+// 12 x 512 x 2 B = 12 KiB Internal SRAM DMA (~139 ms headroom @ 44.1 kHz mono)
+#define DESKFLOW_AIRPLAY_DMA_BUF_COUNT 12
+#endif
+
+// Diagnostic overrides: keep the same GPIO wiring when comparing configurations.
+#ifndef DESKFLOW_AUDIO_I2S_PORT
+#define DESKFLOW_AUDIO_I2S_PORT 0
+#endif
+#if DESKFLOW_AUDIO_I2S_PORT != 0 && DESKFLOW_AUDIO_I2S_PORT != 1
+#error "DESKFLOW_AUDIO_I2S_PORT must be 0 or 1"
+#endif
+#ifndef DESKFLOW_TFT_SPI_HZ
+#if DESKFLOW_ENABLE_SDCARD
+#define DESKFLOW_TFT_SPI_HZ 40000000UL
+#else
+#define DESKFLOW_TFT_SPI_HZ 80000000UL
+#endif
 #endif
 
 // --- Display: ST7789 240x320 SPI on Native FSPI (SPI2) IOMUX Pins ---
@@ -82,16 +148,12 @@
 #define PIN_BATTERY 1  // ADC1_CH0 (GPIO1-GPIO10 are Wi-Fi-safe ADC1 channels)
 #endif
 
-// --- User Controls: Mechanical Tactile Buttons (DevKit) vs TTP223 Touch Panel (Custom PCB) ---
+// --- User Controls: TTP223 Capacitive Touch Panel (Default on ESP32-S3) vs Mechanical Tactile Buttons ---
 // GPIO4/5/6 are preserved cleanly across both hardware targets.
-// Set DESKFLOW_TOUCH_PANEL_TTP223 to 1 for the DeskFlow Custom PCB + TTP223 touch board
-// (momentary Active-HIGH output, AHLB=0, TOG=0, 100k external pull-down on Main PCB).
+// Default DESKFLOW_TOUCH_PANEL_TTP223=1 for 3x TTP223 Active-HIGH modules (LOW idle, HIGH touched).
+// Override with -DDESKFLOW_TOUCH_PANEL_TTP223=0 for mechanical Active-LOW tactile buttons.
 #ifndef DESKFLOW_TOUCH_PANEL_TTP223
-#if DESKFLOW_CUSTOM_PCB_REV2_1
 #define DESKFLOW_TOUCH_PANEL_TTP223 1
-#else
-#define DESKFLOW_TOUCH_PANEL_TTP223 0
-#endif
 #endif
 
 #ifndef BTN_PLAY

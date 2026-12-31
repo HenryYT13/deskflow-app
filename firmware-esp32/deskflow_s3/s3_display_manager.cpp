@@ -99,6 +99,31 @@ void S3PsramCanvas::fillScreen(uint16_t color) {
   }
 }
 
+void S3PsramCanvas::drawRGBBitmapFast(int16_t x, int16_t y, const uint16_t* bitmap, int16_t w, int16_t h) {
+  if (_buffer == nullptr || bitmap == nullptr || w <= 0 || h <= 0) return;
+  if (rotation != 0) {
+    drawRGBBitmap(x, y, const_cast<uint16_t*>(bitmap), w, h);
+    return;
+  }
+  int32_t x0 = x;
+  int32_t y0 = y;
+  int32_t srcX = 0;
+  int32_t srcY = 0;
+  int32_t copyW = w;
+  int32_t copyH = h;
+  if (x0 < 0) { srcX = -x0; copyW += x0; x0 = 0; }
+  if (y0 < 0) { srcY = -y0; copyH += y0; y0 = 0; }
+  if (x0 + copyW > WIDTH_PX) copyW = WIDTH_PX - x0;
+  if (y0 + copyH > HEIGHT_PX) copyH = HEIGHT_PX - y0;
+  if (copyW <= 0 || copyH <= 0) return;
+
+  for (int32_t r = 0; r < copyH; ++r) {
+    uint16_t* dst = &_buffer[static_cast<size_t>(y0 + r) * WIDTH_PX + x0];
+    const uint16_t* src = &bitmap[static_cast<size_t>(srcY + r) * w + srcX];
+    ::memcpy(dst, src, static_cast<size_t>(copyW) * sizeof(uint16_t));
+  }
+}
+
 // ---------------- S3DisplayManager ----------------
 
 S3DisplayManager::~S3DisplayManager() {
@@ -277,6 +302,18 @@ bool S3DisplayManager::present(bool forceFull) {
   _stats.lastDirtyRows = dirtyRows;
   _stats.lastDirtyPixels = dirtyPixels;
   _stats.lastFlushMs = static_cast<uint32_t>(millis() - startMs);
+#if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
+  static unsigned long lastReportMs = 0;
+  if (millis() - lastReportMs >= 30000UL) {
+    lastReportMs = millis();
+    Serial.printf("[DISP] flushes=%lu skipped=%lu rows=%lu pixels=%lu last_ms=%lu\n",
+                  static_cast<unsigned long>(_stats.totalFlushes),
+                  static_cast<unsigned long>(_stats.skippedCleanFlushes),
+                  static_cast<unsigned long>(_stats.lastDirtyRows),
+                  static_cast<unsigned long>(_stats.lastDirtyPixels),
+                  static_cast<unsigned long>(_stats.lastFlushMs));
+  }
+#endif
   return true;
 }
 

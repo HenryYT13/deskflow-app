@@ -36,8 +36,7 @@ bool alarmTuneIsPlaying() { return playing; }
 
 void alarmTuneStop() {
   if (toneActive) {
-    noTone(BUZZER_PIN);
-    digitalWrite(BUZZER_PIN, HIGH);
+    deskflowAudioStopTone();
   }
   playing = false;
   toneActive = false;
@@ -67,8 +66,7 @@ bool alarmTuneUpdate(bool audible) {
 
   // The tone of the previous note just finished: play its short silence tail.
   if (toneActive) {
-    noTone(BUZZER_PIN);
-    digitalWrite(BUZZER_PIN, HIGH);
+    deskflowAudioStopTone();
     toneActive = false;
     stepStart = now ? now : 1;
     stepMs = (uint16_t)((lastNoteMs * 12UL) / 100UL);
@@ -91,7 +89,7 @@ bool alarmTuneUpdate(bool audible) {
   // Gate time: 88% tone so repeated pitches stay articulated.
   stepMs = (uint16_t)((lastNoteMs * 88UL) / 100UL);
   if (stepMs < 20) stepMs = 20;
-  tone(BUZZER_PIN, n.freq);
+  deskflowAudioTonePreempt(n.freq);
   toneActive = true;
   return true;
 }

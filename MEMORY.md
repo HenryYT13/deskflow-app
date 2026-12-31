@@ -2,7 +2,7 @@
 
 > **Canonical Version:** `4.0.1` (from [`VERSION`](VERSION))
 > **Repository:** `HenryYT13/deskflow-app`  
-> **Scope:** Cross-platform client applications (Android, Windows, Linux, macOS) + ESP32 Station firmware. The backend REST/MQTT server and browser extension referenced by clients are **not** in this repository.
+> **Scope:** Cross-platform client applications (Android, iOS, Windows, Linux, macOS) + ESP32-S3 / ESP32 Classic Station firmware. The backend REST/MQTTS server lives in `HenryYT13/deskflow-backend`.
 
 ---
 
@@ -53,11 +53,11 @@ flowchart LR
 
     subgraph External["External Infrastructure (Not in Repo)"]
         API["DeskFlow Backend REST API\nhttps://df.api.thetechdude.io.vn"]
-        MQTT["MQTT Broker\n10th012013.duckdns.org:1883"]
+        MQTT["Authenticated MQTTS Broker\nmqtt.thetechdude.io.vn:8883 (TLS)"]
     end
 
-    subgraph Hardware["ESP32 Station (firmware-esp32/khkt)"]
-        ESP["ESP32-WROOM-32\nST7789 240x320 + 24x WS2812B\n+ Buzzer + 3 Buttons + Battery ADC"]
+    subgraph Hardware["ESP32 Station (deskflow_s3 & khkt)"]
+        ESP["ESP32-S3 N16R8 / ESP32 Classic\nST7789 240x320 + 24x WS2812B\n+ MAX98357A I2S / Buzzer + 3x TTP223 + SD"]
         PORTAL["Local HTTP Portal\nhttp://192.168.4.1 / LAN IP"]
     end
 
@@ -66,8 +66,8 @@ flowchart LR
     LIN -->|HTTPS JSON (1s telemetry poll)| API
     MAC -->|HTTPS JSON (1s telemetry poll)| API
 
-    API <-->|Pub/Sub JSON| MQTT
-    MQTT <-->|Plain TCP 1883| ESP
+    API <-->|Loopback Auth 1883| MQTT
+    MQTT <-->|Authenticated TLS 8883| ESP
     ESP -->|HTTPS setInsecure: pair-code, ota, screenshot| API
     PORTAL <-->|Local Wi-Fi / SoftAP| ESP
 ```
@@ -172,10 +172,10 @@ only once the backend confirms it. The backend owns the QR proxy and SePay webho
 | **Android-only Extras** | `GET /api/app/control/notifications`, `POST /api/app/ai/chat`, `/control/boot-logo`, `/game/mode`, `/ota/*`, `/backup`, `/restore`, `/github/sync`, `/screenshot/capture`, `/timetable/upload-excel`, `GET /api/public/status` | Yes | Android | Web-parity features implemented in Android `DeskFlowWebParityExtras.kt` / `FocusApiService.kt` |
 | **ESP32 Direct HTTPS** | `GET /api/app/station/pair-code`, `POST /api/app/station/ota-trigger`, `GET /api/app/control/ota/firmware.bin`, `POST /api/app/station/screenshot?w=240&h=320` | No | ESP32 | Unauthenticated HTTPS with `WiFiClientSecure.setInsecure()` |
 
-### MQTT Contract (Verified in `khkt.ino`)
-- **Broker:** Default `10th012013.duckdns.org:1883` (no TLS, no auth; user-configurable via local web portal).
-- **ESP32 Subscribes:** `deskflow/display`, `deskflow/telemetry`, `deskflow/laptop_stats`, `deskflow/schedule`, `deskflow/alarm`, `deskflow/solve`, `deskflow/weather`, `deskflow/quote`, `deskflow/clock_style`, `deskflow/focus/status`. *(Note: `khkt.ino` does **not** subscribe to `deskflow/command` despite `mqtt-contracts.json`.)*
-- **ESP32 Publishes:** `deskflow/status_update`, `deskflow/button_action`, `deskflow/hardware_settings_ack`, `deskflow/hardware_settings_request`, `deskflow/clock_style_ack`, `deskflow/clock_style_request`, `deskflow/pair_request`, `deskflow/device_watchdog`, `deskflow/system/restart`.
+### MQTT Contract (Verified in `deskflow_s3.ino` & `khkt.ino`)
+- **Broker:** Authenticated TLS `mqtt.thetechdude.io.vn:8883` using ESP-IDF built-in CA certificate bundle (`DeskFlowStationTls::configureMqttTls()`, no `setInsecure()`); automatic NVS migration away from legacy `10th012013.duckdns.org:1883`.
+- **ESP32 Subscribes:** `deskflow/display` (including `spotify_update`, `spotify_cover`, `spotify_volume`, `sd_audio_play`, `sd_audio_stop`, `audio_mute`), `deskflow/telemetry`, `deskflow/laptop_stats`, `deskflow/schedule`, `deskflow/alarm`, `deskflow/solve`, `deskflow/weather`, `deskflow/quote`, `deskflow/clock_style`, `deskflow/focus/status`, `deskflow/hardware`, `deskflow/spotify/ack`.
+- **ESP32 Publishes:** `deskflow/status_update`, `deskflow/button_action`, `deskflow/hardware_settings_ack`, `deskflow/hardware_settings_request`, `deskflow/clock_style_ack`, `deskflow/clock_style_request`, `deskflow/pair_request`, `deskflow/device_watchdog`, `deskflow/system/restart`, `deskflow/screenshot`.
 
 ---
 
@@ -215,9 +215,9 @@ only once the backend confirms it. The backend owns the QR proxy and SePay webho
     - MicroSD SPI (shared VSPI): `CS=5`, `SCK=18`, `MOSI=23`, `MISO=13` (reassigned from `19` due to `TFT_DC`). See [`docs/hardware/sdcard.md`](docs/hardware/sdcard.md).
     - I2S Audio (MAX98357A mono Class-D): `BCLK=33` (reassigned from `26` due to `BTN_PREV`), `LRCLK=25`, `DOUT=22`, `AMP_EN=17` (reassigned from `21` due to `TFT_CS`). See [`docs/hardware/audio.md`](docs/hardware/audio.md) & [`docs/hardware/gpio_map.md`](docs/hardware/gpio_map.md).
 - **Power & Boot:** Disables brownout detector (`WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0)`) to avoid voltage-dip resets; Wi-Fi sleep disabled (`WiFi.setSleep(false)`), TX power `17dBm`.
-- **Connectivity:** Simultaneous `WIFI_AP_STA` — open SoftAP `"DeskFlow-Station"` (`192.168.4.1`) + multi-network STA auto-connect by strongest RSSI (stored in NVS `wifi_array`).
-- **Display Views:** 18 views in `VIEW_MENU_ITEMS` (long `PREV` opens View Selector; long `PLAY` cycles a subset of 11 views; long `NEXT` opens 13-item Hardware Settings menu).
-- **ESP32-S3 & Custom Dual-PCB Hardware (`firmware-esp32/deskflow_s3/`, `hardware/`):** `ESP32-S3-WROOM-1-N16R8` (`IO35/36/37` reserved for Octal PSRAM, `IO19/20` native USB, `GPIO42` Touch INT, `GPIO38` on expansion header only). Custom Main Controller PCB (`108.0 × 86.0 mm`, `BQ24072` + `TPS63020` + `TPS61088` + `2S VEC3R0335QG` supercap hold-up / `TPS2116` mux + dual `TPS2553` + full `.wrl`/`.step` 3D models) pairs over locking 5-pin JST GH `SM05B-GHS-TB` (`J_TOUCH` <-> `JT1`) with `deskflow-touch-panel` (`84.0 × 33.0 mm`, `3× TTP223-BA6` Active-HIGH `GPIO4/5/6` supported via `DESKFLOW_TOUCH_PANEL_TTP223 = 1`).
+- **Connectivity:** Password-protected SoftAP `"DeskFlow"` (`192.168.4.1`) starts on disconnection or manual request + multi-network STA auto-connect by strongest RSSI (stored in NVS `wifi_array`).
+- **Display Views:** 18 views in `VIEW_MENU_ITEMS` (long `PREV` opens View Selector; long `PLAY` cycles a subset of 11 views; long `NEXT` opens Hardware Settings menu including `"Pin ảo"` virtual battery override).
+- **ESP32-S3 Unified Audio, AirPlay & MicroSD (`firmware-esp32/deskflow_s3/`):** `ESP32-S3-WROOM-1-N16R8` (`IO35/36/37` reserved for Octal PSRAM, `IO19/20` native USB, MAX98357A `BCLK=21`, `LRCLK=40`, `DIN=41`, `AMP_EN=18`, `I2S0`, TTP223 `GPIO4/5/6`). Unified `AudioManager` + `audio_output.h` routes UI feedback, Morse, MIDI, alarms (stream preemption), startup chime, AirPlay 1 (RAOP/ALAC/DMAP/DACP), and MicroSD RIFF/WAV (`SdAudioPlayer`) with 4 ms anti-click ramps; `DESKFLOW_ENABLE_EXTERNAL_SPEAKER=0` retains legacy piezo buzzer fallback on both S3 and Classic.
 
 ---
 

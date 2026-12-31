@@ -92,7 +92,7 @@ bool luckyDirty = true;
 inline const char* arcadeGameTitle(int idx) {
   static const char* VI[ARCADE_GAME_COUNT] = {
     "Dino Runner", "Flappy Bird", "Rắn Săn Mồi", "2048 Mini", "Xếp Gạch (Tetris)",
-    "Bắn Ruồi (Invaders)", "Ping Pong AI", "Đo Phản Xạ (ms)", "Vòng Quay May Mắn", "Cookie Clicker (#133)"
+    "Bắn Ruồi (Invaders)", "Ping Pong AI", "Đo Phản Xạ (ms)", "Vòng Quay May Mắn", "Cookie Clicker"
   };
   static const char* EN[ARCADE_GAME_COUNT] = {
     "Dino Runner", "Flappy Bird", "Snake", "2048 Mini", "Tetris Mini",
@@ -796,7 +796,7 @@ inline void handleArcadeButtons(int curPlay, int curNext, int curPrev, bool& exi
       cookies += clickPower;
       if (buzzerEnabled) triggerBuzz(12, false);
       tft->fillScreen(COL_BG);
-      printCenteredText("COOKIE CLICKER (#133)", 16, 1, COL_AMBER, COL_BG);
+      printCenteredText("COOKIE CLICKER", 16, 1, COL_AMBER, COL_BG);
       tft->fillCircle(120, 140, 48, 0xCA60);
       tft->drawCircle(120, 140, 48, COL_AMBER);
       tft->fillCircle(104, 126, 5, 0x4100);
