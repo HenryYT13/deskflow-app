@@ -266,6 +266,7 @@ final class DeskFlowIOSCoreTests: XCTestCase {
         XCTAssertEqual(stats.completedAmountVnd, 150000)
     }
 
+    @MainActor
     func testAudioPlaybackAndStationOnlineDecoding() async throws {
         PairingURLProtocol.handler = { request in
             let path = request.url?.path ?? ""
@@ -314,7 +315,7 @@ final class DeskFlowIOSCoreTests: XCTestCase {
 
         defer { PairingURLProtocol.handler = nil }
         let tokenStore = InMemoryTokenStore()
-        try tokenStore.save(token: "test-token")
+        try tokenStore.save("test-token")
         let client = DeskFlowAPIClient(
             baseURL: URL(string: "https://df.api.thetechdude.io.vn")!,
             session: makeTestSession(PairingURLProtocol.self),
