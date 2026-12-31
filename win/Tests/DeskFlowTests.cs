@@ -297,7 +297,7 @@ public class DeskFlowTests
 
         var (ok, msg) = await client.SwitchDisplayViewAsync("clock");
         Assert.True(ok, msg);
-        Assert.Equal("/api/app/control/display/switch-view", capturedPath);
+        Assert.Equal("/api/app/control/display/view", capturedPath);
         Assert.Contains("\"view\":\"clock\"", capturedBody);
         Assert.False(hasAuthHeader);
     }
