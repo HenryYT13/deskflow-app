@@ -8,3 +8,5 @@ __pycache__/
 ios-app/DeskFlowIOSCore/.build/
 win/Tests/bin/
 win/Tests/obj/
+
+macos/.build/
