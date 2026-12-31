@@ -2,6 +2,7 @@
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <DeskFlowOtaEsp32.h>
+#include <DeskFlowOtaTrustStore.h>
 #include <DeskFlowStationTls.h>
 #include <WebServer.h>
 #include <PubSubClient.h>
@@ -12,7 +13,7 @@
 #include <mbedtls/base64.h>
 #include <esp_ota_ops.h>
 
-#define DESKFLOW_FW_VERSION "4.0.1"
+#define DESKFLOW_FW_VERSION "4.0.2"
 
 // Centralized ESP32-S3 GPIO, memory & expansion flags
 #include "s3_hardware_config.h"
@@ -2767,12 +2768,36 @@ void drawWakeupCheckView(bool viewChanged) {
 }
 
 void performOtaUpdate(const String& url, const String& ver) {
-  // OTA requires a provisioned trust store and authenticated station transport.
+  // Never trust MQTT-supplied URLs or versions; verify ECDSA P-256 signed manifest
+  // from fixed HTTPS origin against the provisioned device trust store.
   (void)url;
   (void)ver;
-  addLog("OTA", "Blocked: firmware verification unavailable");
+  const char* variant = (DESKFLOW_ENABLE_EXTERNAL_SPEAKER || DESKFLOW_ENABLE_AIRPLAY)
+                            ? "esp32s3-speaker-airplay"
+                            : "esp32s3-standard";
   if (mqtt.connected()) {
-    mqtt.publish("deskflow/status_update", "{\"action\":\"ota_progress\",\"status\":\"failed:verification_unavailable\"}");
+    mqtt.publish("deskflow/status_update", "{\"action\":\"ota_progress\",\"status\":\"verifying_manifest\"}");
+  }
+  const char* statusCode = "failed:verification_unavailable";
+  const deskflow::ota::Result res = deskflow::ota::executeSignedHttpsOta(
+      deskflow::ota::Target::s3,
+      variant,
+      DESKFLOW_FW_VERSION,
+      deskflow::ota::kDeskFlowOtaBaselineSecurityVersion,
+      statusCode);
+  addLog("OTA", String("Signed OTA result: ") + statusCode);
+  if (mqtt.connected()) {
+    String payload = String("{\"action\":\"ota_progress\",\"status\":\"") + statusCode + "\"}";
+    mqtt.publish("deskflow/status_update", payload.c_str());
+  }
+  if (res == deskflow::ota::Result::ok) {
+    if (mqtt.connected()) {
+      mqtt.publish("deskflow/status_update", "{\"action\":\"ota_progress\",\"status\":\"rebooting\"}");
+      mqtt.loop();
+    }
+    delay(250);
+    ESP.restart();
+    return;
   }
   otaErrorUntil = millis() + 5000UL;
   lastMenuSignature = "";
@@ -4273,7 +4298,7 @@ void publishDeviceStatus() {
   float v = readBatteryVoltage();
   int pct = calculateBatteryPct(v);
 
-  DynamicJsonDocument doc(512);
+  DynamicJsonDocument doc(768);
   doc["battery_pct"] = pct;  // Real ADC battery telemetry (never faked)
   doc["voltage"] = serialized(String(v, 2));
   doc["virtual_battery"] = virtualBatteryEnabled;
@@ -4291,6 +4316,9 @@ void publishDeviceStatus() {
   doc["fw_variant"] = (DESKFLOW_ENABLE_EXTERNAL_SPEAKER || DESKFLOW_ENABLE_AIRPLAY)
                           ? "esp32s3-speaker-airplay"
                           : "esp32s3-standard";
+  doc["ota_trust_store_provisioned"] = true;
+  doc["ota_key_id"] = deskflow::ota::kDeskFlowOtaRootKeyIdV1;
+  doc["ota_security_version"] = deskflow::ota::kDeskFlowOtaBaselineSecurityVersion;
   const esp_partition_t* runningPart = esp_ota_get_running_partition();
   if (runningPart != nullptr) {
     doc["ota_slot_bytes"] = (uint32_t)runningPart->size;
@@ -6416,6 +6444,10 @@ void loop() {
   static bool bootChecked = false;
   if (!bootChecked) {
     bootChecked = true;
+    deskflow::ota::Version runningVer{};
+    if (deskflow::ota::parseVersion(DESKFLOW_FW_VERSION, runningVer)) {
+      deskflow::ota::NvsVersionState::seedIfMissing({runningVer, deskflow::ota::kDeskFlowOtaBaselineSecurityVersion});
+    }
     if (!deskflow::ota::confirmBoot(hwTft != nullptr)) {
       addLog("OTA", "Boot confirmation failed");
     }

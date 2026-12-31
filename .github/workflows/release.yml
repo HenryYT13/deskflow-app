@@ -288,6 +288,8 @@ jobs:
       - uses: arduino/setup-arduino-cli@v2
       - name: Run firmware host unit and contract tests
         run: |
+          bash firmware-esp32/tests/test_secure_ota.sh
+          python3 firmware-esp32/tests/test_partition_compatibility.py
           bash firmware-esp32/tests/test_s3_speaker.sh
           bash firmware-esp32/tests/test_s3_airplay.sh
           node firmware-esp32/tests/test_network_recovery.js
@@ -352,6 +354,47 @@ jobs:
           EOF
           (cd artifacts/fw-classic && zip -r "../release-fw/DeskFlow-${VERSION}-esp32-classic-flash-pkg.zip" *.bin FLASH_INSTRUCTIONS.md)
 
+          ls -lh artifacts/release-fw/
+      - name: Sign ECDSA P-256 OTA manifests for all firmware variants
+        env:
+          DESKFLOW_OTA_SIGNING_KEY_PEM: ${{ secrets.DESKFLOW_OTA_SIGNING_KEY_PEM }}
+          DESKFLOW_OTA_KEY_ID: ${{ secrets.DESKFLOW_OTA_KEY_ID }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ -z "$VERSION" ] || [ "$VERSION" = "$GITHUB_REF_NAME" ]; then
+            VERSION="$(cat VERSION)"
+          fi
+          SEC_VER="$(python3 -c 'import re, pathlib; m=re.search(r"kDeskFlowOtaBaselineSecurityVersion\s*=\s*(\d+)", pathlib.Path("firmware-esp32/libraries/DeskFlowOta/src/DeskFlowOtaTrustStore.h").read_text()); print(m.group(1))')"
+          if [ -z "${DESKFLOW_OTA_SIGNING_KEY_PEM:-}" ] || [ -z "${DESKFLOW_OTA_KEY_ID:-}" ]; then
+            echo "ERROR: DESKFLOW_OTA_SIGNING_KEY_PEM and DESKFLOW_OTA_KEY_ID secrets must be configured for signed OTA releases." >&2
+            exit 1
+          fi
+          python3 firmware-esp32/scripts/sign_ota.py \
+            --image "artifacts/release-fw/DeskFlow-${VERSION}-esp32s3-speaker-airplay.bin" \
+            --target esp32-s3 \
+            --version "$VERSION" \
+            --security-version "$SEC_VER" \
+            --private-key-env DESKFLOW_OTA_SIGNING_KEY_PEM \
+            --key-id "$DESKFLOW_OTA_KEY_ID" \
+            --output "artifacts/release-fw/DeskFlow-${VERSION}-esp32s3-speaker-airplay.manifest" \
+            --export-pubkey-der "artifacts/release-fw/DeskFlow-${VERSION}-ota-trust-root.pub.der"
+          python3 firmware-esp32/scripts/sign_ota.py \
+            --image "artifacts/release-fw/DeskFlow-${VERSION}-esp32s3-standard.bin" \
+            --target esp32-s3 \
+            --version "$VERSION" \
+            --security-version "$SEC_VER" \
+            --private-key-env DESKFLOW_OTA_SIGNING_KEY_PEM \
+            --key-id "$DESKFLOW_OTA_KEY_ID" \
+            --output "artifacts/release-fw/DeskFlow-${VERSION}-esp32s3-standard.manifest"
+          python3 firmware-esp32/scripts/sign_ota.py \
+            --image "artifacts/release-fw/DeskFlow-${VERSION}-esp32-classic.bin" \
+            --target esp32-classic \
+            --version "$VERSION" \
+            --security-version "$SEC_VER" \
+            --private-key-env DESKFLOW_OTA_SIGNING_KEY_PEM \
+            --key-id "$DESKFLOW_OTA_KEY_ID" \
+            --output "artifacts/release-fw/DeskFlow-${VERSION}-esp32-classic.manifest"
           ls -lh artifacts/release-fw/
       - name: Upload ESP32 Firmware packages to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')

@@ -720,7 +720,7 @@ private struct SettingsTab: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("DeskFlow iOS v4.0.1") {
+                Section("DeskFlow iOS v4.0.2") {
                     HStack(spacing: 12) {
                         DeskFlowBrandMark(size: 42)
                         VStack(alignment: .leading) {

@@ -1,6 +1,15 @@
 # DeskFlow signed station firmware
 
-Production OTA is blocked on both targets. The sketches keep reporting `failed:verification_unavailable` for menu and legacy MQTT requests. The signed-manifest verifier, streaming installer and ESP32 flash adapters are available for a future authenticated station transport. Android displays the USB update path.
+Signed ECDSA P-256 OTA verification is provisioned on both ESP32 Classic and ESP32-S3 targets starting in DeskFlow v4.0.2. Neither target accepts unsigned MQTT URLs or bypasses verification. When a signed manifest is missing, expired, mismatched, or fails cryptographic verification, the station reports a deterministic `failed:<reason>` status and does not activate or reboot.
+
+## Provisioned Trust Store (v4.0.2)
+
+- Header: `firmware-esp32/libraries/DeskFlowOta/src/DeskFlowOtaTrustStore.h`
+- Algorithm: ECDSA NIST P-256 (`prime256v1`) with SHA-256 over `DeskFlow OTA 1` ASCII manifests
+- Root Key ID (SHA-256 of 91-byte DER SPKI): `ead333f444e465a87beb43dc930d4e0c24354e77459a91216078605849726f7d`
+- Baseline security counter (`v4.0.2`): `2`
+- Private signing key: Never committed to Git. Stored exclusively in GitHub Actions Secrets (`DESKFLOW_OTA_SIGNING_KEY_PEM`) and offline backup; `sign_ota.py` also supports AWS KMS (`--key-arn`).
+- Fixed HTTPS origin: `https://df.api.thetechdude.io.vn/api/app/control/ota/manifest` and `/firmware.bin` using `WiFiClientSecure::useBuiltinCACertBundle()`, `HTTPC_DISABLE_FOLLOW_REDIRECTS`, and NTP wall-clock validation.
 
 ## Manifest v1
 

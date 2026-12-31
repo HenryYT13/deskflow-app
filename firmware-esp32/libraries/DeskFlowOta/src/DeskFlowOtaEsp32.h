@@ -31,7 +31,25 @@ class NvsVersionState final : public VersionState {
  public:
   bool load(Floor& floor) override;
   bool commit(const Floor& floor) override;
+
+  // Seeds the NVS floor record ONLY when the key does not yet exist
+  // (ESP_ERR_NVS_NOT_FOUND). Never overwrites existing or corrupt records.
+  static bool seedIfMissing(const Floor& baseline);
 };
+
+// Maps an OTA Result to a deterministic status code for MQTT / UI telemetry.
+const char* resultStatusCode(Result result);
+
+// Fetches a signed DeskFlow OTA 1 manifest and firmware image exclusively from
+// the fixed DeskFlow HTTPS origin (using the built-in CA bundle and disabling
+// redirects), verifies the ECDSA P-256 signature against DeskFlowOtaTrustStore,
+// enforces anti-rollback floor & partition bounds, and streams into the inactive
+// OTA slot via deskflow::ota::install(). Never bypasses verification.
+Result executeSignedHttpsOta(Target target,
+                             const char* variant,
+                             const char* runningVersionStr,
+                             uint32_t baselineSecurityVersion,
+                             const char*& outStatus);
 
 // Called once after the first full station loop. The Arduino early-boot hook
 // below this API defers confirmation to that point on rollback-enabled builds.

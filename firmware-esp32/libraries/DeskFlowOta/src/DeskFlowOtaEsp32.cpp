@@ -1,10 +1,16 @@
 #include "DeskFlowOtaEsp32.h"
+#include "DeskFlowOtaTrustStore.h"
 
+#include <Arduino.h>
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
 #include <array>
 #include <cstring>
+#include <ctime>
 #include <esp_rom_crc.h>
 #include <nvs.h>
 #include <sdkconfig.h>
+#include <string>
 
 #ifdef CONFIG_APP_ROLLBACK_ENABLE
 extern "C" bool verifyRollbackLater() { return true; }
@@ -16,6 +22,7 @@ namespace {
 constexpr char stateNamespace[] = "deskflow-ota";
 constexpr char stateKey[] = "floor";
 constexpr char recordMagic[] = "DFO1";
+constexpr char fixedOtaOrigin[] = "https://df.api.thetechdude.io.vn";
 using Record = std::array<uint8_t, 18>;
 
 void store(uint8_t* dest, uint32_t value, size_t count) {
@@ -38,6 +45,144 @@ Record encode(const Floor& floor) {
   store(record.data() + 14, esp_rom_crc32_le(0, record.data(), 14), 4);
   return record;
 }
+
+bool isValidVariantToken(const char* variant) {
+  if (!variant || !variant[0]) return false;
+  for (size_t i = 0; variant[i] != '\0'; ++i) {
+    const char c = variant[i];
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
+    if (!ok || i >= 40) return false;
+  }
+  return true;
+}
+
+#if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
+class FixedOriginHttpsDownload final : public Download {
+ public:
+  explicit FixedOriginHttpsDownload(const char* variant) {
+    url = String(fixedOtaOrigin) + "/api/app/control/ota/firmware.bin?variant=" + String(variant);
+  }
+  ~FixedOriginHttpsDownload() override { close(); }
+
+  bool open(uint32_t expectedBytes) override {
+    close();
+    expected = expectedBytes;
+    received = 0;
+    client.useBuiltinCACertBundle();
+    client.setHandshakeTimeout(10);
+    client.setTimeout(15);
+    http.setConnectTimeout(8000);
+    http.setTimeout(15000);
+    http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+    if (!http.begin(client, url)) return false;
+    http.addHeader("Accept-Encoding", "identity");
+    const int code = http.GET();
+    if (code != 200) {
+      close();
+      return false;
+    }
+    const int contentLen = http.getSize();
+    if (contentLen <= 0 || static_cast<uint32_t>(contentLen) != expected) {
+      close();
+      return false;
+    }
+    stream = http.getStreamPtr();
+    if (!stream) {
+      close();
+      return false;
+    }
+    opened = true;
+    return true;
+  }
+
+  int read(uint8_t* data, size_t capacity) override {
+    if (!opened || !stream) return -1;
+    if (received >= expected) {
+      // Confirm no trailing unexpected bytes exist beyond declared Content-Length.
+      return stream->available() > 0 ? -1 : 0;
+    }
+    const unsigned long deadline = millis() + 15000UL;
+    while (stream->available() == 0) {
+      if (!http.connected() || millis() >= deadline) return -1;
+      delay(2);
+    }
+    const size_t avail = static_cast<size_t>(stream->available());
+    const size_t toRead = avail < capacity ? avail : capacity;
+    const int n = stream->readBytes(data, toRead);
+    if (n <= 0) return -1;
+    received += static_cast<uint32_t>(n);
+    return n;
+  }
+
+ private:
+  void close() {
+    if (opened) {
+      http.end();
+      opened = false;
+      stream = nullptr;
+    }
+  }
+
+  String url;
+  WiFiClientSecure client;
+  HTTPClient http;
+  NetworkClient* stream = nullptr;
+  uint32_t expected = 0;
+  uint32_t received = 0;
+  bool opened = false;
+};
+
+bool fetchSignedManifest(const char* variant, std::string& outManifest) {
+  outManifest.clear();
+  WiFiClientSecure client;
+  client.useBuiltinCACertBundle();
+  client.setHandshakeTimeout(8);
+  client.setTimeout(10);
+  HTTPClient http;
+  http.setConnectTimeout(8000);
+  http.setTimeout(10000);
+  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  const String url = String(fixedOtaOrigin) + "/api/app/control/ota/manifest?variant=" + String(variant);
+  if (!http.begin(client, url)) return false;
+  http.addHeader("Accept", "text/plain");
+  http.addHeader("Accept-Encoding", "identity");
+  const int code = http.GET();
+  if (code != 200) {
+    http.end();
+    return false;
+  }
+  const int len = http.getSize();
+  if (len <= 0 || static_cast<size_t>(len) > manifestLimit) {
+    http.end();
+    return false;
+  }
+  NetworkClient* stream = http.getStreamPtr();
+  if (!stream) {
+    http.end();
+    return false;
+  }
+  outManifest.resize(static_cast<size_t>(len));
+  size_t got = 0;
+  const unsigned long deadline = millis() + 8000UL;
+  while (got < static_cast<size_t>(len)) {
+    if (stream->available() > 0) {
+      const int n = stream->readBytes(reinterpret_cast<uint8_t*>(&outManifest[got]),
+                                      static_cast<size_t>(len) - got);
+      if (n <= 0) break;
+      got += static_cast<size_t>(n);
+    } else {
+      if (!http.connected() || millis() >= deadline) break;
+      delay(2);
+    }
+  }
+  http.end();
+  if (got != static_cast<size_t>(len)) {
+    outManifest.clear();
+    return false;
+  }
+  return true;
+}
+#endif
 
 } // namespace
 
@@ -110,6 +255,101 @@ bool NvsVersionState::commit(const Floor& floor) {
                   nvs_commit(handle) == ESP_OK;
   nvs_close(handle);
   return ok;
+}
+
+bool NvsVersionState::seedIfMissing(const Floor& baseline) {
+  if (baseline.security == 0) return false;
+  nvs_handle_t handle;
+  if (nvs_open(stateNamespace, NVS_READWRITE, &handle) != ESP_OK) return false;
+  Record existing;
+  size_t size = existing.size();
+  const esp_err_t err = nvs_get_blob(handle, stateKey, existing.data(), &size);
+  if (err == ESP_ERR_NVS_NOT_FOUND) {
+    const auto record = encode(baseline);
+    const bool ok = nvs_set_blob(handle, stateKey, record.data(), record.size()) == ESP_OK &&
+                    nvs_commit(handle) == ESP_OK;
+    nvs_close(handle);
+    return ok;
+  }
+  nvs_close(handle);
+  // Existing record present (valid or corrupt) — never overwrite.
+  return err == ESP_OK;
+}
+
+const char* resultStatusCode(Result result) {
+  switch (result) {
+    case Result::ok: return "applied";
+    case Result::malformed: return "failed:manifest_malformed";
+    case Result::unknownKey: return "failed:unknown_key";
+    case Result::revokedKey: return "failed:revoked_key";
+    case Result::signature: return "failed:signature";
+    case Result::time: return "failed:time";
+    case Result::target: return "failed:target";
+    case Result::version: return "failed:version_rollback";
+    case Result::state: return "failed:floor_state";
+    case Result::capacity: return "failed:partition_capacity";
+    case Result::contentLength: return "failed:content_length";
+    case Result::image: return "failed:invalid_image";
+    case Result::download: return "failed:download";
+    case Result::hash: return "failed:sha256_mismatch";
+    case Result::flash: return "failed:flash_write";
+    case Result::activation: return "failed:activation";
+  }
+  return "failed:unknown";
+}
+
+Result executeSignedHttpsOta(Target target,
+                             const char* variant,
+                             const char* runningVersionStr,
+                             uint32_t baselineSecurityVersion,
+                             const char*& outStatus) {
+  outStatus = "failed:verification_unavailable";
+#if !CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
+  (void)target;
+  (void)variant;
+  (void)runningVersionStr;
+  (void)baselineSecurityVersion;
+  return Result::state;
+#else
+  if (!isValidVariantToken(variant) || !runningVersionStr) {
+    outStatus = "failed:invalid_variant";
+    return Result::target;
+  }
+  Version running{};
+  if (!parseVersion(runningVersionStr, running)) {
+    outStatus = "failed:invalid_running_version";
+    return Result::version;
+  }
+  const time_t epoch = std::time(nullptr);
+  if (epoch < static_cast<time_t>(earliestTime)) {
+    outStatus = "failed:time_unsynced";
+    return Result::time;
+  }
+
+  NvsVersionState::seedIfMissing({running, baselineSecurityVersion});
+
+  std::string manifestWire;
+  if (!fetchSignedManifest(variant, manifestWire)) {
+    outStatus = "failed:manifest_unavailable";
+    return Result::download;
+  }
+
+  FixedOriginHttpsDownload download(variant);
+  EspSlot slot;
+  NvsVersionState state;
+  const Result res = install(
+      manifestWire,
+      target,
+      running,
+      static_cast<uint32_t>(epoch),
+      kDeskFlowOtaTrustedKeys,
+      kDeskFlowOtaTrustedKeyCount,
+      download,
+      slot,
+      state);
+  outStatus = resultStatusCode(res);
+  return res;
+#endif
 }
 
 bool confirmBoot(bool healthy) {

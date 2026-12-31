@@ -5,9 +5,9 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 lib="$root/libraries/DeskFlowOta/src"
 
-# Ephemeral host-only P-256 key. The release signer accepts only a KMS key ARN.
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out "$scratch/test-only.pem"
-openssl pkey -in "$scratch/test-only.pem" -pubout -outform DER -out "$scratch/test-only.der"
+# Ephemeral host-only named-curve P-256 key.
+openssl ecparam -name prime256v1 -genkey -noout -out "$scratch/test-only.pem"
+openssl ec -in "$scratch/test-only.pem" -pubout -outform DER -out "$scratch/test-only.der" 2>/dev/null
 python3 - "$root" "$scratch" <<'PY'
 import hashlib
 import subprocess
@@ -32,8 +32,8 @@ def test_only_kms(query, operation, arn, *args):
     )
     digest = args[1].removeprefix("fileb://")
     return subprocess.check_output([
-        "openssl", "pkeyutl", "-sign", "-pkeyopt", "digest:sha256",
-        "-inkey", str(scratch / "test-only.pem"), "-in", digest,
+        "openssl", "pkeyutl", "-sign", "-inkey", str(scratch / "test-only.pem"),
+        "-pkeyopt", "digest:sha256", "-in", digest,
     ])
 
 
@@ -78,21 +78,37 @@ fi
   "${openssl_flags[@]}" -o "$scratch/test-secure-ota"
 "$scratch/test-secure-ota" "$scratch"
 
-# Source checks for the deployment boundary. Peer-certificate and device
-# authorization tests need an actual date-enabled SDK and station transport.
+# Source checks for the deployment boundary and provisioned P-256 trust store.
 python3 - "$root" <<'PY'
+import hashlib
 import re
 import sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
 tls = (root / "libraries/DeskFlowOta/src/DeskFlowStationTls.cpp").read_text()
+ota_esp32 = (root / "libraries/DeskFlowOta/src/DeskFlowOtaEsp32.cpp").read_text()
+trust_store = (root / "libraries/DeskFlowOta/src/DeskFlowOtaTrustStore.h").read_text()
+
+# Verify embedded 91-byte DER SPKI matches declared kDeskFlowOtaRootKeyIdV1
+hex_bytes = re.findall(r"0x([0-9a-fA-F]{2})", trust_store.split("kDeskFlowOtaRootPubKeyV1")[1].split("};")[0])
+pub_der = bytes(int(h, 16) for h in hex_bytes)
+assert len(pub_der) == 91, f"Expected 91-byte P-256 SPKI, got {len(pub_der)}"
+assert pub_der.startswith(bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d03010703420004"))
+key_id_match = re.search(r'kDeskFlowOtaRootKeyIdV1\s*=\s*"([0-9a-f]{64})"', trust_store)
+assert key_id_match, "Missing kDeskFlowOtaRootKeyIdV1"
+assert hashlib.sha256(pub_der).hexdigest() == key_id_match.group(1), "Trust store key_id mismatch!"
+
 assert "#if CONFIG_MBEDTLS_HAVE_TIME_DATE && CONFIG_MBEDTLS_CERTIFICATE_BUNDLE" in tls
 assert "!clockSynchronized.load()" in tls
 assert "HTTPC_DISABLE_FOLLOW_REDIRECTS" in tls
 assert "useBuiltinCACertBundle()" in tls
 assert set(re.findall(r'https?://([^/"]+)', tls)) == {"df.api.thetechdude.io.vn"}
+assert set(re.findall(r'https?://([^/"]+)', ota_esp32)) == {"df.api.thetechdude.io.vn"}
 assert "http://" not in tls
+assert "http://" not in ota_esp32
+assert "setInsecure" not in ota_esp32
+
 for target in ("khkt", "deskflow_s3"):
     sketch = (root / target / (target + ".ino")).read_text()
     extra = (root / target / "extra_views.h").read_text()
@@ -100,6 +116,6 @@ for target in ("khkt", "deskflow_s3"):
     body = re.search(r'else if \(topicStr == "deskflow/display" && action == "ota_update"\) \{(.*?)\n    }',
                      sketch, re.S)[1]
     assert body.strip().rstrip(";") == "pendingOtaRequest = true"
-    assert "ota::install(" not in sketch
-print("Station TLS and OTA trigger source checks passed")
+    assert "deskflow::ota::executeSignedHttpsOta(" in sketch
+print("Station TLS, P-256 trust store, and signed OTA enforcement checks passed")
 PY
