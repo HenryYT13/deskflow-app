@@ -18,25 +18,86 @@ final class DeskFlowIOSCoreTests: XCTestCase {
     }
 
     @MainActor
-    func testPairingRejectsMalformedCodeBeforeNetwork() async {
-        let client = DeskFlowAPIClient(tokenStore: InMemoryTokenStore())
+    func testPairingRejectsMalformedAndWrongLengthCodesBeforeNetwork() async {
+        let client = DeskFlowAPIClient(tokenStore: InMemoryTokenStore(), metadataStore: InMemorySessionMetadataStore())
+        for code in ["bad!", "ABC1234", "ABC12345X"] {
+            do {
+                _ = try await client.pair(code: code, deviceName: "Test")
+                XCTFail("Expected validation error for \(code)")
+            } catch let error as DeskFlowAPIError {
+                XCTAssertEqual(error, .validation("Pairing code must be exactly 8 alphanumeric characters."))
+            } catch {
+                XCTFail("Unexpected error: \(error)")
+            }
+        }
+    }
+
+    @MainActor
+    func testPairingSendsCanonicalPayloadAndPersistsSession() async throws {
+        PairingURLProtocol.handler = { request in
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.url?.path, "/api/focus/pair")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            let body = try XCTUnwrap(request.httpBody)
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
+            XCTAssertEqual(object["pairing_code"], "ABCD1234")
+            XCTAssertEqual(object["device_name"], "Test iPhone")
+            XCTAssertEqual(object["platform"], "ios")
+            XCTAssertEqual(object["client_version"], "4.0.1")
+            XCTAssertEqual(object["code"], "ABCD1234")
+            return (200, Data(#"{"success":true,"device_token":"token-123","device_id":"device-123","device_name":"Test iPhone","scopes":["focus","control"],"expires_at":"2030-01-01T00:00:00Z","paired_at":"2026-12-31T00:00:00Z"}"#.utf8))
+        }
+        defer { PairingURLProtocol.handler = nil }
+
+        let store = InMemoryTokenStore()
+        let metadata = InMemorySessionMetadataStore()
+        let client = DeskFlowAPIClient(
+            baseURL: URL(string: "https://example.test")!,
+            session: makeTestSession(PairingURLProtocol.self),
+            tokenStore: store,
+            metadataStore: metadata
+        )
+        let response = try await client.pair(code: "abcd1234", deviceName: " Test iPhone ")
+
+        XCTAssertEqual(response.deviceId, "device-123")
+        XCTAssertEqual(store.read(), "token-123")
+        XCTAssertEqual(metadata.read(), SessionMetadata(deviceId: "device-123", deviceName: "Test iPhone", scopes: ["focus", "control"], expiresAt: "2030-01-01T00:00:00Z", pairedAt: "2026-12-31T00:00:00Z"))
+        XCTAssertTrue(client.isPaired)
+        XCTAssertEqual(client.deviceId, "device-123")
+    }
+
+    @MainActor
+    func testStructuredPairingErrorIsSafeAndActionable() async {
+        PairingURLProtocol.handler = { _ in
+            (403, Data(#"{"error":{"code":"pair_code_invalid"}}"#.utf8))
+        }
+        defer { PairingURLProtocol.handler = nil }
+        let client = DeskFlowAPIClient(
+            baseURL: URL(string: "https://example.test")!,
+            session: makeTestSession(PairingURLProtocol.self),
+            tokenStore: InMemoryTokenStore(),
+            metadataStore: InMemorySessionMetadataStore()
+        )
+
         do {
-            _ = try await client.pair(code: "bad!", deviceName: "Test")
-            XCTFail("Expected validation error")
+            _ = try await client.pair(code: "ABCD1234", deviceName: "Test")
+            XCTFail("Expected server error")
         } catch let error as DeskFlowAPIError {
-            XCTAssertEqual(error, .validation("Pairing code must be at least 6 alphanumeric characters."))
+            XCTAssertEqual(error, .server(status: 403, code: "pair_code_invalid", message: "The pairing code is invalid, expired, or already used.", retryAfter: nil))
         } catch {
             XCTFail("Unexpected error: \(error)")
         }
     }
 
     @MainActor
-    func testUnauthorizedClearsToken() async {
+    func testUnauthorizedClearsTokenAndSessionMetadata() async {
         let store = InMemoryTokenStore(token: "old-token")
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [UnauthorizedURLProtocol.self]
-        let session = URLSession(configuration: configuration)
-        let client = DeskFlowAPIClient(session: session, tokenStore: store)
+        let metadata = InMemorySessionMetadataStore(metadata: SessionMetadata(deviceId: "device-1", deviceName: "Phone"))
+        let client = DeskFlowAPIClient(
+            session: makeTestSession(UnauthorizedURLProtocol.self),
+            tokenStore: store,
+            metadataStore: metadata
+        )
 
         do {
             _ = try await client.fetchNotes()
@@ -47,18 +108,49 @@ final class DeskFlowIOSCoreTests: XCTestCase {
             XCTFail("Unexpected error: \(error)")
         }
         XCTAssertNil(store.read())
+        XCTAssertNil(metadata.read())
         XCTAssertFalse(client.isPaired)
+        XCTAssertNil(client.deviceId)
     }
+}
+
+private func makeTestSession(_ protocolClass: URLProtocol.Type) -> URLSession {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [protocolClass]
+    return URLSession(configuration: configuration)
+}
+
+private final class PairingURLProtocol: URLProtocol {
+    static var handler: ((URLRequest) throws -> (Int, Data))?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        do {
+            let (status, data) = try Self.handler?(request) ?? (500, Data())
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
 }
 
 private final class UnauthorizedURLProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
     override func startLoading() {
         let response = HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(#"{"error":"unauthorized"}"#.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
+
     override func stopLoading() {}
 }

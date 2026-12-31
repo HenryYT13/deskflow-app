@@ -69,6 +69,9 @@ jobs:
           cp "$PROFILE" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
           echo "IOS_KEYCHAIN_PATH=$KEYCHAIN" >> "$GITHUB_ENV"
 
+      - name: Synchronize release metadata
+        run: python3 -I scripts/sync_version.py
+
       - name: Run Swift core tests
         working-directory: ios-app/DeskFlowIOSCore
         run: swift test
@@ -103,6 +106,7 @@ jobs:
           test -f "$APP/DeskFlow"
           file "$APP/DeskFlow" | grep -q 'arm64'
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist" | grep -qx "$IOS_BUNDLE_ID"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" | grep -qx "$(cat VERSION)"
           mkdir -p "$PWD/build/unsigned-payload/Payload"
           cp -R "$APP" "$PWD/build/unsigned-payload/Payload/DeskFlow.app"
           ditto -c -k --sequesterRsrc --keepParent "$PWD/build/unsigned-payload/Payload" "$PWD/build/DeskFlow-iOS.ipa"

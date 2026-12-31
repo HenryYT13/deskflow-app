@@ -5,12 +5,14 @@ public enum DeskFlowAPIError: Error, Equatable, Sendable {
     case invalidURL
     case unauthorized
     case insufficientScope
-    case http(status: Int, message: String)
+    case server(status: Int, code: String, message: String, retryAfter: Int?)
+    case keychainFailure
     case invalidResponse
     case validation(String)
 }
 
 private let deskFlowDefaultBaseURL = URL(string: "https://df.api.thetechdude.io.vn")!
+private let deskFlowClientVersion = "4.0.1"
 
 @MainActor
 public final class DeskFlowAPIClient: ObservableObject {
@@ -18,61 +20,87 @@ public final class DeskFlowAPIClient: ObservableObject {
 
     private let session: URLSession
     private let tokenStore: TokenStore
+    private let metadataStore: SessionMetadataStore
     private let jsonEncoder = JSONEncoder()
     private let jsonDecoder = JSONDecoder()
 
     public let baseURL: URL
     public private(set) var deviceId: String?
+    @Published public private(set) var deviceName: String?
+    @Published public private(set) var scopes: [String]
     @Published public private(set) var isPaired: Bool
     @Published public private(set) var focusStatus = FocusStatus()
+    @Published public private(set) var systemStatus: SystemStatusResponse?
     @Published public private(set) var notes: [DeskFlowNote] = []
     @Published public private(set) var countdowns: [DeskFlowCountdown] = []
 
     public init(
         baseURL: URL? = nil,
         session: URLSession = .shared,
-        tokenStore: TokenStore = KeychainTokenStore()
+        tokenStore: TokenStore = KeychainTokenStore(),
+        metadataStore: SessionMetadataStore = KeychainSessionMetadataStore()
     ) {
         self.baseURL = baseURL ?? deskFlowDefaultBaseURL
         self.session = session
         self.tokenStore = tokenStore
+        self.metadataStore = metadataStore
+        let metadata = metadataStore.read()
+        self.deviceId = metadata?.deviceId
+        self.deviceName = metadata?.deviceName
+        self.scopes = metadata?.scopes ?? []
         self.isPaired = !(tokenStore.read() ?? "").isEmpty
     }
 
     @discardableResult
     public func pair(code: String, deviceName: String) async throws -> PairResponse {
         let cleanCode = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        guard cleanCode.count >= 6, cleanCode.allSatisfy({ $0.isLetter || $0.isNumber }) else {
-            throw DeskFlowAPIError.validation("Pairing code must be at least 6 alphanumeric characters.")
+        guard cleanCode.count == 8, cleanCode.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) }) else {
+            throw DeskFlowAPIError.validation("Pairing code must be exactly 8 alphanumeric characters.")
+        }
+        let cleanName = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty else {
+            throw DeskFlowAPIError.validation("Device name cannot be empty.")
         }
         let response: PairResponse = try await send(
             path: "/api/focus/pair",
             method: "POST",
-            body: PairBody(pairingCode: cleanCode, code: cleanCode, deviceName: deviceName, platform: "ios"),
+            body: PairBody(pairingCode: cleanCode, code: cleanCode, deviceName: cleanName, platform: "ios", clientVersion: deskFlowClientVersion),
             authenticated: false
         )
         guard let token = response.deviceToken, !token.isEmpty,
               let id = response.deviceId, !id.isEmpty else {
             throw DeskFlowAPIError.invalidResponse
         }
-        try tokenStore.save(token)
+        do {
+            try tokenStore.save(token)
+        } catch {
+            throw DeskFlowAPIError.keychainFailure
+        }
+        let metadata = SessionMetadata(deviceId: id, deviceName: response.deviceName ?? cleanName, scopes: response.scopes ?? [], expiresAt: response.expiresAt, pairedAt: response.pairedAt)
+        metadataStore.save(metadata)
         deviceId = id
+        self.deviceName = metadata.deviceName
+        scopes = metadata.scopes
         isPaired = true
         return response
     }
 
-    public func unpair() async {
+    public func unpair() async throws {
         if tokenStore.read() != nil {
-            _ = try? await sendEmpty(path: "/api/focus/unpair", method: "POST")
+            try await sendEmpty(path: "/api/focus/unpair", method: "POST")
         }
-        tokenStore.remove()
-        deviceId = nil
-        isPaired = false
+        clearSession()
     }
 
     public func fetchFocusStatus() async throws -> FocusStatus {
         let status: FocusStatus = try await send(path: "/api/focus/status")
         focusStatus = status
+        return status
+    }
+
+    public func fetchSystemStatus() async throws -> SystemStatusResponse {
+        let status: SystemStatusResponse = try await send(path: "/api/app/control/status")
+        systemStatus = status
         return status
     }
 
@@ -187,6 +215,45 @@ public final class DeskFlowAPIClient: ObservableObject {
         catch { throw DeskFlowAPIError.invalidResponse }
     }
 
+    private func clearSession() {
+        tokenStore.remove()
+        metadataStore.remove()
+        deviceId = nil
+        deviceName = nil
+        scopes = []
+        isPaired = false
+        focusStatus = FocusStatus()
+        systemStatus = nil
+        notes = []
+        countdowns = []
+    }
+
+    private func parseError(status: Int, data: Data) -> DeskFlowAPIError {
+        let fallback = "DeskFlow request failed (HTTP \(status))."
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return .server(status: status, code: "http_\(status)", message: fallback, retryAfter: nil)
+        }
+        var code = "http_\(status)"
+        var message: String?
+        var retryAfter: Int?
+        if let error = object["error"] as? [String: Any] {
+            code = error["code"] as? String ?? code
+            message = error["message"] as? String
+            retryAfter = error["retry_after"] as? Int
+        } else if let error = object["error"] as? String {
+            code = error
+        }
+        message = message ?? object["message"] as? String ?? object["detail"] as? String
+        let knownMessages: [String: String] = [
+            "pair_code_invalid": "The pairing code is invalid, expired, or already used.",
+            "invalid_request": "The pairing request was rejected. Check the code and try again.",
+            "rate_limited": "Too many pairing attempts. Try again later.",
+            "cooldown": "Pairing is temporarily locked. Try again later.",
+            "token_invalid": "The device session expired. Pair this device again."
+        ]
+        return .server(status: status, code: code, message: message ?? knownMessages[code] ?? fallback, retryAfter: retryAfter)
+    }
+
     private func makeRequest<B: Encodable>(path: String, method: String, body: B?, authenticated: Bool) throws -> URLRequest {
         let relativePath = path.hasPrefix("/") ? String(path.dropFirst()) : path
         guard let url = URL(string: relativePath, relativeTo: baseURL)?.absoluteURL else {
@@ -196,7 +263,7 @@ public final class DeskFlowAPIClient: ObservableObject {
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("DeskFlow-iOS-SwiftUI/4.0.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("DeskFlow-iOS-SwiftUI/4.0.1", forHTTPHeaderField: "User-Agent")
         if authenticated, let token = tokenStore.read(), !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -209,15 +276,14 @@ public final class DeskFlowAPIClient: ObservableObject {
         guard let http = response as? HTTPURLResponse else { throw DeskFlowAPIError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else {
             if http.statusCode == 401 {
-                tokenStore.remove()
-                isPaired = false
+                clearSession()
                 throw DeskFlowAPIError.unauthorized
             }
-            if http.statusCode == 403, String(data: data, encoding: .utf8)?.contains("insufficient_scope") == true {
+            let parsed = parseError(status: http.statusCode, data: data)
+            if http.statusCode == 403, case .server(_, let code, _, _) = parsed, code == "insufficient_scope" {
                 throw DeskFlowAPIError.insufficientScope
             }
-            let message = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
-            throw DeskFlowAPIError.http(status: http.statusCode, message: message)
+            throw parsed
         }
         return data
     }
@@ -232,7 +298,14 @@ private struct PairBody: Encodable {
     let code: String
     let deviceName: String
     let platform: String
-    enum CodingKeys: String, CodingKey { case pairingCode = "pairing_code", code, deviceName = "device_name", platform }
+    let clientVersion: String
+    enum CodingKeys: String, CodingKey {
+        case pairingCode = "pairing_code"
+        case code
+        case deviceName = "device_name"
+        case platform
+        case clientVersion = "client_version"
+    }
 }
 
 private struct FocusStartBody: Encodable {

@@ -5,11 +5,12 @@ This directory contains the first native SwiftUI iOS/iPadOS vertical slice. It i
 ## Implemented in this slice
 
 - Native SwiftUI navigation that adapts to iPhone and iPad layouts.
-- Backend pairing through `POST /api/focus/pair`.
-- Keychain-backed device token storage; tokens are not written to `UserDefaults`.
-- Focus status, Focus start, and the existing challenge/verify unlock flow.
-- Server-authoritative Notes and Countdowns read/create/delete flows.
-- Explicit handling for `401`, `403 insufficient_scope`, invalid input, and malformed responses.
+- Backend pairing through `POST /api/focus/pair` with the canonical versioned payload, exact 8-character validation, and safe structured error mapping.
+- Keychain-backed device token and session metadata storage; tokens are not written to `UserDefaults`.
+- Focus status, lifecycle refresh, server-authoritative display countdown, Focus start, and the existing challenge/verify unlock flow.
+- Server-authoritative Notes and Countdowns read/create/delete flows with duplicate mutation guarding.
+- Authoritative station status display through `/api/app/control/status`; unknown state is shown until the server reports station data.
+- Explicit handling for `401`, `403 insufficient_scope`, invalid input, structured backend errors, and malformed responses.
 
 ## Source layout
 

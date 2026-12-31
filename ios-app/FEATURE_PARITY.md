@@ -5,17 +5,17 @@ Status values in this report describe the current iOS source, not claims about r
 | Feature | iOS status | Evidence / limitation |
 |---|---|---|
 | Production backend connection | IMPLEMENTED_NOT_VERIFIED | `DeskFlowAPIClient` uses `https://df.api.thetechdude.io.vn`; physical network behavior not tested here. |
-| Pairing | IMPLEMENTED_NOT_VERIFIED | `POST /api/focus/pair`, platform `ios`, Keychain token storage. |
-| Session restoration | IMPLEMENTED_NOT_VERIFIED | Reads the Keychain token at launch; device ID is held in memory only in this slice. |
-| Focus status | IMPLEMENTED_NOT_VERIFIED | Reads `focus_active` or `enabled`. |
-| Start Focus | IMPLEMENTED_NOT_VERIFIED | Uses existing `/api/focus/enable` contract. |
+| Pairing | IMPLEMENTED_NOT_VERIFIED | `POST /api/focus/pair` with canonical `pairing_code`, compatibility `code`, `platform`, and `client_version`; exact 8-character validation; structured safe errors; Keychain token storage. |
+| Session restoration | IMPLEMENTED_NOT_VERIFIED | Token and non-secret device metadata are restored from Keychain; foreground refresh remains runtime-unverified. |
+| Focus status | IMPLEMENTED_NOT_VERIFIED | Reads `focus_active` or `enabled`; lifecycle refresh and local display tick are implemented but physical timing remains unverified. |
+| Start Focus | IMPLEMENTED_NOT_VERIFIED | Uses existing `/api/focus/enable` contract and initializes a server-authoritative display countdown. |
 | Math challenge unlock | IMPLEMENTED_NOT_VERIFIED | Uses `/api/focus/challenge` and `/api/focus/verify`; no silent bypass. |
 | Notes CRUD | IMPLEMENTED_NOT_VERIFIED | Load/create/delete with successful server payloads authoritative, including empty arrays. |
 | Countdowns CRUD | IMPLEMENTED_NOT_VERIFIED | Load/create/delete with successful server payloads authoritative, including empty arrays. |
 | Keychain token storage | IMPLEMENTED_NOT_VERIFIED | `kSecClassGenericPassword`; no UserDefaults token storage. |
 | 401 token clearing | IMPLEMENTED_NOT_VERIFIED | Clears the token and paired state on an authenticated 401. |
 | 403 insufficient scope | IMPLEMENTED_NOT_VERIFIED | Surfaces a read-only/re-pair error when the response contains `insufficient_scope`. |
-| Native SwiftUI UI | IMPLEMENTED_NOT_VERIFIED | iPhone/iPad-compatible SwiftUI source; full Xcode compile is CI-only in this environment. |
+| Native SwiftUI UI | IMPLEMENTED_NOT_VERIFIED | iPhone/iPad-compatible SwiftUI source with Liquid Glass on iOS 26+ and material fallback on iOS 16+; full Xcode compile is CI-only in this environment. |
 | Simulator build | CI_REQUIRED | Workflow runs an unsigned simulator build on macOS GitHub Actions. |
 | Physical ARM64 build | CI_REQUIRED | Workflow runs `xcodebuild -sdk iphoneos` and packages `DeskFlow-iOS.ipa`. |
 | Sideloadly install | NOT_VERIFIED | Requires a real iPhone and Sideloadly. See `SIDELOADLY.md`. |

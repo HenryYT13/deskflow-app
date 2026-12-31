@@ -9,7 +9,7 @@
 #include <vector>
 #include <time.h>
 
-#define DESKFLOW_FW_VERSION "4.0.0"
+#define DESKFLOW_FW_VERSION "4.0.1"
 
 // Centralized ESP32-S3 GPIO, memory & expansion flags
 #include "s3_hardware_config.h"

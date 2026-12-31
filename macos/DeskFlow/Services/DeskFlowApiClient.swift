@@ -187,7 +187,7 @@ public final class DeskFlowApiClient: ObservableObject {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         req.setValue("no-cache", forHTTPHeaderField: "Pragma")
-        req.setValue("DeskFlow-macOS-SwiftUI/4.0.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("DeskFlow-macOS-SwiftUI/4.0.1", forHTTPHeaderField: "User-Agent")
         let hasAuth = authenticated && !(deviceToken ?? "").isEmpty
         if hasAuth, let token = deviceToken {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -271,7 +271,7 @@ public final class DeskFlowApiClient: ObservableObject {
                     "code": clean,
                     "device_name": deviceName,
                     "platform": "macos",
-                    "client_version": "4.0.0"
+                    "client_version": "4.0.1"
                 ],
                 authenticated: false
             )
@@ -1503,16 +1503,16 @@ public final class DeskFlowApiClient: ObservableObject {
     // #396 Auto-updater check + #397 Changelog
     public func checkForUpdates() async -> (available: Bool, latest: String, url: String) {
         guard let url = URL(string: "https://api.github.com/repos/HenryYT13/deskflow-app/releases/latest") else {
-            return (false, "4.0.0", "")
+            return (false, "4.0.1", "")
         }
         var req = URLRequest(url: url)
         req.setValue("DeskFlow-macOS", forHTTPHeaderField: "User-Agent")
         guard let (data, _) = try? await session.data(for: req),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return (false, "4.0.0", "")
+            return (false, "4.0.1", "")
         }
         let tag = ((obj["tag_name"] as? String) ?? "").replacingOccurrences(of: "v", with: "")
         let html = (obj["html_url"] as? String) ?? ""
-        return (!tag.isEmpty && tag != "4.0.0", tag.isEmpty ? "4.0.0" : tag, html)
+        return (!tag.isEmpty && tag != "4.0.1", tag.isEmpty ? "4.0.1" : tag, html)
     }
 }

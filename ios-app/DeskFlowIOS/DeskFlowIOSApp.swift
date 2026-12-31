@@ -24,28 +24,68 @@ final class DeskFlowIOSAppModel: ObservableObject {
     @Published var challenge: FocusChallenge?
     @Published var message: String?
     @Published var isWorking = false
+    @Published private(set) var displayedRemainingSeconds = 0
+
+    private var monitoringTask: Task<Void, Never>?
 
     func pair() async {
         await run { [self] in
             _ = try await client.pair(code: pairingCode, deviceName: deviceName)
             pairingCode = ""
+            deviceName = client.deviceName ?? deviceName
             message = "Paired with DeskFlow."
+            await refreshState()
         }
     }
 
     func refresh() async {
+        await refreshState(showMessage: true)
+    }
+
+    func refreshState(showMessage: Bool = false) async {
+        guard client.isPaired, !isWorking else { return }
         await run { [self] in
             async let focus = client.fetchFocusStatus()
             async let notes = client.fetchNotes()
             async let countdowns = client.fetchCountdowns()
-            _ = try await (focus, notes, countdowns)
-            message = "DeskFlow refreshed."
+            async let station = client.fetchSystemStatus()
+            let result = try await (focus, notes, countdowns, station)
+            displayedRemainingSeconds = max(result.0.remainingSeconds ?? 0, 0)
+            if showMessage { message = "DeskFlow refreshed." }
         }
+    }
+
+    func startMonitoring() {
+        guard monitoringTask == nil else { return }
+        monitoringTask = Task { [weak self] in
+            guard let self else { return }
+            await self.refreshState()
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled else { break }
+                if self.client.focusStatus.isActive {
+                    self.displayedRemainingSeconds = max(self.displayedRemainingSeconds - 1, 0)
+                }
+                if self.displayedRemainingSeconds == 0 || self.displayedRemainingSeconds % 30 == 0 {
+                    await self.refreshState()
+                }
+            }
+        }
+    }
+
+    func stopMonitoring() {
+        monitoringTask?.cancel()
+        monitoringTask = nil
+    }
+
+    func handleForeground() {
+        Task { await refreshState() }
     }
 
     func startFocus() async {
         await run { [self] in
-            _ = try await client.startFocus(durationMinutes: 25, reason: "Deep Work")
+            let status = try await client.startFocus(durationMinutes: 25, reason: "Deep Work")
+            displayedRemainingSeconds = max(status.remainingSeconds ?? 25 * 60, 0)
             message = "Focus Mode started."
         }
     }
@@ -63,6 +103,7 @@ final class DeskFlowIOSAppModel: ObservableObject {
             if result.correct {
                 self.challenge = nil
                 challengeAnswer = ""
+                displayedRemainingSeconds = 0
                 message = "Focus Mode unlocked."
             } else {
                 self.challenge = result.newChallenge
@@ -92,7 +133,14 @@ final class DeskFlowIOSAppModel: ObservableObject {
         }
     }
 
+    func deleteCountdown(_ countdown: DeskFlowCountdown) async {
+        await run { [self] in
+            _ = try await client.deleteCountdown(id: countdown.id)
+        }
+    }
+
     private func run(_ operation: @escaping () async throws -> Void) async {
+        guard !isWorking else { return }
         isWorking = true
         defer { isWorking = false }
         do { try await operation() }
@@ -101,17 +149,26 @@ final class DeskFlowIOSAppModel: ObservableObject {
 
     private func messageFor(_ error: Error) -> String {
         switch error {
-        case DeskFlowAPIError.unauthorized: return "Session expired. Pair this device again."
-        case DeskFlowAPIError.insufficientScope: return "This device is read-only. Pair again with control access."
-        case DeskFlowAPIError.validation(let text): return text
-        case DeskFlowAPIError.http(_, let text): return text
-        default: return "DeskFlow request failed."
+        case DeskFlowAPIError.unauthorized:
+            return "Session expired. Pair this device again."
+        case DeskFlowAPIError.insufficientScope:
+            return "This device is read-only. Pair again with control access."
+        case DeskFlowAPIError.keychainFailure:
+            return "DeskFlow paired, but this iPhone could not save the secure session."
+        case DeskFlowAPIError.validation(let text):
+            return text
+        case DeskFlowAPIError.server(_, _, let text, let retryAfter):
+            if let retryAfter { return "\(text) Try again in \(retryAfter)s." }
+            return text
+        default:
+            return "DeskFlow request failed. Check the connection and try again."
         }
     }
 }
 
 struct ContentView: View {
     @EnvironmentObject private var model: DeskFlowIOSAppModel
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationStack {
@@ -141,11 +198,13 @@ struct ContentView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Image(systemName: "circle.hexagongrid.fill")
                         .foregroundStyle(.indigo)
+                        .accessibilityLabel("DeskFlow")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { Task { await model.refresh() } } label: {
                         Image(systemName: "arrow.clockwise")
                     }
+                    .accessibilityLabel("Refresh DeskFlow")
                     .disabled(model.isWorking || !model.client.isPaired)
                 }
             }
@@ -164,6 +223,15 @@ struct ContentView: View {
             }
         }
         .tint(.indigo)
+        .task {
+            model.startMonitoring()
+        }
+        .onDisappear {
+            model.stopMonitoring()
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { model.handleForeground() }
+        }
     }
 }
 
@@ -187,7 +255,7 @@ private struct DashboardHeader: View {
                 Text("Good to see you")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                Text(model.deviceName)
+                Text(model.client.deviceName ?? model.deviceName)
                     .font(.system(.title2, design: .rounded, weight: .bold))
             }
             Spacer()
@@ -195,6 +263,7 @@ private struct DashboardHeader: View {
                 .font(.title2)
                 .foregroundStyle(.indigo, .purple)
                 .symbolRenderingMode(.hierarchical)
+                .accessibilityHidden(true)
         }
     }
 }
@@ -202,32 +271,35 @@ private struct DashboardHeader: View {
 private struct StationHeroCard: View {
     @EnvironmentObject private var model: DeskFlowIOSAppModel
 
+    private var station: StationStatus? { model.client.systemStatus?.data?.station }
+    private var stationLabel: String { station == nil ? "UNKNOWN" : "REPORTED" }
+    private var stationColor: Color { station == nil ? .secondary : .green }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack {
                 HStack(spacing: 9) {
                     Circle()
-                        .fill(.green)
+                        .fill(stationColor)
                         .frame(width: 10, height: 10)
-                        .shadow(color: .green.opacity(0.45), radius: 5)
                     Text("DeskFlow Station")
                         .font(.headline.weight(.bold))
                 }
                 Spacer()
-                Text("READY")
+                Text(stationLabel)
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(.indigo)
+                    .foregroundStyle(stationColor)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
-                    .background(.indigo.opacity(0.12), in: Capsule())
+                    .background(stationColor.opacity(0.12), in: Capsule())
             }
 
             HStack(spacing: 12) {
                 StationMetric(icon: "bolt.fill", title: "Focus", value: model.client.focusStatus.isActive ? "Active" : "Idle", tint: .orange)
                 Divider().frame(height: 34)
-                StationMetric(icon: "note.text", title: "Notes", value: "\(model.client.notes.count)", tint: .indigo)
+                StationMetric(icon: "battery.100", title: "Battery", value: station?.batteryPct.map { "\($0)%" } ?? "—", tint: .green)
                 Divider().frame(height: 34)
-                StationMetric(icon: "calendar", title: "Events", value: "\(model.client.countdowns.count)", tint: .purple)
+                StationMetric(icon: "rectangle.on.rectangle", title: "View", value: station?.currentView?.uppercased() ?? "—", tint: .purple)
             }
         }
         .padding(18)
@@ -286,6 +358,7 @@ private struct FocusCard: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(model.isWorking)
                 if let challenge = model.challenge {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(challenge.question)
@@ -296,6 +369,7 @@ private struct FocusCard: View {
                                 .textFieldStyle(.roundedBorder)
                             Button("Verify") { Task { await model.verifyChallenge() } }
                                 .buttonStyle(.bordered)
+                                .disabled(model.isWorking)
                         }
                     }
                     .padding(12)
@@ -310,6 +384,7 @@ private struct FocusCard: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(model.isWorking)
             }
         }
         .padding(18)
@@ -317,8 +392,7 @@ private struct FocusCard: View {
     }
 
     private var focusTime: String {
-        let seconds = max(model.client.focusStatus.remainingSeconds ?? 0, 0)
-        return String(format: "%02d:%02d", seconds / 60, seconds % 60)
+        String(format: "%02d:%02d", model.displayedRemainingSeconds / 60, model.displayedRemainingSeconds % 60)
     }
 }
 
@@ -337,8 +411,9 @@ private struct NotesCard: View {
                         .font(.headline.weight(.bold))
                         .frame(width: 38, height: 38)
                 }
+                .accessibilityLabel("Add note")
                 .buttonStyle(.borderedProminent)
-                .disabled(model.noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(model.isWorking || model.noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if model.client.notes.isEmpty {
                 EmptyCardLine(text: "Your desk is clear. Add a note when something matters.", icon: "tray")
@@ -349,6 +424,7 @@ private struct NotesCard: View {
                             .font(.caption2)
                             .foregroundStyle(note.pinned == true || note.isPinned == true ? .orange : .indigo)
                             .padding(.top, 4)
+                            .accessibilityHidden(true)
                         Text(note.displayText)
                             .font(.subheadline)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -356,7 +432,9 @@ private struct NotesCard: View {
                             Image(systemName: "trash")
                                 .font(.caption)
                         }
+                        .accessibilityLabel("Delete note")
                         .buttonStyle(.plain)
+                        .disabled(model.isWorking)
                     }
                     if note.id != model.client.notes.last?.id { Divider() }
                 }
@@ -385,8 +463,9 @@ private struct CountdownsCard: View {
                             .font(.headline.weight(.bold))
                             .frame(width: 38, height: 38)
                     }
+                    .accessibilityLabel("Add countdown")
                     .buttonStyle(.borderedProminent)
-                    .disabled(model.countdownName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.countdownDate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(model.isWorking || model.countdownName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.countdownDate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             if model.client.countdowns.isEmpty {
@@ -396,6 +475,7 @@ private struct CountdownsCard: View {
                     HStack {
                         Image(systemName: "calendar.badge.clock")
                             .foregroundStyle(.purple)
+                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(countdown.displayName)
                                 .font(.subheadline.weight(.semibold))
@@ -409,6 +489,13 @@ private struct CountdownsCard: View {
                                 .font(.headline.weight(.bold))
                                 .foregroundStyle(.purple)
                         }
+                        Button(role: .destructive) { Task { await model.deleteCountdown(countdown) } } label: {
+                            Image(systemName: "trash")
+                                .font(.caption)
+                        }
+                        .accessibilityLabel("Delete countdown")
+                        .buttonStyle(.plain)
+                        .disabled(model.isWorking)
                     }
                 }
             }
@@ -426,6 +513,7 @@ private struct PairingCard: View {
             Image(systemName: "link.badge.plus")
                 .font(.system(size: 34, weight: .bold))
                 .foregroundStyle(.indigo, .purple)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Text("Connect your desk")
                     .font(.system(.title2, design: .rounded, weight: .bold))
@@ -435,17 +523,20 @@ private struct PairingCard: View {
             }
             TextField("Device name", text: $model.deviceName)
                 .textFieldStyle(.roundedBorder)
-            TextField("6-character pairing code", text: $model.pairingCode)
+            TextField("8-character pairing code", text: $model.pairingCode)
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled()
                 .textFieldStyle(.roundedBorder)
+                .onChange(of: model.pairingCode) { value in
+                    model.pairingCode = String(value.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(8))
+                }
             Button { Task { await model.pair() } } label: {
                 Label("Pair device", systemImage: "arrow.right.circle.fill")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(model.isWorking || model.pairingCode.count < 6)
-            Text("Your device token is protected in Keychain.")
+            .disabled(model.isWorking || model.pairingCode.count != 8 || model.deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Text("Use the 8-character code generated by DeskFlow. The device token is protected in Keychain.")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
         }
@@ -470,6 +561,7 @@ private struct CardHeading: View {
                 .foregroundStyle(.secondary)
                 .frame(minWidth: 25, minHeight: 25)
                 .background(.secondary.opacity(0.12), in: Circle())
+                .accessibilityLabel("\(count) \(title.lowercased())")
         }
     }
 }

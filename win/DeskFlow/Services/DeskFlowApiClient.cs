@@ -126,7 +126,7 @@ public sealed class DeskFlowApiClient
         string fullUrl = $"{baseUrl}{path}";
         var req = new HttpRequestMessage(method, fullUrl);
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        req.Headers.UserAgent.ParseAdd("DeskFlow-Windows-WinUI3/4.0.0");
+        req.Headers.UserAgent.ParseAdd("DeskFlow-Windows-WinUI3/4.0.1");
 
         bool hasAuth = authenticated && !string.IsNullOrWhiteSpace(Settings.DeviceToken);
         if (hasAuth)
@@ -220,7 +220,7 @@ public sealed class DeskFlowApiClient
                     code = clean,
                     device_name = Settings.DeviceName,
                     platform = "windows",
-                    client_version = "4.0.0"
+                    client_version = "4.0.1"
                 },
                 authenticated: false);
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);
@@ -1551,18 +1551,18 @@ public sealed class DeskFlowApiClient
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/repos/HenryYT13/deskflow-app/releases/latest");
-            req.Headers.UserAgent.ParseAdd("DeskFlow-Windows/4.0.0");
+            req.Headers.UserAgent.ParseAdd("DeskFlow-Windows/4.0.1");
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode) return (false, "4.0.0", "");
+            if (!resp.IsSuccessStatusCode) return (false, "4.0.1", "");
             var json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
-            var tag = doc.RootElement.TryGetProperty("tag_name", out var t) ? (t.GetString() ?? "").TrimStart('v') : "4.0.0";
+            var tag = doc.RootElement.TryGetProperty("tag_name", out var t) ? (t.GetString() ?? "").TrimStart('v') : "4.0.1";
             var url = doc.RootElement.TryGetProperty("html_url", out var u) ? (u.GetString() ?? "") : "";
-            return (!string.IsNullOrEmpty(tag) && tag != "4.0.0", string.IsNullOrEmpty(tag) ? "4.0.0" : tag, url);
+            return (!string.IsNullOrEmpty(tag) && tag != "4.0.1", string.IsNullOrEmpty(tag) ? "4.0.1" : tag, url);
         }
         catch (Exception)
         {
-            return (false, "4.0.0", "");
+            return (false, "4.0.1", "");
         }
     }
 }
