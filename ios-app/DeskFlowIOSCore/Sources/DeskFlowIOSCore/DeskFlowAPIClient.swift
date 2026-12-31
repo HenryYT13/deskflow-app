@@ -351,6 +351,47 @@ public final class DeskFlowAPIClient: ObservableObject {
         return try decode(data)
     }
 
+    // MARK: - Optional Donations (Server-Authoritative)
+
+    public func createDonation(
+        amountVnd: Int? = nil,
+        donorName: String? = nil,
+        message: String? = nil,
+        anonymous: Bool = false
+    ) async throws -> DonationResponse {
+        let trimmedName = donorName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedMessage = message?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = DonationCreateBody(
+            amountVnd: amountVnd,
+            donorName: (anonymous || trimmedName?.isEmpty == true) ? nil : trimmedName,
+            message: trimmedMessage?.isEmpty == true ? nil : trimmedMessage,
+            anonymous: anonymous
+        )
+        let request = try makeRequest(path: "/api/donations", method: "POST", body: body, authenticated: false)
+        let data = try await perform(request)
+        return try decode(data)
+    }
+
+    public func getDonation(id: String) async throws -> DonationResponse {
+        let request = try makeRequest(path: "/api/donations/\(encode(id))", method: "GET", body: Optional<String>.none, authenticated: false)
+        let data = try await perform(request)
+        return try decode(data)
+    }
+
+    public func getDonationHistory(ids: [String]) async throws -> [DonationRecord] {
+        let request = try makeRequest(path: "/api/donations/history", method: "POST", body: DonationHistoryBody(donationIds: ids), authenticated: false)
+        let data = try await perform(request)
+        let resp: DonationHistoryResponse = try decode(data)
+        return resp.donations
+    }
+
+    public func getDonationStatistics() async throws -> DonationStatistics {
+        let request = try makeRequest(path: "/api/donations/statistics", method: "GET", body: Optional<String>.none, authenticated: false)
+        let data = try await perform(request)
+        let resp: DonationStatisticsResponse = try decode(data)
+        return resp.statistics
+    }
+
     private func decode<T: Decodable>(_ data: Data) throws -> T {
         do { return try jsonDecoder.decode(T.self, from: data) }
         catch { throw DeskFlowAPIError.invalidResponse }
@@ -505,4 +546,19 @@ private struct AlarmCreateBody: Encodable {
     let mathChallenge: Bool
     let enabled: Bool
     enum CodingKeys: String, CodingKey { case time, label, enabled; case mathChallenge = "math_challenge" }
+}
+private struct DonationCreateBody: Encodable {
+    let amountVnd: Int?
+    let donorName: String?
+    let message: String?
+    let anonymous: Bool
+    enum CodingKeys: String, CodingKey {
+        case amountVnd = "amount_vnd"
+        case donorName = "donor_name"
+        case message, anonymous
+    }
+}
+private struct DonationHistoryBody: Encodable {
+    let donationIds: [String]
+    enum CodingKeys: String, CodingKey { case donationIds = "donation_ids" }
 }

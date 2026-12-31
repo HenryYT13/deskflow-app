@@ -462,4 +462,61 @@ public class DeskFlowTests
         Assert.False(called); // no request may be sent for "stop"
         Assert.Contains("challenge", msg, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task CreateDonationAsync_SupportsOptionalFreeAmountRequest()
+    {
+        string? capturedPath = null;
+        string? capturedMethod = null;
+        var handler = new StubHttpMessageHandler(req =>
+        {
+            capturedPath = req.RequestUri?.AbsolutePath;
+            capturedMethod = req.Method.Method;
+            var json = """
+            {
+              "success": true,
+              "donation": { "id": "don_win_1", "payment_code": "DFDWIN01", "amount_vnd": null, "anonymous": true, "status": "pending", "created_at": 1700000000, "expires_at": 1700086400 },
+              "payment": { "bank": "MB", "account": "0000000000", "account_holder": "DESKFLOW", "amount_vnd": null, "memo": "DFDWIN01", "qr_image_url": "https://mock.deskflow.local/api/donations/don_win_1/payment-qr" }
+            }
+            """;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+            {
+                Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+            });
+        });
+
+        var client = new DeskFlowApiClient(
+            new WindowsAppSettings { ApiUrl = "https://mock.deskflow.local" },
+            new HttpClient(handler));
+
+        var res = await client.CreateDonationAsync(null, null, null, true);
+
+        Assert.Equal("POST", capturedMethod);
+        Assert.Equal("/api/donations", capturedPath);
+        Assert.NotNull(res);
+        Assert.Equal("don_win_1", res!.Donation.Id);
+        Assert.Equal("pending", res.Donation.Status);
+        Assert.NotNull(res.Payment);
+        Assert.Equal("DFDWIN01", res.Payment!.Memo);
+    }
+
+    [Fact]
+    public void SettingsPanel_ContainsOptionalSupportDeskFlowCard()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? xamlPath = null;
+        while (dir != null)
+        {
+            var candidate = Path.Combine(dir.FullName, "DeskFlow", "MainWindow.xaml");
+            if (File.Exists(candidate)) { xamlPath = candidate; break; }
+            var candidateFromRoot = Path.Combine(dir.FullName, "win", "DeskFlow", "MainWindow.xaml");
+            if (File.Exists(candidateFromRoot)) { xamlPath = candidateFromRoot; break; }
+            dir = dir.Parent;
+        }
+        Assert.NotNull(xamlPath);
+        var xaml = File.ReadAllText(xamlPath!);
+        Assert.Contains("x:Name=\"SupportDeskFlowCard\"", xaml);
+        Assert.Contains("x:Name=\"OpenDonationButton\"", xaml);
+        Assert.Contains("Click=\"OpenDonation_Click\"", xaml);
+    }
 }

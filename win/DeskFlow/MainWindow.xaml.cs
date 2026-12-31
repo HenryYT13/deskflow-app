@@ -2120,7 +2120,13 @@ public sealed partial class MainWindow : Window
         if (NavSpotifyItem != null) NavSpotifyItem.Content = isVi ? "Spotify & Âm nhạc" : "Spotify & Media";
         if (NavAlarmsItem != null) NavAlarmsItem.Content = isVi ? "Báo thức & Còi báo" : "Alarms & Buzzer";
         if (NavToolsItem != null) NavToolsItem.Content = isVi ? "Công cụ & Groq AI" : "Tools & Groq AI";
+        if (NavDonationItem != null) NavDonationItem.Content = isVi ? "Ủng hộ DeskFlow" : "Support DeskFlow";
         if (NavSettingsItem != null) NavSettingsItem.Content = isVi ? "Cài đặt & Giao diện" : "Settings & Appearance";
+        if (SupportCardTitle != null) SupportCardTitle.Text = isVi ? "Ủng hộ DeskFlow" : "Support DeskFlow";
+        if (SupportCardSubtitle != null) SupportCardSubtitle.Text = isVi
+            ? "Hoàn toàn tự nguyện — mọi tính năng DeskFlow đều miễn phí và không bị giới hạn. Mã QR và thông tin chuyển khoản được cấp trực tiếp từ DeskFlow Backend."
+            : "Completely optional — all DeskFlow features remain free and unlocked. QR codes and bank transfer details are issued directly by DeskFlow Backend.";
+        if (OpenDonationButton != null) OpenDonationButton.Content = isVi ? "Mở trang Ủng hộ & QR" : "Open Support & QR";
 
         if (HeaderTitleText != null) HeaderTitleText.Text = isVi ? "Trung tâm điều khiển DeskFlow Windows" : "DeskFlow Windows Control Center";
         if (SpotifyHeaderTitle != null) SpotifyHeaderTitle.Text = isVi ? "Spotify & Âm nhạc" : "Spotify & Media";

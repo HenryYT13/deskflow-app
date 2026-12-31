@@ -628,5 +628,19 @@ class FocusLockStateTests(unittest.TestCase):
         self.assertFalse(state.locked)
 
 
+class SettingsDonateRegressionTests(unittest.TestCase):
+    """Ensure the optional Donate / Support DeskFlow section remains in Linux Settings."""
+
+    def test_settings_page_exposes_localized_optional_support_section(self) -> None:
+        window_path = Path(__file__).resolve().parents[1] / "src" / "deskflow" / "window.py"
+        source = window_path.read_text(encoding="utf-8")
+        self.assertIn("self.support_group = Adw.PreferencesGroup", source)
+        self.assertIn("self.support_row = Adw.ActionRow", source)
+        self.assertIn("self.support_donate_btn = Gtk.Button", source)
+        self.assertIn("Ủng hộ DeskFlow", source)
+        self.assertIn("Support DeskFlow", source)
+        self.assertIn("Completely optional", source)
+
+
 if __name__ == "__main__":
     unittest.main()

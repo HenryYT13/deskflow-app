@@ -249,7 +249,7 @@ only once the backend confirms it. The backend owns the QR proxy and SePay webho
 
 ## 10. Current Project Status
 
-- **Stable:** Core REST pairing, Focus Lock policies (with unit tests on all 4 app platforms), Notes/Countdowns authoritative CRUD, Clock Style Studio (7 styles), Morse Code bidirectional converter, TKB/Weather/Calendar/Spotify integrations, CI release pipelines for all 5 targets.
+- **Stable:** Core REST pairing, Focus Lock policies (with unit tests on all 5 native client platforms), Notes/Countdowns authoritative CRUD, Clock Style Studio (7 styles), Morse Code bidirectional converter, TKB/Weather/Calendar/Spotify integrations, optional Donate / Support DeskFlow section inside Settings across all 6 platforms (Android, iOS, Web, macOS, Windows, Linux — backed by server-authoritative `/api/donations*` + VietQR proxy with regression tests), hardware-aware ESP32 OTA telemetry (`mcu`, `chip_id`, `fw_variant`, `external_speaker`, `airplay`, `ota_slot_bytes`) matching backend variant verification, and CI release pipelines for all targets.
 - **Incomplete / Needs Refactoring:**
   - `khkt.ino` is a 5,341-line monolith with a stray [`khkt.ino.pre_validation_backup`](firmware-esp32/khkt/khkt.ino.pre_validation_backup) and blocking `delay()` calls in `v24_views.h`.
   - `shared/api-contracts/` and root/platform READMEs are out of sync with the v4.0.1 feature set.

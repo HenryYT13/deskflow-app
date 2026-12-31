@@ -13,6 +13,7 @@ Status values reflect actual verified source and CI build coverage; physical iPh
 | Spotify Remote Control & AirPlay Picker | IMPLEMENTED_UNIT_TESTED | `/api/app/spotify/status`, `/playback`, `/volume` plus native `AVRoutePickerView` to stream iPhone Spotify/Apple Music audio directly to DeskFlow via AirPlay 1 (RAOP). |
 | Station Hardware Controls | IMPLEMENTED_UNIT_TESTED | LED on/off/color/brightness, Display view switcher (with `/switch-view` fallback), Clock Style Studio, Morse studio, Emergency Alarm stop. |
 | Alarms & Timetable | IMPLEMENTED | Alarms list/create/toggle/delete and Today's Timetable view. |
+| Optional Donate / Support DeskFlow in Settings | IMPLEMENTED_UNIT_TESTED | Dedicated `Section("Support DeskFlow")` inside `SettingsTab` opening `DonationSupportView` (uses backend `/api/donations*` + server-proxied VietQR `/api/donations/{id}/payment-qr`, 3s server confirmation polling, strictly optional with zero gated features). |
 | App Intents (Siri & Shortcuts) | IMPLEMENTED | `StartDeskFlowFocusIntent`, `CheckDeskFlowFocusIntent`, `ToggleDeskFlowLampIntent`, `SwitchDeskFlowViewIntent`, `DeskFlowAppShortcuts` (`AppIntents`, iOS 16+). |
 | Local Notifications | IMPLEMENTED | `UNUserNotificationCenter` Focus-completion reminders (`DeskFlowNotificationManager`). |
 | Live Activities (`ActivityKit`) | PARTIAL (APP-SIDE) | `DeskFlowFocusAttributes` and `DeskFlowLiveActivityManager` implemented with `NSSupportsLiveActivities=true`; Lock Screen / Dynamic Island rendering requires a signed Widget Extension bundle (Apple Developer provisioning). |

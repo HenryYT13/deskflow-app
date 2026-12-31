@@ -969,7 +969,15 @@
 
                     <StackPanel x:Name="SettingsPanel" Spacing="16" Visibility="Collapsed">
                         <TextBlock Text="Cài đặt &amp; Giao diện ứng dụng" FontSize="24" FontWeight="Bold" />
-                        <Button Content="Ủng hộ DeskFlow" Click="OpenDonation_Click" />
+
+                        <!-- Ủng hộ DeskFlow (Tùy chọn / Optional Support DeskFlow) -->
+                        <Border x:Name="SupportDeskFlowCard" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16">
+                            <StackPanel Spacing="10">
+                                <TextBlock x:Name="SupportCardTitle" Text="Ủng hộ DeskFlow" FontWeight="Bold" FontSize="15" />
+                                <TextBlock x:Name="SupportCardSubtitle" Text="Hoàn toàn tự nguyện — mọi tính năng DeskFlow đều miễn phí và không bị giới hạn. Mã QR và thông tin chuyển khoản được cấp trực tiếp từ DeskFlow Backend." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                <Button x:Name="OpenDonationButton" Content="Mở trang Ủng hộ &amp; QR" Click="OpenDonation_Click" Style="{StaticResource AccentButtonStyle}" />
+                            </StackPanel>
+                        </Border>
 
                         <!-- Ngôn ngữ & Chế độ tối ESP32 độc lập -->
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16">

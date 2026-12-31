@@ -10,6 +10,7 @@
 #include <vector>
 #include <time.h>
 #include <mbedtls/base64.h>
+#include <esp_ota_ops.h>
 
 #define DESKFLOW_FW_VERSION "4.0.1"
 
@@ -4272,13 +4273,28 @@ void publishDeviceStatus() {
   float v = readBatteryVoltage();
   int pct = calculateBatteryPct(v);
 
-  DynamicJsonDocument doc(384);
+  DynamicJsonDocument doc(512);
   doc["battery_pct"] = pct;  // Real ADC battery telemetry (never faked)
   doc["voltage"] = serialized(String(v, 2));
   doc["virtual_battery"] = virtualBatteryEnabled;
   doc["display_battery_pct"] = virtualBatteryEnabled ? 100 : pct;
   doc["wifi_rssi"] = WiFi.RSSI();
   doc["fw_version"] = DESKFLOW_FW_VERSION;
+  // Hardware & firmware variant identity for safe OTA selection
+  doc["mcu"] = "esp32s3";
+  doc["chip_id"] = 9;
+  doc["flash_mb"] = (uint32_t)(ESP.getFlashChipSize() / (1024UL * 1024UL));
+  doc["psram_mb"] = (uint32_t)(ESP.getPsramSize() / (1024UL * 1024UL));
+  doc["external_speaker"] = (DESKFLOW_ENABLE_EXTERNAL_SPEAKER != 0);
+  doc["airplay"] = (DESKFLOW_ENABLE_AIRPLAY != 0);
+  doc["sd_card"] = (DESKFLOW_ENABLE_SDCARD != 0);
+  doc["fw_variant"] = (DESKFLOW_ENABLE_EXTERNAL_SPEAKER || DESKFLOW_ENABLE_AIRPLAY)
+                          ? "esp32s3-speaker-airplay"
+                          : "esp32s3-standard";
+  const esp_partition_t* runningPart = esp_ota_get_running_partition();
+  if (runningPart != nullptr) {
+    doc["ota_slot_bytes"] = (uint32_t)runningPart->size;
+  }
   // Report the screen currently shown so every client can stay in sync.
   doc["active_view"] = srvStats.activeView;
   doc["language"] = stationEnglish ? "en" : "vi";

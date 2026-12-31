@@ -1,6 +1,8 @@
 <resources>
     <string name="donation_title">Ủng hộ DeskFlow</string>
     <string name="donation_subtitle">Tạo và theo dõi giao dịch đã xác minh</string>
+    <string name="donation_settings_desc">Hoàn toàn tự nguyện — mọi tính năng DeskFlow đều miễn phí và không bị giới hạn. Mã QR và thông tin chuyển khoản được cấp trực tiếp từ DeskFlow Backend.</string>
+    <string name="donation_settings_action">Mở trang Ủng hộ &amp; QR</string>
     <string name="app_name">Deskflow</string>
     <string name="app_subtitle">Trợ thủ làm việc và học tập đồng bộ IoT</string>
 

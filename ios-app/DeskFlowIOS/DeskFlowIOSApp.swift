@@ -2,6 +2,9 @@ import SwiftUI
 #if canImport(AVKit)
 import AVKit
 #endif
+#if canImport(UIKit)
+import UIKit
+#endif
 
 @main
 struct DeskFlowIOSApp: App {
@@ -738,6 +741,26 @@ private struct SettingsTab: View {
                     }
                 }
 
+                Section("Support DeskFlow") {
+                    NavigationLink {
+                        DonationSupportView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "heart.fill")
+                                .foregroundStyle(.pink)
+                                .font(.title3)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Donate / Support DeskFlow")
+                                    .font(.subheadline.weight(.semibold))
+                                Text("Completely optional — all DeskFlow features remain free and unlocked.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("settings_donate_section")
+                }
+
                 Section("Notifications & Siri Shortcuts") {
                     HStack {
                         Text("Local Notifications")
@@ -775,6 +798,257 @@ private struct SettingsTab: View {
                 }
             }
             .navigationTitle("Settings")
+        }
+    }
+}
+
+private struct DonationSupportView: View {
+    @EnvironmentObject private var model: DeskFlowIOSAppModel
+    @State private var donorName = ""
+    @State private var message = ""
+    @State private var anonymous = false
+    @State private var donation: DonationResponse?
+    @State private var history: [DonationRecord] = []
+    @State private var stats: DonationStatistics?
+    @State private var confirmedAmount: Int?
+    @State private var copiedLabel: String?
+    @State private var errorMessage = ""
+    @State private var isBusy = false
+
+    private let historyKey = "deskflow_ios_donation_ids_v1"
+
+    private var currencyFormatter: NumberFormatter {
+        let f = NumberFormatter()
+        f.numberStyle = .currency
+        f.currencyCode = "VND"
+        f.locale = Locale(identifier: "vi_VN")
+        f.maximumFractionDigits = 0
+        return f
+    }
+
+    private func formatVnd(_ value: Int) -> String {
+        currencyFormatter.string(from: NSNumber(value: value)) ?? "\(value) VND"
+    }
+
+    private func loadStoredIds() -> [String] {
+        UserDefaults.standard.stringArray(forKey: historyKey) ?? []
+    }
+
+    private func saveStoredId(_ id: String) {
+        let updated = [id] + loadStoredIds().filter { $0 != id }
+        UserDefaults.standard.set(Array(updated.prefix(50)), forKey: historyKey)
+    }
+
+    private func copyToClipboard(_ value: String, label: String) {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = value
+        #endif
+        copiedLabel = label
+    }
+
+    private func loadSummary() async {
+        async let statsTask = try? model.client.getDonationStatistics()
+        let ids = loadStoredIds()
+        async let historyTask = ids.isEmpty ? [] : (try? model.client.getDonationHistory(ids: ids)) ?? []
+        stats = await statsTask
+        history = await historyTask
+    }
+
+    var body: some View {
+        List {
+            Section {
+                HStack(spacing: 12) {
+                    Image(systemName: "heart.fill")
+                        .foregroundStyle(.pink)
+                        .font(.title2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Support DeskFlow")
+                            .font(.headline)
+                        Text("Donations are completely optional and never gate any feature. Payment instructions and QR codes are issued and verified by DeskFlow Backend.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+
+            if let confirmedAmount {
+                Section {
+                    Label(
+                        "Received \(formatVnd(confirmedAmount)). Thank you for supporting DeskFlow!",
+                        systemImage: "checkmark.circle.fill"
+                    )
+                    .foregroundStyle(.green)
+                }
+            }
+
+            if let donation {
+                Section("Active Support Request") {
+                    HStack {
+                        Text("Status")
+                        Spacer()
+                        Text(donation.donation.status.capitalized)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(donation.donation.status == "completed" ? .green : .orange)
+                    }
+                    if let amount = donation.donation.amountVnd, amount > 0 {
+                        HStack {
+                            Text("Amount")
+                            Spacer()
+                            Text(formatVnd(amount))
+                        }
+                    }
+                    if let payment = donation.payment {
+                        if let qrUrl = URL(string: payment.qrImageUrl) {
+                            HStack {
+                                Spacer()
+                                AsyncImage(url: qrUrl) { phase in
+                                    switch phase {
+                                    case .success(let image):
+                                        image
+                                            .resizable()
+                                            .interpolation(.none)
+                                            .scaledToFit()
+                                            .frame(width: 220, height: 220)
+                                            .background(Color.white)
+                                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                                    case .failure:
+                                        Text("QR unavailable — use bank details below.")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    default:
+                                        ProgressView()
+                                            .frame(width: 220, height: 220)
+                                    }
+                                }
+                                Spacer()
+                            }
+                            .padding(.vertical, 6)
+                        }
+                        LabeledContent("Bank", value: payment.bank)
+                        Button {
+                            copyToClipboard(payment.account, label: "Account copied")
+                        } label: {
+                            LabeledContent("Account", value: payment.account)
+                        }
+                        if let holder = payment.accountHolder, !holder.isEmpty {
+                            LabeledContent("Account Holder", value: holder)
+                        }
+                        Button {
+                            copyToClipboard(payment.memo, label: "Transfer memo copied")
+                        } label: {
+                            LabeledContent("Transfer Memo", value: payment.memo)
+                        }
+                        Text("Transfer any amount you choose and keep the transfer memo unchanged so the server can verify it automatically.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if donation.donation.status == "pending" {
+                        Text("Payment details are not configured on the backend right now. Please try again later.")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+
+            if donation?.donation.status != "pending" || donation?.payment == nil {
+                Section("Create Optional Request") {
+                    TextField("Donor name (optional)", text: $donorName)
+                        .disabled(anonymous)
+                    TextField("Message (optional)", text: $message)
+                    Toggle("Donate anonymously", isOn: $anonymous)
+                    Button {
+                        Task {
+                            isBusy = true
+                            errorMessage = ""
+                            confirmedAmount = nil
+                            do {
+                                let created = try await model.client.createDonation(
+                                    amountVnd: nil,
+                                    donorName: donorName,
+                                    message: message,
+                                    anonymous: anonymous
+                                )
+                                donation = created
+                                saveStoredId(created.donation.id)
+                                await loadSummary()
+                            } catch {
+                                errorMessage = error.localizedDescription
+                            }
+                            isBusy = false
+                        }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text(isBusy ? "Creating..." : "Create Support Request")
+                                .fontWeight(.semibold)
+                            Spacer()
+                        }
+                    }
+                    .disabled(isBusy)
+                }
+            }
+
+            if let copiedLabel {
+                Section {
+                    Text(copiedLabel)
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                }
+            }
+
+            if !errorMessage.isEmpty {
+                Section {
+                    Text(errorMessage)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
+
+            if let stats {
+                Section("Verified Community Support") {
+                    LabeledContent("Confirmed Total", value: formatVnd(stats.completedAmountVnd))
+                    LabeledContent("Confirmed Donations", value: "\(stats.completedCount)")
+                }
+            }
+
+            if !history.isEmpty {
+                Section("History on This iPhone") {
+                    ForEach(history) { item in
+                        HStack {
+                            Text(item.amountVnd.map { formatVnd($0) } ?? item.paymentCode)
+                                .font(.subheadline)
+                            Spacer()
+                            Text(item.status.capitalized)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Support DeskFlow")
+        .task {
+            await loadSummary()
+        }
+        .task(id: donation?.donation.id) {
+            guard let session = donation?.donation, session.status == "pending" else { return }
+            repeat {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard !Task.isCancelled else { return }
+                if let updated = try? await model.client.getDonation(id: session.id),
+                   updated.donation.id == session.id {
+                    errorMessage = ""
+                    donation = updated
+                    if updated.donation.status == "completed",
+                       let amt = updated.donation.amountVnd, amt > 0 {
+                        confirmedAmount = amt
+                    }
+                    if updated.donation.status != "pending" {
+                        await loadSummary()
+                        return
+                    }
+                }
+            } while Date().timeIntervalSince1970 < Double(session.expiresAt)
         }
     }
 }

@@ -139,4 +139,44 @@ final class DeskFlowTests: XCTestCase {
         XCTAssertEqual(statusDecoded.deviceToken, "tok_1")
         XCTAssertEqual(statusDecoded.pairedAt, "2026-11-11T03:51:00.123456+00:00")
     }
+
+    func testDonationModelsAndSettingsSupportSection() throws {
+        let json = """
+        {
+          "success": true,
+          "donation": {
+            "id": "don_mac_1",
+            "payment_code": "DFDMAC01",
+            "amount_vnd": null,
+            "anonymous": false,
+            "status": "pending",
+            "created_at": 1700000000,
+            "expires_at": 1700086400
+          },
+          "payment": {
+            "bank": "MB",
+            "account": "0000000000",
+            "account_holder": "DESKFLOW",
+            "amount_vnd": null,
+            "memo": "DFDMAC01",
+            "qr_image_url": "https://df.api.thetechdude.io.vn/api/donations/don_mac_1/payment-qr"
+          }
+        }
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(DonationResponseDto.self, from: json)
+        XCTAssertEqual(decoded.donation.id, "don_mac_1")
+        XCTAssertEqual(decoded.donation.status, "pending")
+        XCTAssertNil(decoded.donation.amountVnd)
+        XCTAssertEqual(decoded.payment?.memo, "DFDMAC01")
+
+        let splitViewUrl = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("DeskFlow/Views/MainSplitView.swift")
+        let splitViewSource = try String(contentsOf: splitViewUrl, encoding: .utf8)
+        XCTAssertTrue(splitViewSource.contains("onOpenDonate: { selectedSection = .donate }"))
+        XCTAssertTrue(splitViewSource.contains("Support DeskFlow"))
+        XCTAssertTrue(splitViewSource.contains("Ủng hộ DeskFlow"))
+        XCTAssertTrue(splitViewSource.contains("Completely optional"))
+    }
 }

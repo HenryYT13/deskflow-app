@@ -378,3 +378,103 @@ public struct StandaloneFocusSession: Equatable, Sendable {
         startedAt = nil
     }
 }
+
+// MARK: - Optional Donations (Server-Authoritative SePay / VietQR)
+
+public struct DonationRecord: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let paymentCode: String
+    public let amountVnd: Int?
+    public let anonymous: Bool
+    public let status: String
+    public let createdAt: Int
+    public let expiresAt: Int
+    public let completedAt: Int?
+
+    public init(
+        id: String,
+        paymentCode: String,
+        amountVnd: Int? = nil,
+        anonymous: Bool = false,
+        status: String,
+        createdAt: Int,
+        expiresAt: Int,
+        completedAt: Int? = nil
+    ) {
+        self.id = id
+        self.paymentCode = paymentCode
+        self.amountVnd = amountVnd
+        self.anonymous = anonymous
+        self.status = status
+        self.createdAt = createdAt
+        self.expiresAt = expiresAt
+        self.completedAt = completedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, anonymous, status
+        case paymentCode = "payment_code"
+        case amountVnd = "amount_vnd"
+        case createdAt = "created_at"
+        case expiresAt = "expires_at"
+        case completedAt = "completed_at"
+    }
+}
+
+public struct DonationPayment: Codable, Equatable, Sendable {
+    public let bank: String
+    public let account: String
+    public let accountHolder: String?
+    public let amountVnd: Int?
+    public let memo: String
+    public let qrImageUrl: String
+
+    public init(
+        bank: String,
+        account: String,
+        accountHolder: String? = nil,
+        amountVnd: Int? = nil,
+        memo: String,
+        qrImageUrl: String
+    ) {
+        self.bank = bank
+        self.account = account
+        self.accountHolder = accountHolder
+        self.amountVnd = amountVnd
+        self.memo = memo
+        self.qrImageUrl = qrImageUrl
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case bank, account, memo
+        case accountHolder = "account_holder"
+        case amountVnd = "amount_vnd"
+        case qrImageUrl = "qr_image_url"
+    }
+}
+
+public struct DonationResponse: Codable, Equatable, Sendable {
+    public let success: Bool?
+    public let donation: DonationRecord
+    public let payment: DonationPayment?
+}
+
+public struct DonationHistoryResponse: Codable, Equatable, Sendable {
+    public let success: Bool?
+    public let donations: [DonationRecord]
+}
+
+public struct DonationStatistics: Codable, Equatable, Sendable {
+    public let completedCount: Int
+    public let completedAmountVnd: Int
+
+    enum CodingKeys: String, CodingKey {
+        case completedCount = "completed_count"
+        case completedAmountVnd = "completed_amount_vnd"
+    }
+}
+
+public struct DonationStatisticsResponse: Codable, Equatable, Sendable {
+    public let success: Bool?
+    public let statistics: DonationStatistics
+}

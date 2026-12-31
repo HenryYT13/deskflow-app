@@ -378,8 +378,7 @@ public struct MainSplitView: View {
                         case .donate:
                             DonationMacView(client: client)
                         case .settings:
-                            Button(tr("Ủng hộ DeskFlow")) { selectedSection = .donate }
-                            SettingsMacView(client: client)
+                            SettingsMacView(client: client, onOpenDonate: { selectedSection = .donate })
                         }
                     }
                     .padding(26)
@@ -3294,6 +3293,7 @@ private struct DayTimetableCard: View {
 
 private struct SettingsMacView: View {
     @ObservedObject var client: DeskFlowApiClient
+    var onOpenDonate: () -> Void = {}
     @State private var showingRenameAlert: Bool = false
     @State private var renameTargetDeviceId: String = ""
     @State private var renameTargetNewName: String = ""
@@ -3303,6 +3303,25 @@ private struct SettingsMacView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(isVi ? "Cài đặt & Giao diện ứng dụng" : "Settings & Appearance")
                 .font(.title.bold())
+
+            // 0. Optional Support / Donate DeskFlow
+            LiquidGlassCard(isVi ? "Ủng hộ DeskFlow" : "Support DeskFlow", icon: "heart.fill", iconColor: Color(hex: "#fb7185")) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(
+                        isVi
+                            ? "Hoàn toàn tự nguyện — mọi tính năng DeskFlow đều miễn phí và không bị giới hạn. Mã QR và thông tin chuyển khoản được cấp trực tiếp từ DeskFlow Backend."
+                            : "Completely optional — all DeskFlow features remain free and unlocked. QR codes and bank transfer details are issued directly by DeskFlow Backend."
+                    )
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+
+                    Button(isVi ? "Mở trang Ủng hộ & QR" : "Open Support & QR") {
+                        onOpenDonate()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color(hex: "#fb7185"))
+                }
+            }
 
             // 1. Language & Independent ESP32 Dark Mode
             LiquidGlassCard(isVi ? "Ngôn ngữ & Chế độ tối ESP32 Độc lập" : "Language & ESP32 Hardware Theme", icon: "gearshape.fill", iconColor: .indigo) {

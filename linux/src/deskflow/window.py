@@ -3564,12 +3564,36 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
 
     def _build_settings_page(self) -> Gtk.Widget:
         page = Adw.PreferencesPage()
+        is_vi = self.config_store.config.language == "vi"
 
-        support = Adw.PreferencesGroup()
-        donate = Gtk.Button(label="Ủng hộ DeskFlow")
-        donate.connect("clicked", lambda *_: self.content_stack.set_visible_child_name("donate"))
-        support.add(donate)
-        page.add(support)
+        self.support_group = Adw.PreferencesGroup(
+            title="Ủng hộ DeskFlow" if is_vi else "Support DeskFlow",
+            description=(
+                "Hoàn toàn tự nguyện — mọi tính năng DeskFlow đều miễn phí và không bị giới hạn. "
+                "Mã QR và thông tin chuyển khoản được cấp trực tiếp từ DeskFlow Backend."
+                if is_vi
+                else "Completely optional — all DeskFlow features remain free and unlocked. "
+                "QR codes and bank transfer details are issued directly by DeskFlow Backend."
+            ),
+        )
+        self.support_row = Adw.ActionRow(
+            title="Ủng hộ DeskFlow" if is_vi else "Support DeskFlow",
+            subtitle=(
+                "Mở trang mã QR & thông tin chuyển khoản được xác minh qua máy chủ"
+                if is_vi
+                else "Open server-verified QR code and bank transfer details"
+            ),
+        )
+        self.support_donate_btn = Gtk.Button(
+            label="Mở trang Ủng hộ & QR" if is_vi else "Open Support & QR",
+            valign=Gtk.Align.CENTER,
+        )
+        self.support_donate_btn.add_css_class("suggested-action")
+        self.support_donate_btn.connect("clicked", lambda *_: self.content_stack.set_visible_child_name("donate"))
+        self.support_row.add_suffix(self.support_donate_btn)
+        self.support_row.set_activatable_widget(self.support_donate_btn)
+        self.support_group.add(self.support_row)
+        page.add(self.support_group)
 
         # Theme & Scheduled Dark Mode group
         theme_group = Adw.PreferencesGroup(
@@ -3781,8 +3805,27 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
             "calendar": ("Lịch Google (Calendar)", "Google Calendar"),
             "tools": ("Công cụ & Groq AI", "Tools & Groq AI"),
             "focus": ("Chế độ tập trung", "Focus Mode"),
+            "donate": ("Ủng hộ DeskFlow", "Support DeskFlow"),
             "settings": ("Cài đặt & Giao diện", "Settings & Appearance"),
         }
+        if hasattr(self, "support_group"):
+            self.support_group.set_title("Ủng hộ DeskFlow" if is_vi else "Support DeskFlow")
+            self.support_group.set_description(
+                "Hoàn toàn tự nguyện — mọi tính năng DeskFlow đều miễn phí và không bị giới hạn. "
+                "Mã QR và thông tin chuyển khoản được cấp trực tiếp từ DeskFlow Backend."
+                if is_vi
+                else "Completely optional — all DeskFlow features remain free and unlocked. "
+                "QR codes and bank transfer details are issued directly by DeskFlow Backend."
+            )
+        if hasattr(self, "support_row"):
+            self.support_row.set_title("Ủng hộ DeskFlow" if is_vi else "Support DeskFlow")
+            self.support_row.set_subtitle(
+                "Mở trang mã QR & thông tin chuyển khoản được xác minh qua máy chủ"
+                if is_vi
+                else "Open server-verified QR code and bank transfer details"
+            )
+        if hasattr(self, "support_donate_btn"):
+            self.support_donate_btn.set_label("Mở trang Ủng hộ & QR" if is_vi else "Open Support & QR")
         sidebar = getattr(self, "sidebar_list", None)
         if sidebar is not None:
             index = 0

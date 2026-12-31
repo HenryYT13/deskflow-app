@@ -10,6 +10,7 @@
 #include <vector>
 #include <time.h>
 #include <mbedtls/base64.h>
+#include <esp_ota_ops.h>
 
 #define DESKFLOW_FW_VERSION "4.0.1"
 
@@ -3969,11 +3970,23 @@ void publishDeviceStatus() {
   float v = readBatteryVoltage();
   int pct = calculateBatteryPct(v);
 
-  DynamicJsonDocument doc(320);
+  DynamicJsonDocument doc(512);
   doc["battery_pct"] = pct;
   doc["voltage"] = serialized(String(v, 2));
   doc["wifi_rssi"] = WiFi.RSSI();
   doc["fw_version"] = DESKFLOW_FW_VERSION;
+  // Hardware & firmware variant identity for safe OTA selection
+  doc["mcu"] = "esp32";
+  doc["chip_id"] = 0;
+  doc["flash_mb"] = (uint32_t)(ESP.getFlashChipSize() / (1024UL * 1024UL));
+  doc["psram_mb"] = 0;
+  doc["external_speaker"] = false;
+  doc["airplay"] = false;
+  doc["fw_variant"] = "esp32-classic";
+  const esp_partition_t* runningPart = esp_ota_get_running_partition();
+  if (runningPart != nullptr) {
+    doc["ota_slot_bytes"] = (uint32_t)runningPart->size;
+  }
   // Report the screen currently shown so every client can stay in sync.
   doc["active_view"] = srvStats.activeView;
   doc["language"] = stationEnglish ? "en" : "vi";

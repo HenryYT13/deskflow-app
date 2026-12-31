@@ -161,6 +161,122 @@ final class DeskFlowIOSCoreTests: XCTestCase {
         XCTAssertFalse(session.isActive)
         XCTAssertEqual(session.remainingSeconds, 0)
     }
+
+    func testOptionalDonationFlowEndpoints() async throws {
+        PairingURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            // Donations must remain optional and work without requiring a paired Authorization header
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            switch (request.httpMethod ?? "", path) {
+            case ("POST", "/api/donations"):
+                return (201, Data("""
+                {
+                  "success": true,
+                  "donation": {
+                    "id": "don_ios_1",
+                    "payment_code": "DFD1234ABCD",
+                    "amount_vnd": null,
+                    "anonymous": false,
+                    "status": "pending",
+                    "created_at": 1700000000,
+                    "expires_at": 1700086400
+                  },
+                  "payment": {
+                    "bank": "MB",
+                    "account": "0000000000",
+                    "account_holder": "DESKFLOW",
+                    "amount_vnd": null,
+                    "memo": "DFD1234ABCD",
+                    "qr_image_url": "https://df.api.thetechdude.io.vn/api/donations/don_ios_1/payment-qr"
+                  }
+                }
+                """.utf8))
+            case ("GET", "/api/donations/don_ios_1"):
+                return (200, Data("""
+                {
+                  "success": true,
+                  "donation": {
+                    "id": "don_ios_1",
+                    "payment_code": "DFD1234ABCD",
+                    "amount_vnd": 50000,
+                    "anonymous": false,
+                    "status": "completed",
+                    "created_at": 1700000000,
+                    "expires_at": 1700086400,
+                    "completed_at": 1700000120
+                  },
+                  "payment": null
+                }
+                """.utf8))
+            case ("POST", "/api/donations/history"):
+                return (200, Data("""
+                {
+                  "success": true,
+                  "donations": [
+                    {
+                      "id": "don_ios_1",
+                      "payment_code": "DFD1234ABCD",
+                      "amount_vnd": 50000,
+                      "anonymous": false,
+                      "status": "completed",
+                      "created_at": 1700000000,
+                      "expires_at": 1700086400
+                    }
+                  ]
+                }
+                """.utf8))
+            case ("GET", "/api/donations/statistics"):
+                return (200, Data("""
+                {
+                  "success": true,
+                  "statistics": { "completed_count": 3, "completed_amount_vnd": 150000 }
+                }
+                """.utf8))
+            default:
+                XCTFail("Unexpected donation route: \(request.httpMethod ?? "") \(path)")
+                return (404, Data())
+            }
+        }
+
+        let client = DeskFlowAPIClient(
+            baseURL: URL(string: "https://df.api.thetechdude.io.vn")!,
+            tokenStore: InMemoryTokenStore(),
+            metadataStore: InMemoryMetadataStore(),
+            session: makeTestSession(PairingURLProtocol.self)
+        )
+
+        let created = try await client.createDonation(amountVnd: nil, donorName: "Tester", message: "Great project", anonymous: false)
+        XCTAssertEqual(created.donation.id, "don_ios_1")
+        XCTAssertEqual(created.donation.status, "pending")
+        XCTAssertNil(created.donation.amountVnd)
+        XCTAssertEqual(created.payment?.qrImageUrl, "https://df.api.thetechdude.io.vn/api/donations/don_ios_1/payment-qr")
+
+        let fetched = try await client.getDonation(id: "don_ios_1")
+        XCTAssertEqual(fetched.donation.status, "completed")
+        XCTAssertEqual(fetched.donation.amountVnd, 50000)
+
+        let history = try await client.getDonationHistory(ids: ["don_ios_1"])
+        XCTAssertEqual(history.count, 1)
+        XCTAssertEqual(history[0].id, "don_ios_1")
+
+        let stats = try await client.getDonationStatistics()
+        XCTAssertEqual(stats.completedCount, 3)
+        XCTAssertEqual(stats.completedAmountVnd, 150000)
+    }
+
+    func testSettingsTabIncludesSupportDeskFlowSection() throws {
+        let appFile = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("DeskFlowIOS/DeskFlowIOSApp.swift")
+        let source = try String(contentsOf: appFile, encoding: .utf8)
+        XCTAssertTrue(source.contains("Section(\"Support DeskFlow\")"))
+        XCTAssertTrue(source.contains("settings_donate_section"))
+        XCTAssertTrue(source.contains("DonationSupportView()"))
+        XCTAssertTrue(source.contains("Completely optional"))
+    }
 }
 
 private func requestBodyData(_ request: URLRequest) -> Data? {

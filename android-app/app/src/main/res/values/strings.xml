@@ -1,6 +1,8 @@
 <resources>
     <string name="donation_title">Support DeskFlow</string>
     <string name="donation_subtitle">Create and track a verified donation</string>
+    <string name="donation_settings_desc">Completely optional — all DeskFlow features remain free and unlocked. QR codes and bank transfer details are issued directly by DeskFlow Backend.</string>
+    <string name="donation_settings_action">Open Support &amp; QR</string>
     <string name="app_name">Deskflow</string>
     <string name="app_subtitle">IoT-Synchronized Productivity Companion</string>
 
