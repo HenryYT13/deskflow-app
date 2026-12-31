@@ -145,6 +145,12 @@ def main() -> int:
             f'DeskFlow-iOS-SwiftUI/{ver}',
             0,
         ),
+        (
+            ROOT / "ios-app/DeskFlowIOSCore/Sources/DeskFlowIOSCore/DeskFlowAPIClient.swift",
+            r'private let deskFlowClientVersion = "[0-9.]+"',
+            f'private let deskFlowClientVersion = "{ver}"',
+            0,
+        ),
     ]
 
     changed = []

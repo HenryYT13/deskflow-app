@@ -489,8 +489,9 @@ public class DeskFlowTests
             new WindowsAppSettings { ApiUrl = "https://mock.deskflow.local" },
             new HttpClient(handler));
 
-        var res = await client.CreateDonationAsync(null, null, null, true);
+        var (ok, res, err) = await client.CreateDonationAsync(null, null, true);
 
+        Assert.True(ok, err);
         Assert.Equal("POST", capturedMethod);
         Assert.Equal("/api/donations", capturedPath);
         Assert.NotNull(res);

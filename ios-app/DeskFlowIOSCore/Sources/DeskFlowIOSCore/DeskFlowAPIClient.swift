@@ -12,7 +12,7 @@ public enum DeskFlowAPIError: Error, Equatable, Sendable {
 }
 
 private let deskFlowDefaultBaseURL = URL(string: "https://df.api.thetechdude.io.vn")!
-private let deskFlowClientVersion = "4.0.1"
+private let deskFlowClientVersion = "4.0.2"
 
 @MainActor
 public final class DeskFlowAPIClient: ObservableObject {

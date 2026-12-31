@@ -43,7 +43,7 @@ final class DeskFlowIOSCoreTests: XCTestCase {
             XCTAssertEqual(object["pairing_code"], "ABCD1234")
             XCTAssertEqual(object["device_name"], "Test iPhone")
             XCTAssertEqual(object["platform"], "ios")
-            XCTAssertEqual(object["client_version"], "4.0.1")
+            XCTAssertEqual(object["client_version"], "4.0.2")
             XCTAssertEqual(object["code"], "ABCD1234")
             return (200, Data(#"{"success":true,"device_token":"token-123","device_id":"device-123","device_name":"Test iPhone","scopes":["focus","control"],"expires_at":"2030-01-01T00:00:00Z","paired_at":"2026-12-31T00:00:00Z"}"#.utf8))
         }
@@ -162,6 +162,7 @@ final class DeskFlowIOSCoreTests: XCTestCase {
         XCTAssertEqual(session.remainingSeconds, 0)
     }
 
+    @MainActor
     func testOptionalDonationFlowEndpoints() async throws {
         PairingURLProtocol.handler = { request in
             let path = request.url?.path ?? ""
@@ -238,11 +239,12 @@ final class DeskFlowIOSCoreTests: XCTestCase {
             }
         }
 
+        defer { PairingURLProtocol.handler = nil }
         let client = DeskFlowAPIClient(
             baseURL: URL(string: "https://df.api.thetechdude.io.vn")!,
+            session: makeTestSession(PairingURLProtocol.self),
             tokenStore: InMemoryTokenStore(),
-            metadataStore: InMemoryMetadataStore(),
-            session: makeTestSession(PairingURLProtocol.self)
+            metadataStore: InMemorySessionMetadataStore()
         )
 
         let created = try await client.createDonation(amountVnd: nil, donorName: "Tester", message: "Great project", anonymous: false)
