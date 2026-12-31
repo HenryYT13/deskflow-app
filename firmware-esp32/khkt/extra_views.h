@@ -276,9 +276,8 @@ inline void captureAndUploadScreenshot() {
 
   {
     WiFiClientSecure client;
-    client.setInsecure();
     HTTPClient http;
-    if (http.begin(client, "https://df.api.thetechdude.io.vn/api/app/station/screenshot?w=240&h=320")) {
+    if (deskflow::station::beginHttps(http, client, deskflow::station::HttpsRoute::screenshot)) {
       http.setTimeout(15000);
       http.addHeader("Content-Type", "application/octet-stream");
       int code = http.POST(rle.data(), rle.size());

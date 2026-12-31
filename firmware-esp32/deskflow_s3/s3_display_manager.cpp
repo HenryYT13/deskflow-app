@@ -277,6 +277,18 @@ bool S3DisplayManager::present(bool forceFull) {
   _stats.lastDirtyRows = dirtyRows;
   _stats.lastDirtyPixels = dirtyPixels;
   _stats.lastFlushMs = static_cast<uint32_t>(millis() - startMs);
+#if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
+  static unsigned long lastReportMs = 0;
+  if (millis() - lastReportMs >= 30000UL) {
+    lastReportMs = millis();
+    Serial.printf("[DISP] flushes=%lu skipped=%lu rows=%lu pixels=%lu last_ms=%lu\n",
+                  static_cast<unsigned long>(_stats.totalFlushes),
+                  static_cast<unsigned long>(_stats.skippedCleanFlushes),
+                  static_cast<unsigned long>(_stats.lastDirtyRows),
+                  static_cast<unsigned long>(_stats.lastDirtyPixels),
+                  static_cast<unsigned long>(_stats.lastFlushMs));
+  }
+#endif
   return true;
 }
 

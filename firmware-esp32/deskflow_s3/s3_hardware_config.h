@@ -28,19 +28,19 @@
 #endif
 
 // --- Feature Flags ---
-// Peripherals that require external breakout wiring remain disabled (0) by default
-// so a stock ESP32-S3 N16R8 DevKit compiles and boots cleanly.
+// MicroSD remains opt-in. Speaker-enabled builds use GPIO18 to keep the
+// external MAX98357A muted until a notification starts.
 // PSRAM framebuffer & scalable memory tracking are enabled by default on S3.
 #ifndef DESKFLOW_ENABLE_SDCARD
 #define DESKFLOW_ENABLE_SDCARD 0
 #endif
 
 #ifndef DESKFLOW_ENABLE_AUDIO
-#define DESKFLOW_ENABLE_AUDIO 0
+#define DESKFLOW_ENABLE_AUDIO 1
 #endif
 
 #ifndef DESKFLOW_ENABLE_EXTERNAL_SPEAKER
-#define DESKFLOW_ENABLE_EXTERNAL_SPEAKER 0
+#define DESKFLOW_ENABLE_EXTERNAL_SPEAKER DESKFLOW_ENABLE_AUDIO
 #endif
 
 #ifndef DESKFLOW_ENABLE_PSRAM_FRAMEBUFFER
@@ -53,6 +53,21 @@
 
 #if DESKFLOW_ENABLE_EXTERNAL_SPEAKER && !DESKFLOW_ENABLE_AUDIO
 #error "DESKFLOW_ENABLE_EXTERNAL_SPEAKER=1 requires DESKFLOW_ENABLE_AUDIO=1"
+#endif
+
+// Diagnostic overrides: keep the same GPIO wiring when comparing configurations.
+#ifndef DESKFLOW_AUDIO_I2S_PORT
+#define DESKFLOW_AUDIO_I2S_PORT 0
+#endif
+#if DESKFLOW_AUDIO_I2S_PORT != 0 && DESKFLOW_AUDIO_I2S_PORT != 1
+#error "DESKFLOW_AUDIO_I2S_PORT must be 0 or 1"
+#endif
+#ifndef DESKFLOW_TFT_SPI_HZ
+#if DESKFLOW_ENABLE_SDCARD
+#define DESKFLOW_TFT_SPI_HZ 40000000UL
+#else
+#define DESKFLOW_TFT_SPI_HZ 80000000UL
+#endif
 #endif
 
 // --- Display: ST7789 240x320 SPI on Native FSPI (SPI2) IOMUX Pins ---
