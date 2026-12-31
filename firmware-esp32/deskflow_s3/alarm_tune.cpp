@@ -37,7 +37,9 @@ bool alarmTuneIsPlaying() { return playing; }
 void alarmTuneStop() {
   if (toneActive) {
     deskflowAudioStopTone();
+#if !DESKFLOW_ENABLE_EXTERNAL_SPEAKER
     digitalWrite(BUZZER_PIN, HIGH);
+#endif
   }
   playing = false;
   toneActive = false;
@@ -68,7 +70,9 @@ bool alarmTuneUpdate(bool audible) {
   // The tone of the previous note just finished: play its short silence tail.
   if (toneActive) {
     deskflowAudioStopTone();
+#if !DESKFLOW_ENABLE_EXTERNAL_SPEAKER
     digitalWrite(BUZZER_PIN, HIGH);
+#endif
     toneActive = false;
     stepStart = now ? now : 1;
     stepMs = (uint16_t)((lastNoteMs * 12UL) / 100UL);

@@ -132,21 +132,54 @@ public struct SessionMetadata: Codable, Equatable, Sendable {
 }
 
 public struct StationStatus: Codable, Equatable, Sendable {
+    public let online: Bool?
+    public let connected: Bool?
     public let batteryPct: Int?
+    public let displayBatteryPct: Int?
+    public let virtualBattery: Bool?
     public let voltage: Double?
     public let wifiRssi: Int?
     public let currentView: String?
     public let weather: String?
     public let mathActive: Bool?
+    public let externalSpeaker: Bool?
+    public let buzzerEnabled: Bool?
+    public let audioMuted: Bool?
+    public let audioSource: String?
 
     enum CodingKeys: String, CodingKey {
+        case online
+        case connected
         case batteryPct = "battery_pct"
+        case displayBatteryPct = "display_battery_pct"
+        case virtualBattery = "virtual_battery"
         case voltage
         case wifiRssi = "wifi_rssi"
         case currentView = "current_view"
         case weather
         case mathActive = "math_active"
+        case externalSpeaker = "external_speaker"
+        case buzzerEnabled = "buzzer_enabled"
+        case audioMuted = "audio_muted"
+        case audioSource = "audio_source"
     }
+}
+
+public struct DeskFlowMelodyPreset: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let artist: String?
+    public let noteCount: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, artist
+        case noteCount = "note_count"
+    }
+}
+
+public struct MelodyPresetsResponse: Codable, Equatable, Sendable {
+    public let success: Bool?
+    public let presets: [DeskFlowMelodyPreset]?
 }
 
 public struct SystemStatusResponse: Codable, Equatable, Sendable {

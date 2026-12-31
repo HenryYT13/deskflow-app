@@ -12,7 +12,7 @@ public enum DeskFlowAPIError: Error, Equatable, Sendable {
 }
 
 private let deskFlowDefaultBaseURL = URL(string: "https://df.api.thetechdude.io.vn")!
-private let deskFlowClientVersion = "4.0.2"
+private let deskFlowClientVersion = "4.0.3"
 
 @MainActor
 public final class DeskFlowAPIClient: ObservableObject {
@@ -272,6 +272,34 @@ public final class DeskFlowAPIClient: ObservableObject {
         try await sendEmpty(path: "/api/app/control/morse/stop", method: "POST")
     }
 
+    public func triggerBuzz(durationMs: Int = 250) async throws {
+        let clamped = max(50, min(durationMs, 5000))
+        try await sendBodyIgnoringResponse(
+            path: "/api/app/control/alarm/buzz",
+            method: "POST",
+            body: ["duration": clamped]
+        )
+    }
+
+    public func fetchMelodyPresets() async throws -> [DeskFlowMelodyPreset] {
+        let resp: MelodyPresetsResponse = try await send(path: "/api/app/control/melody/presets")
+        return resp.presets ?? []
+    }
+
+    public func playMelodyPreset(id: String) async throws {
+        let clean = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { throw DeskFlowAPIError.validation("Melody preset ID is required.") }
+        try await sendBodyIgnoringResponse(
+            path: "/api/app/control/melody/play",
+            method: "POST",
+            body: ["preset_id": clean]
+        )
+    }
+
+    public func stopMelody() async throws {
+        try await sendEmpty(path: "/api/app/control/melody/stop", method: "POST")
+    }
+
     public func fetchAlarms() async throws -> [DeskFlowAlarm] {
         let envelope: AlarmsEnvelope = try await send(path: "/api/app/control/alarms")
         alarms = envelope.allAlarms
@@ -450,7 +478,7 @@ public final class DeskFlowAPIClient: ObservableObject {
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("DeskFlow-iOS-SwiftUI/4.0.2", forHTTPHeaderField: "User-Agent")
+        request.setValue("DeskFlow-iOS-SwiftUI/4.0.3", forHTTPHeaderField: "User-Agent")
         if authenticated, let token = tokenStore.read(), !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }

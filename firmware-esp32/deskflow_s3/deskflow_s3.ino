@@ -13,7 +13,7 @@
 #include <mbedtls/base64.h>
 #include <esp_ota_ops.h>
 
-#define DESKFLOW_FW_VERSION "4.0.2"
+#define DESKFLOW_FW_VERSION "4.0.3"
 
 // Centralized ESP32-S3 GPIO, memory & expansion flags
 #include "s3_hardware_config.h"
@@ -800,8 +800,12 @@ long focusRemainingSeconds = 0;
 long focusTotalSeconds = 0;
 int focusCycleCount = 0;
 unsigned long focusStatusReceivedMillis = 0;
+bool localTimerActive = false;
+unsigned long localTimerEndMs = 0;
+String localTimerLabel = "";
 void drawFocusView();
 void publishDeviceStatus();  // forward declaration (defined after the web UI)
+void publishAudioAck(const char* command, bool ok, const char* source, const char* detail = "");
 
 String removeAccents(String str) {
   bool isPureAscii = true;
@@ -1176,9 +1180,28 @@ static void stopSpeakerClip(const char* testResult) {
 }
 
 // Only the station loop owns audio state. MQTT and HTTP handlers run there too.
-static bool queueSpeakerTone(unsigned int frequency, unsigned long durationMs, bool diagnostic) {
-  if (isAlarmActive || isMorsePlaying || melodyPlaying || speakerTestActive) return false;
-  if (audioManager.isSourceActive(AudioSource::AirPlay)) return false;
+static void stopConflictingAudioFor(bool preemptAirPlay) {
+  stopSpeakerClip("Speaker clip replaced");
+  if (sdAudioPlayer.isPlaying()) {
+    sdAudioPlayer.stop();
+  }
+  if (preemptAirPlay && (airplayReceiver.isSessionActive() || audioManager.isSourceActive(AudioSource::AirPlay))) {
+    airplayReceiver.disconnectSession();
+    audioManager.releaseSource(AudioSource::AirPlay);
+  }
+}
+
+static bool queueSpeakerTone(unsigned int frequency, unsigned long durationMs, bool diagnostic, bool preemptUserAudio = false) {
+  if (isAlarmActive) return false;
+  if (!preemptUserAudio) {
+    if (isMorsePlaying || melodyPlaying || speakerTestActive) return false;
+    if (audioManager.isSourceActive(AudioSource::AirPlay) || sdAudioPlayer.isPlaying()) return false;
+  } else {
+    if (speakerTestActive && !diagnostic) return false;
+    stopMorsePlayback();
+    melodyStop();
+    stopConflictingAudioFor(true);
+  }
   if (durationMs > SpeakerTone::maxDurationMs) durationMs = SpeakerTone::maxDurationMs;
   if (!speakerTone.begin(DESKFLOW_AUDIO_SAMPLE_RATE, frequency, durationMs)) return false;
   stopSpeakerClip("Speaker test stopped");
@@ -1242,7 +1265,15 @@ static void updateSpeakerClip() {
 void triggerBuzz(unsigned long durationMs = 250, bool force = false) {
   if ((!buzzerEnabled || !navBeepEnabled) && !force) return;
 #if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
-  queueSpeakerTone(2400, durationMs, false);
+  if (audioManager.isMuted()) {
+    if (force) addLog("BUZZER", "Speaker muted; buzz suppressed");
+    return;
+  }
+  bool queued = queueSpeakerTone(2400, durationMs, false, force);
+  if (force) {
+    addLog("BUZZER", queued ? (">>> SPEAKER BUZZ: " + String(durationMs) + "ms")
+                            : ">>> SPEAKER BUZZ BLOCKED (busy/alarm)");
+  }
 #else
   isBuzzing = true;
   buzzStartTime = millis();
@@ -3556,6 +3587,8 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     screenNeedsUpdateAfterLanguage();
   }
   else if (topicStr == "deskflow/focus/status") {
+    String prevPhase = focusPhase;
+    bool prevEnabled = focusEnabled;
     focusEnabled = doc["enabled"] | false;
     focusActive = doc["focus_active"] | false;
     focusPhase = doc["phase"] | (focusEnabled ? "WORK" : "IDLE");
@@ -3564,8 +3597,33 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     focusTotalSeconds = doc["total_seconds"] | 0;
     focusCycleCount = doc["cycle_count"] | 0;
     focusStatusReceivedMillis = millis();
+    if (buzzerEnabled && (focusPhase != prevPhase || focusEnabled != prevEnabled)) {
+      if (focusPhase == "EXPIRED_LOCKED") {
+        triggerBuzz(180, true);
+      } else if (focusPhase == "BREAK" || (prevEnabled && !focusEnabled)) {
+        triggerBuzz(120, false);
+      } else if (!prevEnabled && focusEnabled) {
+        triggerBuzz(65, false);
+      }
+    }
     screenNeedUpdate = true;
     addLog("FOCUS", "Sync: phase=" + focusPhase + " rem=" + String(focusRemainingSeconds) + "s");
+  }
+  else if (topicStr == "deskflow/timer") {
+    String tAction = doc["action"] | "";
+    if (tAction == "start_timer") {
+      long secs = doc["seconds"] | 0;
+      if (secs > 0 && secs <= 86400) {
+        localTimerActive = true;
+        localTimerEndMs = millis() + (unsigned long)secs * 1000UL;
+        localTimerLabel = doc["label"] | (doc["note"] | "Timer");
+        if (buzzerEnabled) triggerBuzz(65, false);
+        addLog("TIMER", "Started local timer: " + localTimerLabel + " (" + String(secs) + "s)");
+      }
+    } else if (tAction == "stop_timer" || tAction == "cancel_timer") {
+      localTimerActive = false;
+      addLog("TIMER", "Stopped local timer");
+    }
   }
   else if (topicStr == "deskflow/schedule" || topicStr == "deskflow/display") {
     String action = doc["action"] | "";
@@ -4096,7 +4154,9 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   else if (topicStr == "deskflow/alarm") {
     String action = doc["action"] | "";
     if (action == "stop_alarm") {
+      bool emergency = (doc["emergency"] | false) || (doc["stop_all_audio"] | false);
       isAlarmActive = false;
+      localTimerActive = false;
 #if !DESKFLOW_ENABLE_EXTERNAL_SPEAKER
       isBuzzing = false;
 #endif
@@ -4104,13 +4164,29 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       melodyStop();
       alarmTuneStop();
       stopBuzzer();
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+      if (sdAudioPlayer.isPlaying()) {
+        sdAudioPlayer.stop();
+      }
+      if (emergency) {
+        if (airplayReceiver.isSessionActive()) {
+          airplayReceiver.disconnectSession();
+        }
+        audioManager.stopAllAudio();
+      }
+#endif
       updateLampLed();
-      addLog("ALARM", ">>> DA GIAI DUNG! TAT CHUONG.");
+      addLog("ALARM", emergency ? ">>> EMERGENCY STOP: ALL AUDIO SILENCED." : ">>> DA GIAI DUNG! TAT CHUONG.");
+      publishAudioAck("stop_alarm", true, "none", emergency ? "emergency_stop" : "stopped");
       srvStats.activeView = "tkb";
       screenNeedUpdate = true;
     } else if (action == "math_alarm_trigger") {
       stopMorsePlayback();
+      melodyStop();
       alarmTuneStop();
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+      stopConflictingAudioFor(true);
+#endif
       isAlarmActive = true;
       lastAlarmBeepTime = millis();
       lastAlarmStrobeTime = 0;
@@ -4121,6 +4197,7 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       srvStats.activeView = "math_alarm";
       screenNeedUpdate = true;
       addLog("ALARM", ">>> MATH ALARM START: KEU LIEN TUC CHO TOI KHI GIAI!");
+      publishAudioAck("math_alarm_trigger", true, "alarm", "ringing");
     } else if (action == "math_alarm_wakeup_check") {
       isWakeupCheckActive = true;
       int toSec = doc["timeout_sec"] | 45;
@@ -4141,49 +4218,77 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       String pattern = doc["pattern"] | "";
       unsigned int unitMs = doc["unit_ms"] | 60;
       unsigned int freq = doc["freq"] | 1000;
-      startMorsePlayback(pattern, unitMs, freq);
+      if (!buzzerEnabled) {
+        addLog("MORSE", "Morse skipped: hardware sound muted (buzzer_enabled=false)");
+        publishAudioAck("morse_play", false, "morse", "buzzer_muted");
+      } else if (pattern.length() == 0) {
+        publishAudioAck("morse_play", false, "morse", "empty_pattern");
+      } else {
+        melodyStop();
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+        stopConflictingAudioFor(true);
+#endif
+        startMorsePlayback(pattern, unitMs, freq);
+        publishAudioAck("morse_play", true, "morse", String(morseSequence.length()).c_str());
+      }
     } else if (action == "morse_stop") {
       stopMorsePlayback();
+      publishAudioAck("morse_stop", true, "none", "stopped");
     } else if (action == "melody_play") {
       stopMorsePlayback();
       String title = doc["title"] | "Custom Melody";
-      if (doc.containsKey("notes")) {
-        JsonArray arr = doc["notes"].as<JsonArray>();
-        int count = arr.size();
-        if (count > 0) {
-          melodyStop();
-          int nNotes = min(count, (int)MELODY_MAX_NOTES);
-          for (int i = 0; i < nNotes; i++) {
-            JsonArray pair = arr[i].as<JsonArray>();
-            uint16_t freq = pair[0] | 0;
-            uint16_t dur = pair[1] | 100;
-            melodyNotes[i] = { freq, dur };
-          }
-          melodyCount = nNotes;
-          melodyCurrentTitle = title;
-          melodyIdx = 0;
-          melodyPlaying = true;
-          melodyToneOn = false;
-          melodyStepStart = 0;
-          addLog("MELODY", "Phat nhac: " + title + " (" + String(melodyCount) + " not)");
-        }
+      if (!buzzerEnabled) {
+        addLog("MELODY", "Melody skipped: hardware sound muted (buzzer_enabled=false)");
+        publishAudioAck("melody_play", false, "melody", "buzzer_muted");
       } else {
-        melodyCurrentTitle = "Sample Melody";
-        if (melodyStart(SAMPLE_MELODY_MID, sizeof(SAMPLE_MELODY_MID))) {
-          addLog("MELODY", "Phat giai dieu mau (" + String(melodyCount) + " not)");
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+        stopConflictingAudioFor(true);
+#endif
+        bool started = false;
+        if (doc.containsKey("notes")) {
+          JsonArray arr = doc["notes"].as<JsonArray>();
+          int count = arr.size();
+          if (count > 0) {
+            melodyStop();
+            int nNotes = min(count, (int)MELODY_MAX_NOTES);
+            for (int i = 0; i < nNotes; i++) {
+              JsonArray pair = arr[i].as<JsonArray>();
+              uint16_t freq = pair[0] | 0;
+              uint16_t dur = pair[1] | 100;
+              melodyNotes[i] = { freq, dur };
+            }
+            melodyCount = nNotes;
+            melodyCurrentTitle = title;
+            melodyIdx = 0;
+            melodyPlaying = true;
+            melodyToneOn = false;
+            melodyStepStart = 0;
+            started = true;
+            addLog("MELODY", "Phat nhac: " + title + " (" + String(melodyCount) + " not)");
+          }
         } else {
-          addLog("MELODY", "Loi doc file MIDI");
+          melodyCurrentTitle = "Sample Melody";
+          if (melodyStart(SAMPLE_MELODY_MID, sizeof(SAMPLE_MELODY_MID))) {
+            started = true;
+            addLog("MELODY", "Phat giai dieu mau (" + String(melodyCount) + " not)");
+          } else {
+            addLog("MELODY", "Loi doc file MIDI");
+          }
         }
+        publishAudioAck("melody_play", started, started ? "melody" : "none",
+                        started ? title.c_str() : "empty_or_invalid_notes");
       }
       screenNeedUpdate = true;
     } else if (action == "melody_stop") {
       melodyStop();
       stopBuzzer();
       addLog("MELODY", "Da dung phat nhac MIDI.");
+      publishAudioAck("melody_stop", true, "none", "stopped");
       screenNeedUpdate = true;
     } else {
       unsigned long d = doc["duration"] | 250;
       triggerBuzz(d, true);
+      publishAudioAck("buzz", !isAlarmActive, "system_tone", String(d).c_str());
     }
   }
   else if (topicStr == "deskflow/spotify/ack") {
@@ -4276,6 +4381,7 @@ void reconnectMqtt() {
       mqtt.subscribe("deskflow/quote");
       mqtt.subscribe("deskflow/clock_style");
       mqtt.subscribe("deskflow/focus/status");
+      mqtt.subscribe("deskflow/timer");
       mqtt.subscribe("deskflow/hardware");
       mqtt.subscribe("deskflow/spotify/ack");
       if (pendingLocalLangSync) {
@@ -4293,12 +4399,38 @@ void reconnectMqtt() {
   }
 }
 
+void publishAudioAck(const char* command, bool ok, const char* source, const char* detail) {
+  String msg = String(command ? command : "") + (ok ? " OK" : " ERR") +
+               " src=" + String(source ? source : "none") +
+               (detail && detail[0] ? (String(" (") + detail + ")") : "");
+  addLog("AUDIO_ACK", msg);
+  if (!mqtt.connected()) return;
+  DynamicJsonDocument doc(320);
+  doc["action"] = "audio_ack";
+  doc["command"] = command ? command : "";
+  doc["ok"] = ok;
+  doc["source"] = source ? source : "none";
+  doc["external_speaker"] = (DESKFLOW_ENABLE_EXTERNAL_SPEAKER != 0);
+  doc["buzzer_enabled"] = buzzerEnabled;
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  doc["audio_muted"] = audioManager.isMuted();
+  doc["active_source"] = AudioManager::sourceName(audioManager.activeSource());
+#endif
+  if (detail && detail[0]) {
+    doc["detail"] = detail;
+  }
+  String out;
+  serializeJson(doc, out);
+  mqtt.publish("deskflow/audio/ack", out.c_str());
+  mqtt.publish("deskflow/status_update", out.c_str());
+}
+
 void publishDeviceStatus() {
   if (!mqtt.connected()) return;
   float v = readBatteryVoltage();
   int pct = calculateBatteryPct(v);
 
-  DynamicJsonDocument doc(768);
+  DynamicJsonDocument doc(1024);
   doc["battery_pct"] = pct;  // Real ADC battery telemetry (never faked)
   doc["voltage"] = serialized(String(v, 2));
   doc["virtual_battery"] = virtualBatteryEnabled;
@@ -4313,6 +4445,14 @@ void publishDeviceStatus() {
   doc["external_speaker"] = (DESKFLOW_ENABLE_EXTERNAL_SPEAKER != 0);
   doc["airplay"] = (DESKFLOW_ENABLE_AIRPLAY != 0);
   doc["sd_card"] = (DESKFLOW_ENABLE_SDCARD != 0);
+  doc["buzzer_enabled"] = buzzerEnabled;
+  doc["melody_playing"] = melodyPlaying;
+  doc["morse_playing"] = isMorsePlaying;
+  doc["alarm_active"] = isAlarmActive;
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  doc["audio_muted"] = audioManager.isMuted();
+  doc["audio_source"] = AudioManager::sourceName(audioManager.activeSource());
+#endif
   doc["fw_variant"] = (DESKFLOW_ENABLE_EXTERNAL_SPEAKER || DESKFLOW_ENABLE_AIRPLAY)
                           ? "esp32s3-speaker-airplay"
                           : "esp32s3-standard";
@@ -6027,7 +6167,7 @@ void setup() {
     addLog("AUDIO", "Speaker PCM buffers unavailable");
 #endif
   }
-  audioManager.setVolumePercent(40);
+  audioManager.setToneVolumePercent(DESKFLOW_TONE_DEFAULT_VOLUME_PCT, DESKFLOW_TONE_MAX_VOLUME_PCT);
   airplayReceiver.begin(audioManager,
                         DESKFLOW_AIRPLAY_DEVICE_NAME,
                         DESKFLOW_AIRPLAY_RTSP_PORT,
@@ -6117,7 +6257,7 @@ void setup() {
   mqtt.setServer(mqttBroker.c_str(), mqttPort);
   mqtt.setCallback(onMqttMessage);
   mqtt.setSocketTimeout(5);
-  mqtt.setBufferSize(8192);
+  mqtt.setBufferSize(16384);
 
   server.on("/", handleRoot);
   server.on("/api/buzz", handleApiBuzz);
@@ -6261,7 +6401,14 @@ void loop() {
 
 #endif
 
-  // 3. Non-blocking Morse playback (the alarm uses its own dedicated tune)
+  // 3. Non-blocking Morse playback & local timer completion chime
+  if (localTimerActive && (long)(millis() - localTimerEndMs) >= 0) {
+    localTimerActive = false;
+    addLog("TIMER", "Timer finished: " + localTimerLabel);
+    if (buzzerEnabled) {
+      triggerBuzz(320, true);
+    }
+  }
   updateMorsePlayback();
   if (!isAlarmActive) {
     melodyUpdate(buzzerEnabled);

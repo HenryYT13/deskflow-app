@@ -32,6 +32,8 @@ final class DeskFlowIOSAppModel: ObservableObject {
     @Published var challenge: FocusChallenge?
     @Published var standaloneFocus = StandaloneFocusSession()
     @Published var morsePattern = "... --- ..."
+    @Published var melodyPresets: [DeskFlowMelodyPreset] = []
+    @Published var selectedMelodyPresetId = "ode_to_joy"
     @Published var alarmTime = "06:30"
     @Published var alarmLabel = "Wake Up"
     @Published var lampBrightness: Double = 70
@@ -279,6 +281,36 @@ final class DeskFlowIOSAppModel: ObservableObject {
         await run { [self] in
             try await client.stopMorse()
             message = "Morse playback stopped."
+        }
+    }
+
+    func triggerBuzz() async {
+        await run { [self] in
+            try await client.triggerBuzz(durationMs: 250)
+            message = "Test buzz dispatched to DeskFlow speaker."
+        }
+    }
+
+    func loadMelodyPresets() async {
+        if let presets = try? await client.fetchMelodyPresets(), !presets.isEmpty {
+            melodyPresets = presets
+            if !presets.contains(where: { $0.id == selectedMelodyPresetId }) {
+                selectedMelodyPresetId = presets[0].id
+            }
+        }
+    }
+
+    func playSelectedMelody() async {
+        await run { [self] in
+            try await client.playMelodyPreset(id: selectedMelodyPresetId)
+            message = "Melody playback sent to DeskFlow speaker."
+        }
+    }
+
+    func stopMelody() async {
+        await run { [self] in
+            try await client.stopMelody()
+            message = "Melody playback stopped."
         }
     }
 
@@ -625,8 +657,23 @@ private struct StationControlTab: View {
                             HStack {
                                 Button("Play Morse") { Task { await model.sendMorse() } }.buttonStyle(.borderedProminent)
                                 Button("Stop") { Task { await model.stopMorse() } }.buttonStyle(.bordered)
+                                Button("Test Buzz") { Task { await model.triggerBuzz() } }.buttonStyle(.bordered)
+                            }
+                            Divider()
+                            if !model.melodyPresets.isEmpty {
+                                Picker("Melody", selection: $model.selectedMelodyPresetId) {
+                                    ForEach(model.melodyPresets) { preset in
+                                        Text(preset.title).tag(preset.id)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                            }
+                            HStack {
+                                Button("Play Melody") { Task { await model.playSelectedMelody() } }.buttonStyle(.borderedProminent)
+                                Button("Stop Melody") { Task { await model.stopMelody() } }.buttonStyle(.bordered)
                                 Button("Stop Alarm", role: .destructive) { Task { await model.emergencyStopAlarm() } }.buttonStyle(.bordered)
                             }
+                            .task { await model.loadMelodyPresets() }
                         }
                     }
                 }

@@ -92,6 +92,9 @@ class AudioManager {
   uint8_t volumePercent() const { return _volumePct; }
   void setSafeVolumeCapPercent(uint8_t maxPct);
   uint8_t safeVolumeCapPercent() const { return _safeVolumeCapPct; }
+  void setToneVolumePercent(uint8_t volumePct, uint8_t safeCapPct = DESKFLOW_TONE_MAX_VOLUME_PCT);
+  uint8_t toneVolumePercent() const { return _toneVolumePct; }
+  uint8_t toneSafeVolumeCapPercent() const { return _toneSafeCapPct; }
   void setMuted(bool muted);
   bool isMuted() const { return _muted; }
   uint8_t effectiveVolumePercent() const;
@@ -99,6 +102,7 @@ class AudioManager {
   // Non-blocking soft-enveloped synthesized tone (alarms, Morse, MIDI, UI feedback)
   bool startTone(uint16_t frequencyHz, bool preemptStreaming = false);
   void stopTone();
+  void stopAllAudio();
   bool isToneActive() const { return _toneActive; }
 
   // Direct non-blocking PCM16 submission via internal SRAM bounce chunk
@@ -150,6 +154,8 @@ class AudioManager {
   unsigned long _stateEnteredMs = 0;
   uint8_t _volumePct = 70;
   uint8_t _safeVolumeCapPct = 100;
+  uint8_t _toneVolumePct = 70;
+  uint8_t _toneSafeCapPct = 100;
   bool _muted = false;
   bool _toneActive = false;
   bool _toneStopping = false;

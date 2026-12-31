@@ -4,9 +4,9 @@
 
 namespace {
 constexpr float DESKFLOW_TWO_PI = 6.28318530717958647692f;
-constexpr float TONE_PEAK_GAIN = 0.28f;
-constexpr size_t TONE_CHUNK_SAMPLES = 128;
-constexpr unsigned long TONE_IDLE_SHUTDOWN_MS = 350UL;
+constexpr float TONE_PEAK_GAIN = 0.62f;
+constexpr size_t TONE_CHUNK_SAMPLES = 256;
+constexpr unsigned long TONE_IDLE_SHUTDOWN_MS = 650UL;
 constexpr unsigned long AMP_WARMUP_MS = 20UL;
 constexpr size_t FALLBACK_RING_SAMPLES = 2048;
 constexpr size_t MAX_DMA_WRITES_PER_UPDATE = 8;
@@ -58,7 +58,7 @@ bool AudioManager::isStreamingSource(AudioSource source) {
 void AudioManager::lockState() const {
 #if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
   if (_mutex != nullptr) {
-    xSemaphoreTake(_mutex, portMAX_DELAY);
+    xSemaphoreTakeRecursive(_mutex, portMAX_DELAY);
   }
 #endif
 }
@@ -66,7 +66,7 @@ void AudioManager::lockState() const {
 void AudioManager::unlockState() const {
 #if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
   if (_mutex != nullptr) {
-    xSemaphoreGive(_mutex);
+    xSemaphoreGiveRecursive(_mutex);
   }
 #endif
 }
@@ -193,9 +193,11 @@ void AudioManager::outputTaskEntry(void* arg) {
   auto* self = static_cast<AudioManager*>(arg);
   if (self != nullptr) {
     self->outputTaskLoop();
-  }
-  if (self != nullptr) {
-    self->_outputTask = nullptr;
+    self->lockState();
+    if (self->_outputTask == xTaskGetCurrentTaskHandle()) {
+      self->_outputTask = nullptr;
+    }
+    self->unlockState();
   }
   vTaskDelete(nullptr);
 }
@@ -212,16 +214,23 @@ void AudioManager::outputTaskLoop() {
     uint8_t effVol = 0;
     uint8_t channels = 1;
     bool paused = false;
+    bool isToneMode = false;
+    bool toneShouldShutdown = false;
 
     lockState();
-    const bool active = isStreamingSource(_activeSource) &&
+    const AudioSource src = _activeSource;
+    const bool streaming = isStreamingSource(src);
+    const bool systemTone = (src == AudioSource::SystemTone);
+    const bool active = (streaming || systemTone) &&
                         (_powerState == AudioPowerState::WarmingUp ||
-                         _powerState == AudioPowerState::Ready);
+                         _powerState == AudioPowerState::Ready ||
+                         _powerState == AudioPowerState::ShuttingDown);
     paused = _streamPaused;
     channels = _format.channels;
     effVol = effectiveVolumePercent();
+    isToneMode = systemTone;
 
-    if (active && !paused && _pcmRing != nullptr && _dmaBounce != nullptr && _ringCount >= channels) {
+    if (active && streaming && !paused && _pcmRing != nullptr && _dmaBounce != nullptr && _ringCount >= channels) {
       count = (_ringCount < DMA_BOUNCE_SAMPLES) ? _ringCount : DMA_BOUNCE_SAMPLES;
       count -= (count % channels);
       for (size_t i = 0; i < count; ++i) {
@@ -239,8 +248,90 @@ void AudioManager::outputTaskLoop() {
       if (_powerState == AudioPowerState::WarmingUp) {
         _powerState = AudioPowerState::Ready;
       }
+    } else if (active && systemTone && _dmaBounce != nullptr) {
+      if ((_toneActive || _toneStopping) && _format.bitsPerSample == 16 && _format.channels == 1) {
+        const float sr = (_format.sampleRate >= 8000) ? static_cast<float>(_format.sampleRate) : 22050.0f;
+        const float phaseStep = DESKFLOW_TWO_PI * static_cast<float>(_toneFrequencyHz) / sr;
+        const float rampStep = 1.0f / (sr * 0.004f);  // 4 ms linear attack/release
+        const float peak = 32767.0f * TONE_PEAK_GAIN;
+        const size_t n = (TONE_CHUNK_SAMPLES < DMA_BOUNCE_SAMPLES) ? TONE_CHUNK_SAMPLES : DMA_BOUNCE_SAMPLES;
+        for (size_t i = 0; i < n; ++i) {
+          if (_toneStopping) {
+            _toneEnvelope -= rampStep;
+            if (_toneEnvelope <= 0.0f) {
+              _toneEnvelope = 0.0f;
+              _toneActive = false;
+              _toneStopping = false;
+              _toneFrequencyHz = 0;
+              _toneIdleSinceMs = millis();
+            }
+          } else if (_toneActive && _toneEnvelope < 1.0f) {
+            _toneEnvelope += rampStep;
+            if (_toneEnvelope > 1.0f) _toneEnvelope = 1.0f;
+          }
+          int16_t raw = 0;
+          if (_toneEnvelope > 0.0f && _toneFrequencyHz > 0) {
+            raw = static_cast<int16_t>(sinf(_tonePhase) * peak * _toneEnvelope);
+            _tonePhase += phaseStep;
+            if (_tonePhase >= DESKFLOW_TWO_PI) _tonePhase -= DESKFLOW_TWO_PI;
+          }
+          _dmaBounce[i] = static_cast<int16_t>((int32_t(raw) * effVol) / 100);
+        }
+        count = n;
+        if (_powerState == AudioPowerState::WarmingUp || _powerState == AudioPowerState::ShuttingDown) {
+          _powerState = AudioPowerState::Ready;
+        }
+      } else if (_pcmRing != nullptr && _ringCount >= channels) {
+        count = (_ringCount < DMA_BOUNCE_SAMPLES) ? _ringCount : DMA_BOUNCE_SAMPLES;
+        count -= (count % channels);
+        for (size_t i = 0; i < count; ++i) {
+          _dmaBounce[i] = static_cast<int16_t>((int32_t(_pcmRing[_ringTail]) * effVol) / 100);
+          _ringTail = (_ringTail + 1) % _ringCapacitySamples;
+        }
+        _ringCount -= count;
+        if (_powerState == AudioPowerState::WarmingUp) {
+          _powerState = AudioPowerState::Ready;
+        }
+      } else {
+        const unsigned long now = millis();
+        if (_powerState == AudioPowerState::Ready &&
+            ((_finishWhenEmpty && _ringCount == 0) ||
+             (!_toneActive && !_toneStopping && _toneIdleSinceMs != 0 && _ringCount == 0 &&
+              (now - _toneIdleSinceMs >= TONE_IDLE_SHUTDOWN_MS)))) {
+          _toneIdleSinceMs = 0;
+          _powerState = AudioPowerState::ShuttingDown;
+          _stateEnteredMs = now;
+        } else if (_powerState == AudioPowerState::ShuttingDown) {
+          const uint32_t frames = uint32_t(_format.dmaBufCount) * _format.dmaBufLen;
+          const uint32_t drainMs = (1000UL * frames + _format.sampleRate - 1) / _format.sampleRate + 1;
+          if (now - _stateEnteredMs >= drainMs) {
+            toneShouldShutdown = true;
+          }
+        }
+      }
     }
     unlockState();
+
+    if (toneShouldShutdown) {
+      lockState();
+      if (_activeSource == AudioSource::SystemTone && _powerState == AudioPowerState::ShuttingDown &&
+          !_toneActive && !_toneStopping && _ringCount == 0) {
+        _driver.end();
+        clearRing();
+        _activeSource = AudioSource::None;
+        _format = _defaultFormat;
+        if (_powerState != AudioPowerState::Fault && _dmaBounce && _pcmRing) {
+          _powerState = AudioPowerState::Idle;
+        }
+        if (_outputTask == xTaskGetCurrentTaskHandle()) {
+          _outputTask = nullptr;
+        }
+        unlockState();
+        break;
+      }
+      unlockState();
+      continue;
+    }
 
     if (!active) {
       rampPos = 0;
@@ -251,13 +342,14 @@ void AudioManager::outputTaskLoop() {
     if (count > 0) {
       emptySinceMs = 0;
       if (!ampWarmed && _dmaBounce != nullptr) {
-        // Pre-fill 2 silent chunks and enable amp before audible ramp begins
         if (millis() - warmupStartMs >= AMP_WARMUP_MS) {
-          _driver.setAmplifierEnabled(true);
+          if (!_muted) {
+            _driver.setAmplifierEnabled(true);
+          }
           ampWarmed = true;
           rampPos = 0;
         }
-      } else if (ampWarmed && !_driver.isAmplifierEnabled()) {
+      } else if (ampWarmed && !_muted && !_driver.isAmplifierEnabled()) {
         _driver.setAmplifierEnabled(true);
         rampPos = 0;
       }
@@ -273,20 +365,20 @@ void AudioManager::outputTaskLoop() {
         _framesWritten += static_cast<uint32_t>(written / (sizeof(int16_t) * channels));
       }
     } else {
-      // Ring empty or stream paused: keep DMA filled with clean silence and mute
-      // MAX98357A after STREAM_IDLE_MUTE_MS so hardware stays dead silent.
+      // Ring empty, inter-note rest, or stream paused: keep DMA filled with clean silence.
       const unsigned long now = millis();
       if (emptySinceMs == 0) {
         emptySinceMs = now;
-        if (!paused && ampWarmed) {
+        if (!paused && !isToneMode && ampWarmed) {
           ++_ringUnderruns;
         }
       }
       if (_dmaBounce != nullptr) {
-        memset(_dmaBounce, 0, DMA_BOUNCE_SAMPLES * sizeof(int16_t));
-        _driver.writeSamples(_dmaBounce, DMA_BOUNCE_SAMPLES * sizeof(int16_t), STREAM_I2S_WRITE_TIMEOUT_MS);
+        const size_t silenceSamples = isToneMode ? TONE_CHUNK_SAMPLES : DMA_BOUNCE_SAMPLES;
+        memset(_dmaBounce, 0, silenceSamples * sizeof(int16_t));
+        _driver.writeSamples(_dmaBounce, silenceSamples * sizeof(int16_t), STREAM_I2S_WRITE_TIMEOUT_MS);
       }
-      if (paused || (now - emptySinceMs >= STREAM_IDLE_MUTE_MS)) {
+      if (!isToneMode && (paused || (now - emptySinceMs >= STREAM_IDLE_MUTE_MS))) {
         if (_driver.isAmplifierEnabled()) {
           _driver.setAmplifierEnabled(false);
           rampPos = 0;
@@ -327,9 +419,9 @@ void AudioManager::enterFault() {
 }
 
 void AudioManager::update() {
-  // Streaming sources are drained by the dedicated FreeRTOS output task on ESP32.
+  // Streaming and SystemTone sources are drained by the dedicated FreeRTOS output task on ESP32.
 #if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
-  if (isStreamingSource(_activeSource) && _outputTask != nullptr) {
+  if (_outputTask != nullptr) {
     return;
   }
 #endif
@@ -398,8 +490,8 @@ bool AudioManager::acquireSource(AudioSource source,
     return false;
   }
 
-  // Stop any existing streaming task before reconfiguring I2S.
-  if (isStreamingSource(_activeSource) && _activeSource != source) {
+  // Stop any existing output task before reconfiguring I2S.
+  if (_activeSource != AudioSource::None && _activeSource != source) {
     if (!allowPreempt) return false;
     stopOutputTask();
   }
@@ -416,6 +508,11 @@ bool AudioManager::acquireSource(AudioSource source,
     }
     _driver.end();
     clearRing();
+    _toneActive = false;
+    _toneStopping = false;
+    _toneFrequencyHz = 0;
+    _toneEnvelope = 0.0f;
+    _toneIdleSinceMs = 0;
     _activeSource = AudioSource::None;
     _powerState = AudioPowerState::Idle;
   }
@@ -424,11 +521,19 @@ bool AudioManager::acquireSource(AudioSource source,
       _format.sampleRate == sampleRate && _format.bitsPerSample == bitsPerSample &&
       _format.channels == channels) {
     _streamPaused = false;
+    if (source == AudioSource::SystemTone) {
+      _volumePct = _toneVolumePct;
+      _safeVolumeCapPct = _toneSafeCapPct;
+      startOutputTaskLocked();
+    }
     unlockState();
     return true;
   }
 
   if (_driver.isInitialized()) {
+    unlockState();
+    stopOutputTask();
+    lockState();
     _driver.end();
   }
 
@@ -453,8 +558,12 @@ bool AudioManager::acquireSource(AudioSource source,
   _framesWritten = 0;
   _powerState = AudioPowerState::WarmingUp;
   _stateEnteredMs = millis();
+  if (source == AudioSource::SystemTone) {
+    _volumePct = _toneVolumePct;
+    _safeVolumeCapPct = _toneSafeCapPct;
+  }
 
-  if (isStreamingSource(source)) {
+  if (isStreamingSource(source) || source == AudioSource::SystemTone) {
     startOutputTaskLocked();
   }
   unlockState();
@@ -471,17 +580,25 @@ void AudioManager::releaseSource(AudioSource source) {
   }
   unlockState();
 
-  if (isStreamingSource(source)) {
-    stopOutputTask();
-  }
+  stopOutputTask();
 
   lockState();
   if (_activeSource == source) {
     _driver.end();
     clearRing();
+    _toneActive = false;
+    _toneStopping = false;
+    _toneFrequencyHz = 0;
+    _toneEnvelope = 0.0f;
+    _toneIdleSinceMs = 0;
     _activeSource = AudioSource::None;
     _streamPaused = false;
     _format = _defaultFormat;
+    if (isStreamingSource(source)) {
+      // Restore SystemTone volume/cap so low-volume AirPlay sessions never mute melodies/alarms.
+      _volumePct = _toneVolumePct;
+      _safeVolumeCapPct = _toneSafeCapPct;
+    }
     if (_powerState != AudioPowerState::Fault && _dmaBounce && _pcmRing) {
       _powerState = AudioPowerState::Idle;
     }
@@ -521,8 +638,20 @@ bool AudioManager::requestSpeakerEnable(bool enable) {
       unlockState();
       return false;
     }
+    unlockState();
+    stopOutputTask();
+    lockState();
+    if (isStreamingSource(_activeSource)) {
+      unlockState();
+      return false;
+    }
     _driver.end();
     clearRing();
+    _toneActive = false;
+    _toneStopping = false;
+    _toneFrequencyHz = 0;
+    _toneEnvelope = 0.0f;
+    _toneIdleSinceMs = 0;
     _activeSource = AudioSource::None;
     if (_powerState != AudioPowerState::Fault && _dmaBounce && _pcmRing) {
       _powerState = AudioPowerState::Idle;
@@ -536,6 +665,7 @@ bool AudioManager::requestSpeakerEnable(bool enable) {
     return false;
   }
   if (_powerState == AudioPowerState::Ready || _powerState == AudioPowerState::WarmingUp) {
+    startOutputTaskLocked();
     unlockState();
     return true;
   }
@@ -552,6 +682,7 @@ bool AudioManager::requestSpeakerEnable(bool enable) {
   _activeSource = AudioSource::SystemTone;
   _powerState = AudioPowerState::WarmingUp;
   _stateEnteredMs = millis();
+  startOutputTaskLocked();
   unlockState();
   return true;
 #endif
@@ -598,6 +729,39 @@ void AudioManager::setSafeVolumeCapPercent(uint8_t maxPct) {
   _safeVolumeCapPct = (maxPct > 100) ? 100 : maxPct;
 }
 
+void AudioManager::setToneVolumePercent(uint8_t volumePct, uint8_t safeCapPct) {
+  lockState();
+  _toneSafeCapPct = (safeCapPct > 100) ? 100 : safeCapPct;
+  _toneVolumePct = (volumePct > 100) ? 100 : volumePct;
+  if (!isStreamingSource(_activeSource)) {
+    _safeVolumeCapPct = _toneSafeCapPct;
+    _volumePct = _toneVolumePct;
+  }
+  unlockState();
+}
+
+void AudioManager::stopAllAudio() {
+  stopOutputTask();
+  lockState();
+  _toneActive = false;
+  _toneStopping = false;
+  _toneFrequencyHz = 0;
+  _tonePhase = 0.0f;
+  _toneEnvelope = 0.0f;
+  _toneIdleSinceMs = 0;
+  _driver.end();
+  clearRing();
+  _activeSource = AudioSource::None;
+  _streamPaused = false;
+  _format = _defaultFormat;
+  _volumePct = _toneVolumePct;
+  _safeVolumeCapPct = _toneSafeCapPct;
+  if (_powerState != AudioPowerState::Disabled && _powerState != AudioPowerState::Fault && _dmaBounce && _pcmRing) {
+    _powerState = AudioPowerState::Idle;
+  }
+  unlockState();
+}
+
 void AudioManager::setMuted(bool muted) {
   lockState();
   _muted = muted;
@@ -627,10 +791,23 @@ bool AudioManager::startTone(uint16_t frequencyHz, bool preemptStreaming) {
     if (!acquireSource(AudioSource::SystemTone, _defaultFormat.sampleRate, 16, 1, /*allowPreempt=*/true)) {
       return false;
     }
+  } else if (_activeSource == AudioSource::SystemTone && _powerState == AudioPowerState::ShuttingDown &&
+             _driver.isInitialized() && _format.bitsPerSample == 16 && _format.channels == 1) {
+    // Re-arm active I2S channel immediately without tearing down DMA.
+    lockState();
+    _powerState = AudioPowerState::Ready;
+    _finishWhenEmpty = false;
+    _toneIdleSinceMs = 0;
+    startOutputTaskLocked();
+    unlockState();
   } else if (_activeSource != AudioSource::SystemTone ||
-             (_powerState != AudioPowerState::Ready && _powerState != AudioPowerState::WarmingUp)) {
-    if (_powerState == AudioPowerState::ShuttingDown) {
+             (_powerState != AudioPowerState::Ready && _powerState != AudioPowerState::WarmingUp) ||
+             _format.bitsPerSample != 16 || _format.channels != 1) {
+    if (_powerState == AudioPowerState::ShuttingDown || _format.channels != 1 || _format.bitsPerSample != 16) {
       requestSpeakerEnable(false);
+      lockState();
+      _format = _defaultFormat;
+      unlockState();
     }
     if (!requestSpeakerEnable(true)) return false;
   }

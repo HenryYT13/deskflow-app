@@ -352,12 +352,24 @@ data class FocusHistoryResponse(
 
 @Serializable
 data class StationStatusDto(
+    @SerialName("online") val online: Boolean = false,
+    @SerialName("connected") val connected: Boolean = false,
     @SerialName("battery_pct") val batteryPct: Int = 100,
+    @SerialName("display_battery_pct") val displayBatteryPct: Int? = null,
+    @SerialName("virtual_battery") val virtualBattery: Boolean = false,
     @SerialName("voltage") val voltage: Double = 4.12,
     @SerialName("wifi_rssi") val wifiRssi: Int = -55,
     @SerialName("current_view") val currentView: String = "main",
     @SerialName("weather") val weather: String = "N/A",
-    @SerialName("math_active") val mathActive: Boolean = false
+    @SerialName("math_active") val mathActive: Boolean = false,
+    @SerialName("external_speaker") val externalSpeaker: Boolean = false,
+    @SerialName("airplay") val airplay: Boolean = false,
+    @SerialName("buzzer_enabled") val buzzerEnabled: Boolean = true,
+    @SerialName("audio_muted") val audioMuted: Boolean = false,
+    @SerialName("audio_source") val audioSource: String = "none",
+    @SerialName("melody_playing") val melodyPlaying: Boolean = false,
+    @SerialName("morse_playing") val morsePlaying: Boolean = false,
+    @SerialName("alarm_active") val alarmActive: Boolean = false
 )
 
 @Serializable

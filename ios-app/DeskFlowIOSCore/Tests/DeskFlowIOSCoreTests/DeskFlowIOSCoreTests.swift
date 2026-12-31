@@ -43,7 +43,7 @@ final class DeskFlowIOSCoreTests: XCTestCase {
             XCTAssertEqual(object["pairing_code"], "ABCD1234")
             XCTAssertEqual(object["device_name"], "Test iPhone")
             XCTAssertEqual(object["platform"], "ios")
-            XCTAssertEqual(object["client_version"], "4.0.2")
+            XCTAssertEqual(object["client_version"], "4.0.3")
             XCTAssertEqual(object["code"], "ABCD1234")
             return (200, Data(#"{"success":true,"device_token":"token-123","device_id":"device-123","device_name":"Test iPhone","scopes":["focus","control"],"expires_at":"2030-01-01T00:00:00Z","paired_at":"2026-12-31T00:00:00Z"}"#.utf8))
         }
@@ -264,6 +264,76 @@ final class DeskFlowIOSCoreTests: XCTestCase {
         let stats = try await client.getDonationStatistics()
         XCTAssertEqual(stats.completedCount, 3)
         XCTAssertEqual(stats.completedAmountVnd, 150000)
+    }
+
+    func testAudioPlaybackAndStationOnlineDecoding() async throws {
+        PairingURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            switch (request.httpMethod, path) {
+            case ("GET", "/api/app/control/status"):
+                return (200, Data("""
+                {
+                  "success": true,
+                  "data": {
+                    "station": {
+                      "online": true,
+                      "connected": true,
+                      "battery_pct": 0,
+                      "display_battery_pct": 100,
+                      "virtual_battery": true,
+                      "voltage": 0.21,
+                      "wifi_rssi": -54,
+                      "current_view": "main",
+                      "external_speaker": true,
+                      "buzzer_enabled": true,
+                      "audio_muted": false,
+                      "audio_source": "system_tone"
+                    }
+                  }
+                }
+                """.utf8))
+            case ("GET", "/api/app/control/melody/presets"):
+                return (200, Data("""
+                {
+                  "success": true,
+                  "presets": [
+                    { "id": "ode_to_joy", "title": "Ode to Joy", "artist": "Ludwig van Beethoven", "note_count": 15 }
+                  ]
+                }
+                """.utf8))
+            case ("POST", "/api/app/control/melody/play"),
+                 ("POST", "/api/app/control/melody/stop"),
+                 ("POST", "/api/app/control/alarm/buzz"),
+                 ("POST", "/api/app/control/alarm/emergency-stop"):
+                return (200, Data(#"{"success":true}"#.utf8))
+            default:
+                XCTFail("Unexpected audio route: \(request.httpMethod ?? "") \(path)")
+                return (404, Data())
+            }
+        }
+
+        defer { PairingURLProtocol.handler = nil }
+        let tokenStore = InMemoryTokenStore()
+        try tokenStore.save(token: "test-token")
+        let client = DeskFlowAPIClient(
+            baseURL: URL(string: "https://df.api.thetechdude.io.vn")!,
+            session: makeTestSession(PairingURLProtocol.self),
+            tokenStore: tokenStore,
+            metadataStore: InMemorySessionMetadataStore()
+        )
+
+        let status = try await client.fetchSystemStatus()
+        XCTAssertEqual(status.data?.station?.online, true)
+        XCTAssertEqual(status.data?.station?.displayBatteryPct, 100)
+        XCTAssertEqual(status.data?.station?.externalSpeaker, true)
+
+        let presets = try await client.fetchMelodyPresets()
+        XCTAssertEqual(presets.first?.id, "ode_to_joy")
+
+        try await client.playMelodyPreset(id: "ode_to_joy")
+        try await client.stopMelody()
+        try await client.triggerBuzz(durationMs: 250)
+        try await client.emergencyStopAlarm()
     }
 
     func testSettingsTabIncludesSupportDeskFlowSection() throws {

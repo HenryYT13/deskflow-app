@@ -90,6 +90,17 @@
 #define DESKFLOW_AIRPLAY_DEFAULT_VOLUME_PCT 12
 #endif
 
+// Safe SystemTone volume defaults (melody, MIDI, Morse, alarms, UI feedback).
+// Kept separate from AirPlay's low-volume rail cap so AirPlay sessions never
+// silently mute synthesized melodies/alarms while staying safe for USB power.
+#ifndef DESKFLOW_TONE_MAX_VOLUME_PCT
+#define DESKFLOW_TONE_MAX_VOLUME_PCT 60
+#endif
+
+#ifndef DESKFLOW_TONE_DEFAULT_VOLUME_PCT
+#define DESKFLOW_TONE_DEFAULT_VOLUME_PCT 55
+#endif
+
 // Temporarily cap NeoPixel brightness (%) while AirPlay audio is actively playing
 // on a limited USB supply to prevent simultaneous LED + Class-D brownout resets.
 #ifndef DESKFLOW_AIRPLAY_LED_MAX_BRIGHTNESS
