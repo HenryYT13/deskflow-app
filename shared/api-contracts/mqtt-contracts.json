@@ -104,6 +104,44 @@
         "accent_color",
         "error"
       ]
+    },
+    "deskflow/donation/config": {
+      "direction": "backend_to_esp32",
+      "retained": true,
+      "fields": [
+        "configured",
+        "bank",
+        "reference",
+        "station_code",
+        "qr_size",
+        "qr_bits",
+        "completed_count",
+        "completed_amount_vnd"
+      ]
+    },
+    "deskflow/donation/stats": {
+      "direction": "backend_to_esp32",
+      "retained": true,
+      "fields": [
+        "completed_count",
+        "completed_amount_vnd"
+      ]
+    },
+    "deskflow/donation/confirmed": {
+      "direction": "backend_to_esp32",
+      "retained": false,
+      "fields": [
+        "amount_vnd",
+        "completed_count",
+        "completed_amount_vnd",
+        "timestamp"
+      ]
+    },
+    "deskflow/donation/request": {
+      "direction": "esp32_to_backend",
+      "fields": [
+        "action"
+      ]
     }
   }
 }

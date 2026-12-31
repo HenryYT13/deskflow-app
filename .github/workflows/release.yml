@@ -293,6 +293,7 @@ jobs:
           bash firmware-esp32/tests/test_s3_speaker.sh
           bash firmware-esp32/tests/test_s3_airplay.sh
           bash firmware-esp32/tests/test_s3_audio_playback.sh
+          python3 firmware-esp32/tests/test_esp32_donation.py
           node firmware-esp32/tests/test_network_recovery.js
           node firmware-esp32/tests/test_wifi_portal.js
           node firmware-esp32/tests/test_ota_disabled.js

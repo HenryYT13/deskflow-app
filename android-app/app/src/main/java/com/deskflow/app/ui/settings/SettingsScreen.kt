@@ -85,25 +85,34 @@ fun SettingsScreen(
 
     val context = LocalContext.current
 
-    fun refreshSupportSummary() {
+    fun refreshSupportSummary(silent: Boolean = false) {
         coroutineScope.launch {
-            supportLoading = true
-            supportError = null
+            if (!silent) {
+                supportLoading = true
+                supportError = null
+            }
             when (val res = repository.getDonationStatistics()) {
                 is ApiResult.Success -> {
                     val s = res.data.statistics
                     supportSummaryText = "${supportCurrencyFormat.format(s.completedAmountVnd)} • ${s.completedCount}"
+                    supportError = null
                 }
                 is ApiResult.Error -> {
-                    supportError = res.message.ifBlank { context.getString(R.string.donation_summary_error) }
+                    if (!silent) {
+                        supportError = res.message.ifBlank { context.getString(R.string.donation_summary_error) }
+                    }
                 }
             }
-            supportLoading = false
+            if (!silent) supportLoading = false
         }
     }
 
     LaunchedEffect(Unit) {
-        refreshSupportSummary()
+        refreshSupportSummary(silent = false)
+        while (true) {
+            kotlinx.coroutines.delay(15_000)
+            refreshSupportSummary(silent = true)
+        }
     }
 
     // Other Device QR Login state

@@ -3369,18 +3369,21 @@ public struct SettingsMacView: View {
         return f.string(from: NSNumber(value: value)) ?? "\(value) VND"
     }
 
-    private func loadSupportSummary() async {
+    private func loadSupportSummary(silent: Bool = false) async {
         let isVi = client.appLanguage == "vi"
-        isLoadingSupport = true
-        supportError = nil
+        if !silent {
+            isLoadingSupport = true
+            supportError = nil
+        }
         if let fetched = await client.getDonationStatistics() {
             supportStats = fetched
-        } else {
+            supportError = nil
+        } else if !silent {
             supportError = isVi
                 ? "Không thể tải trạng thái ủng hộ từ máy chủ."
                 : "Unable to load support status from server."
         }
-        isLoadingSupport = false
+        if !silent { isLoadingSupport = false }
     }
 
     public var body: some View {
@@ -3434,7 +3437,12 @@ public struct SettingsMacView: View {
                 }
             }
             .task {
-                await loadSupportSummary()
+                await loadSupportSummary(silent: false)
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 15_000_000_000)
+                    guard !Task.isCancelled else { break }
+                    await loadSupportSummary(silent: true)
+                }
             }
 
             // 1. Language & Independent ESP32 Dark Mode

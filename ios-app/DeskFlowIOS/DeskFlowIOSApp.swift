@@ -780,15 +780,18 @@ private struct SettingsTab: View {
         return f.string(from: NSNumber(value: value)) ?? "\(value) VND"
     }
 
-    private func loadSupportSummary() async {
-        isLoadingSupport = true
-        supportError = nil
+    private func loadSupportSummary(silent: Bool = false) async {
+        if !silent {
+            isLoadingSupport = true
+            supportError = nil
+        }
         do {
             supportStats = try await model.client.getDonationStatistics()
+            supportError = nil
         } catch {
-            supportError = error.localizedDescription
+            if !silent { supportError = error.localizedDescription }
         }
-        isLoadingSupport = false
+        if !silent { isLoadingSupport = false }
     }
 
     var body: some View {
@@ -904,7 +907,12 @@ private struct SettingsTab: View {
             }
             .navigationTitle("Settings")
             .task {
-                await loadSupportSummary()
+                await loadSupportSummary(silent: false)
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 15_000_000_000)
+                    guard !Task.isCancelled else { break }
+                    await loadSupportSummary(silent: true)
+                }
             }
         }
     }

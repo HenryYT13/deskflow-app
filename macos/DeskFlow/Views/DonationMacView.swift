@@ -29,18 +29,21 @@ public struct DonationMacView: View {
         return f
     }
 
-    private func loadStatistics() async {
+    private func loadStatistics(silent: Bool = false) async {
         let isVi = client.appLanguage == "vi"
-        isLoadingStats = true
-        statsError = ""
+        if !silent {
+            isLoadingStats = true
+            statsError = ""
+        }
         if let fetched = await client.getDonationStatistics() {
             stats = fetched
-        } else {
+            statsError = ""
+        } else if !silent {
             statsError = isVi
                 ? "Không thể tải thống kê ủng hộ từ máy chủ."
                 : "Unable to load support summary from backend."
         }
-        isLoadingStats = false
+        if !silent { isLoadingStats = false }
     }
 
     public var body: some View {
@@ -197,7 +200,12 @@ public struct DonationMacView: View {
             }
         }
         .task {
-            await loadStatistics()
+            await loadStatistics(silent: false)
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard !Task.isCancelled else { break }
+                await loadStatistics(silent: true)
+            }
         }
         .task(id: donation?.donation.id) {
             guard let session = donation?.donation, session.status == "pending" else { return }

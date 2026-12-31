@@ -13,7 +13,7 @@
 #include <mbedtls/base64.h>
 #include <esp_ota_ops.h>
 
-#define DESKFLOW_FW_VERSION "4.0.4"
+#define DESKFLOW_FW_VERSION "4.0.5"
 
 // Centralized GPIO & expansion feature flags (SDCard & I2S Audio disabled by default)
 #include "hardware_config.h"
@@ -90,7 +90,18 @@ enum MenuState {
 };
 MenuState menuState = MENU_MAIN;
 int menuCurrentItem = 0;
-const int MENU_MAIN_ITEM_COUNT = 14;
+const int MENU_MAIN_ITEM_COUNT = 15;
+bool donateScreenEnabled = true;     // Show/hide Donate QR screen in View menu & cycling, persisted in NVS ("donate_en")
+bool donateConfigured = false;
+int donateQrSize = 0;
+String donateQrBits = "";
+String donateReference = "";
+String donateBank = "";
+int donateConfirmedCount = 0;
+uint64_t donateConfirmedAmount = 0;
+unsigned long donateThanksUntil = 0;
+uint64_t donateLastConfirmedAmount = 0;
+String lastDonateSig = "";
 int ledKelvin = 4500;
 String pairCodeValue = "";
 String pairQrBits = "";
@@ -125,7 +136,7 @@ const int MENU_BUZZER_ITEM_COUNT = 5;
 // View Selector Menu State Machine
 bool inViewMenu = false;
 int viewMenuIndex = 0;
-const int VIEW_MENU_COUNT = 18;
+const int VIEW_MENU_COUNT = 19;
 const int VIEW_ROWS_PER_PAGE = 6;
 int viewMenuPage = 0;
 struct ViewMenuItem {
@@ -150,7 +161,8 @@ const ViewMenuItem VIEW_MENU_ITEMS[VIEW_MENU_COUNT] = {
   { "game",      "15. Arcade Game Hub" },
   { "analog",    "16. Đồng hồ Kim" },
   { "lunar",     "17. Lịch Âm & Năm" },
-  { "stopwatch", "18. Bấm giờ" }
+  { "stopwatch", "18. Bấm giờ" },
+  { "donate",    "19. Ủng hộ DeskFlow" }
 };
 
 // English mirror used when the station language is EN.
@@ -172,8 +184,13 @@ const char* const VIEW_MENU_TITLES_EN[VIEW_MENU_COUNT] = {
   "15. Arcade Game Hub",
   "16. Analog Clock",
   "17. Lunar & Year",
-  "18. Stopwatch"
+  "18. Stopwatch",
+  "19. Support DeskFlow"
 };
+
+int activeViewMenuCount() {
+  return donateScreenEnabled ? VIEW_MENU_COUNT : (VIEW_MENU_COUNT - 1);
+}
 
 const char* viewMenuTitle(int index) {
   if (index < 0 || index >= VIEW_MENU_COUNT) return "";
@@ -1697,6 +1714,11 @@ void drawSettingsMenu() {
         snprintf(buf, sizeof(buf), "%s%s: %s", pfx.c_str(), "WIFI AP", apManual ? "ON" : "AUTO");
         drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
         drawUtf8Text(24, y + 28, tr("PLAY: Bật/tắt AP thủ công", "PLAY: Toggle manual AP"), 1, COL_MUTED, COL_CARD, 196);
+      } else if (i == 14) {
+        snprintf(buf, sizeof(buf), "%s%s: %s", pfx.c_str(), tr("MÀN HÌNH ỦNG HỘ", "DONATE SCREEN"),
+                 donateScreenEnabled ? tr("BẬT", "ON") : tr("TẮT", "OFF"));
+        drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
+        drawUtf8Text(24, y + 28, tr("PLAY: Bật/tắt trang VietQR tùy chọn", "PLAY: Toggle optional VietQR screen"), 1, COL_MUTED, COL_CARD, 196);
       } else if (i == 12) {
         snprintf(buf, sizeof(buf), "%s%s", pfx.c_str(), tr("THOÁT CÀI ĐẶT", "EXIT SETTINGS"));
         drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
@@ -1971,7 +1993,9 @@ void drawSettingsMenu() {
 void drawViewMenu() {
   static int lastDrawnViewPage = -1;
   static int lastDrawnViewIdx = -1;
-  int pageCount = (VIEW_MENU_COUNT + VIEW_ROWS_PER_PAGE - 1) / VIEW_ROWS_PER_PAGE;
+  int totalViews = activeViewMenuCount();
+  if (viewMenuIndex >= totalViews) viewMenuIndex = totalViews - 1;
+  int pageCount = (totalViews + VIEW_ROWS_PER_PAGE - 1) / VIEW_ROWS_PER_PAGE;
   if (viewMenuPage >= pageCount) viewMenuPage = pageCount - 1;
   if (viewMenuPage < 0) viewMenuPage = 0;
 
@@ -1994,7 +2018,7 @@ void drawViewMenu() {
 
   for (int rowIdx = 0; rowIdx < VIEW_ROWS_PER_PAGE; rowIdx++) {
     int i = firstItem + rowIdx;
-    if (i >= VIEW_MENU_COUNT) break;
+    if (i >= totalViews) break;
     if (!fullClear && i != viewMenuIndex && i != lastDrawnViewIdx) continue;
     int col = rowIdx % 2;
     int row = rowIdx / 2;
@@ -3143,11 +3167,136 @@ void drawPhysicalScreen() {
     if (viewChanged) playSlideTransition();
     drawStopwatchView();
   }
+  else if (srvStats.activeView == "donate") {
+    drawDonateView(viewChanged);
+  }
   // 18. VIEW WAKEUP VERIFICATION (ANTI-OVERSLEEP)
   else if (srvStats.activeView == "wakeup_check") {
     drawWakeupCheckView(viewChanged);
   }
   drawIncomingCallOverlay();
+  drawDonateThanksOverlay();
+}
+
+static String formatVndDots(uint64_t amount) {
+  String raw = String((unsigned long long)amount);
+  String out = "";
+  int len = raw.length();
+  for (int i = 0; i < len; i++) {
+    if (i > 0 && ((len - i) % 3 == 0)) out += ".";
+    out += raw.charAt(i);
+  }
+  return out;
+}
+
+void loadDonateCache() {
+  donateScreenEnabled = prefs.getBool("donate_en", true);
+  donateConfigured = prefs.getBool("don_cfg", false);
+  donateQrSize = prefs.getInt("don_sz", 0);
+  donateQrBits = prefs.getString("don_bits", "");
+  donateReference = prefs.getString("don_ref", "");
+  donateBank = prefs.getString("don_bank", "");
+  donateConfirmedCount = prefs.getInt("don_cnt", 0);
+  donateConfirmedAmount = prefs.getULong64("don_amt", 0);
+  if (donateQrSize < 21 || donateQrSize > 65 || donateQrBits.length() == 0) {
+    donateConfigured = false;
+    donateQrSize = 0;
+    donateQrBits = "";
+  }
+}
+
+void saveDonateCache() {
+  prefs.putBool("don_cfg", donateConfigured);
+  prefs.putInt("don_sz", donateQrSize);
+  prefs.putString("don_bits", donateQrBits);
+  prefs.putString("don_ref", donateReference);
+  prefs.putString("don_bank", donateBank);
+  prefs.putInt("don_cnt", donateConfirmedCount);
+  prefs.putULong64("don_amt", donateConfirmedAmount);
+}
+
+void drawDonateThanksOverlay() {
+  if (donateThanksUntil == 0) return;
+  if ((long)(donateThanksUntil - millis()) <= 0) {
+    donateThanksUntil = 0;
+    return;
+  }
+  tft->fillRoundRect(10, 26, 220, 48, 8, 0x0320);
+  tft->drawRoundRect(10, 26, 220, 48, 8, COL_GREEN);
+  printCenteredText(tr("CẢM ƠN ĐÃ ỦNG HỘ!", "THANK YOU FOR SUPPORTING!"), 34, 1, COL_GREEN, 0x0320);
+  String amtLine = "+" + formatVndDots(donateLastConfirmedAmount) + (stationEnglish ? " VND" : " đ");
+  printCenteredText(amtLine, 52, 1, COL_WHITE, 0x0320);
+}
+
+void drawDonateView(bool viewChanged) {
+  bool offline = (WiFi.status() != WL_CONNECTED);
+  bool thanksActive = (donateThanksUntil != 0 && (long)(donateThanksUntil - millis()) > 0);
+  String sig = String(donateConfigured ? 1 : 0) + "|" + String(donateQrSize) + "|" +
+               donateBank + "|" + donateReference + "|" + String(donateConfirmedCount) + "|" +
+               String((unsigned long long)donateConfirmedAmount) + "|" +
+               String(offline ? 1 : 0) + "|" + String(stationEnglish ? 1 : 0) + "|" +
+               String(thanksActive ? 1 : 0);
+  if (!viewChanged && sig == lastDonateSig) return;
+  lastDonateSig = sig;
+
+  const uint16_t COL_DONATE = 0xFB70;  // #FB7185 rose accent
+  tft->fillRect(0, 24, 240, 296, COL_BG);
+
+  printCenteredText(tr("ỦNG HỘ DESKFLOW", "SUPPORT DESKFLOW"), 28, 1, COL_DONATE, COL_BG);
+  if (offline && donateConfigured) {
+    drawUtf8Text(176, 28, "CACHE", 1, COL_AMBER, COL_BG, 56);
+  }
+
+  int cardBottomY = 236;
+  if (donateConfigured && donateQrSize >= 21 && donateQrBits.length() > 0) {
+    int cell = max(2, min(5, 224 / (donateQrSize + 8)));
+    int quietPx = 4 * cell;
+    int qrPx = donateQrSize * cell;
+    int cardW = qrPx + quietPx * 2;
+    int cardX = (240 - cardW) / 2;
+    int cardY = 44;
+    if (cardW > 196) cardY = 42;
+    cardBottomY = cardY + cardW;
+
+    tft->fillRect(cardX, cardY, cardW, cardW, 0xFFFF);
+    int startX = cardX + quietPx;
+    int startY = cardY + quietPx;
+    int totalBits = donateQrSize * donateQrSize;
+    for (int b = 0; b < totalBits; b++) {
+      int hexIdx = b >> 2;
+      if (hexIdx >= (int)donateQrBits.length()) break;
+      char hc = donateQrBits.charAt(hexIdx);
+      int nib = (hc >= '0' && hc <= '9') ? (hc - '0')
+              : ((hc >= 'A' && hc <= 'F') ? (hc - 'A' + 10)
+              : ((hc >= 'a' && hc <= 'f') ? (hc - 'a' + 10) : 0));
+      if ((nib >> (3 - (b & 3))) & 1) {
+        tft->fillRect(startX + (b % donateQrSize) * cell, startY + (b / donateQrSize) * cell, cell, cell, 0x0000);
+      }
+    }
+  } else {
+    tft->fillRoundRect(16, 54, 208, 164, 10, COL_CARD);
+    tft->drawRoundRect(16, 54, 208, 164, 10, COL_BORDER);
+    printCenteredText(tr("Chưa có mã VietQR", "VietQR Unavailable"), 116, 1, COL_AMBER, COL_CARD);
+    printCenteredText(tr("Kết nối Wi-Fi để đồng bộ", "Connect Wi-Fi to sync"), 138, 1, COL_MUTED, COL_CARD);
+    cardBottomY = 224;
+  }
+
+  int infoY = min(246, cardBottomY + 6);
+  if (donateBank.length() > 0 || donateReference.length() > 0) {
+    String refLine = donateBank;
+    if (donateReference.length() > 0) {
+      if (refLine.length() > 0) refLine += " • ";
+      refLine += donateReference;
+    }
+    printCenteredText(refLine, infoY, 1, COL_WHITE, COL_BG);
+    infoY += 16;
+  }
+  printCenteredText(tr("Quét VietQR • Nhập số tiền tùy ý", "Scan VietQR • Enter any amount"), infoY, 1, COL_CYAN, COL_BG);
+  infoY += 16;
+
+  String statsLine = String(tr("Đã nhận: ", "Confirmed: ")) + formatVndDots(donateConfirmedAmount) +
+                     (stationEnglish ? " VND (" : " đ (") + String(donateConfirmedCount) + ")";
+  printCenteredText(statsLine, min(302, infoY), 1, COL_GREEN, COL_BG);
 }
 
 void saveNetworkToArray(String ssid, String pass) {
@@ -3285,6 +3434,53 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     screenNeedUpdate = true;
     addLog("FOCUS", "Sync: phase=" + focusPhase + " rem=" + String(focusRemainingSeconds) + "s");
   }
+  else if (topicStr == "deskflow/donation/config") {
+    bool cfg = doc["configured"] | false;
+    int sz = doc["qr_size"] | 0;
+    String bits = doc["qr_bits"] | "";
+    donateConfirmedCount = doc["completed_count"] | donateConfirmedCount;
+    donateConfirmedAmount = (uint64_t)(doc["completed_amount_vnd"] | (unsigned long long)donateConfirmedAmount);
+    if (cfg && sz >= 21 && sz <= 65 && bits.length() > 0) {
+      donateConfigured = true;
+      donateQrSize = sz;
+      donateQrBits = bits;
+      donateBank = doc["bank"] | "";
+      donateReference = doc["reference"] | "";
+    } else {
+      donateConfigured = false;
+      donateQrSize = 0;
+      donateQrBits = "";
+      donateBank = doc["bank"] | "";
+      donateReference = "";
+    }
+    saveDonateCache();
+    lastDonateSig = "";
+    if (srvStats.activeView == "donate") screenNeedUpdate = true;
+    addLog("DONATE", String("Config synced: cfg=") + (donateConfigured ? "1" : "0") + " qr=" + String(donateQrSize));
+  }
+  else if (topicStr == "deskflow/donation/stats") {
+    donateConfirmedCount = doc["completed_count"] | donateConfirmedCount;
+    donateConfirmedAmount = (uint64_t)(doc["completed_amount_vnd"] | (unsigned long long)donateConfirmedAmount);
+    prefs.putInt("don_cnt", donateConfirmedCount);
+    prefs.putULong64("don_amt", donateConfirmedAmount);
+    lastDonateSig = "";
+    if (srvStats.activeView == "donate") screenNeedUpdate = true;
+  }
+  else if (topicStr == "deskflow/donation/confirmed") {
+    uint64_t amt = (uint64_t)(doc["amount_vnd"] | 0ULL);
+    if (amt > 0) {
+      donateLastConfirmedAmount = amt;
+      donateConfirmedCount = doc["completed_count"] | (donateConfirmedCount + 1);
+      donateConfirmedAmount = (uint64_t)(doc["completed_amount_vnd"] | (unsigned long long)(donateConfirmedAmount + amt));
+      prefs.putInt("don_cnt", donateConfirmedCount);
+      prefs.putULong64("don_amt", donateConfirmedAmount);
+      donateThanksUntil = millis() + 8000UL;
+      lastDonateSig = "";
+      screenNeedUpdate = true;
+      if (buzzerEnabled) triggerBuzz(55);
+      addLog("DONATE", "Backend confirmed donation: +" + formatVndDots(amt) + " VND");
+    }
+  }
   else if (topicStr == "deskflow/schedule" || topicStr == "deskflow/display") {
     String action = doc["action"] | "";
 
@@ -3302,7 +3498,14 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       }
     }
     else if (topicStr == "deskflow/display" && action == "switch_view") {
-      if (doc.containsKey("view")) srvStats.activeView = doc["view"].as<String>();
+      if (doc.containsKey("view")) {
+        String reqView = doc["view"].as<String>();
+        if (reqView == "donate" && !donateScreenEnabled) {
+          addLog("DONATE", "Ignored switch_view(donate): disabled in Settings");
+        } else {
+          srvStats.activeView = reqView;
+        }
+      }
       if (doc.containsKey("math_q")) currentMathQuestion = doc["math_q"].as<String>();
       screenNeedUpdate = true;
       publishDeviceStatus();
@@ -4009,6 +4212,10 @@ void reconnectMqtt() {
       mqtt.subscribe("deskflow/timer");
       mqtt.subscribe("deskflow/hardware");
       mqtt.subscribe("deskflow/spotify/ack");
+      mqtt.subscribe("deskflow/donation/config");
+      mqtt.subscribe("deskflow/donation/stats");
+      mqtt.subscribe("deskflow/donation/confirmed");
+      mqtt.publish("deskflow/donation/request", "{\"action\":\"sync\"}");
       if (pendingLocalLangSync) {
         sendClockStyleAck("applied", "");
         publishStationLanguageUpdate();
@@ -4792,6 +4999,8 @@ void cycleNextView() {
     srvStats.activeView = "clock";
   } else if (srvStats.activeView == "clock") {
     srvStats.activeView = "game";
+  } else if (srvStats.activeView == "game") {
+    srvStats.activeView = donateScreenEnabled ? "donate" : "main";
   } else {
     srvStats.activeView = "main";
   }
@@ -4955,6 +5164,19 @@ void handleMenuPlay() {
       updateProvisioningAp();
       screenNeedUpdate = true;
       lastMenuSignature = "";
+    } else if (menuCurrentItem == 14) {
+      donateScreenEnabled = !donateScreenEnabled;
+      prefs.putBool("donate_en", donateScreenEnabled);
+      if (!donateScreenEnabled && srvStats.activeView == "donate") {
+        srvStats.activeView = "main";
+      }
+      if (viewMenuIndex >= activeViewMenuCount()) {
+        viewMenuIndex = max(0, activeViewMenuCount() - 1);
+      }
+      screenNeedUpdate = true;
+      lastMenuSignature = "";
+      triggerBuzz(45);
+      addLog("DONATE", String("Donate screen: ") + (donateScreenEnabled ? "ON" : "OFF"));
     } else if (menuCurrentItem == 12) {
       inSettingsMenu = false;
       menuState = MENU_MAIN;
@@ -5362,7 +5584,7 @@ void handleHardwareButtons() {
       if (inSettingsMenu) {
         handleMenuNext();
       } else if (inViewMenu) {
-        viewMenuIndex = (viewMenuIndex + 1) % VIEW_MENU_COUNT;
+        viewMenuIndex = (viewMenuIndex + 1) % activeViewMenuCount();
         viewMenuPage = viewMenuIndex / VIEW_ROWS_PER_PAGE;
         triggerBuzz(20);
         screenNeedUpdate = true;
@@ -5406,12 +5628,14 @@ void handleHardwareButtons() {
         addLog("MENU", "Giu <<: thoat menu cai dat.");
       } else if (!inViewMenu) {
         inViewMenu = true;
-        for (int i = 0; i < VIEW_MENU_COUNT; i++) {
+        int totalViews = activeViewMenuCount();
+        for (int i = 0; i < totalViews; i++) {
           if (srvStats.activeView == VIEW_MENU_ITEMS[i].id) {
             viewMenuIndex = i;
             break;
           }
         }
+        if (viewMenuIndex >= totalViews) viewMenuIndex = 0;
         viewMenuPage = viewMenuIndex / VIEW_ROWS_PER_PAGE;
         lastRenderedView = "";
         screenNeedUpdate = true;
@@ -5429,7 +5653,8 @@ void handleHardwareButtons() {
       if (inSettingsMenu) {
         handleMenuPrev();
       } else if (inViewMenu) {
-        viewMenuIndex = (viewMenuIndex - 1 + VIEW_MENU_COUNT) % VIEW_MENU_COUNT;
+        int totalViews = activeViewMenuCount();
+        viewMenuIndex = (viewMenuIndex - 1 + totalViews) % totalViews;
         viewMenuPage = viewMenuIndex / VIEW_ROWS_PER_PAGE;
         triggerBuzz(20);
         screenNeedUpdate = true;
@@ -5557,6 +5782,7 @@ void setup() {
   loadClockConfigNVS();
 
   darkModeSetting = prefs.getString("dk_mode", "off");
+  loadDonateCache();
   darkModeStart = prefs.getString("dk_start", "22:00");
   darkModeEnd = prefs.getString("dk_end", "06:00");
   updateThemePalette();
@@ -5759,6 +5985,14 @@ void loop() {
     pairFetchFailed = true;
   }
 
+  // Clear expired donation thank-you banner cleanly
+  if (donateThanksUntil != 0 && (long)(donateThanksUntil - millis()) <= 0) {
+    donateThanksUntil = 0;
+    lastDonateSig = "";
+    lastRenderedView = "";
+    screenNeedUpdate = true;
+  }
+
   if (inSettingsMenu || inViewMenu) {
     screenNeedUpdate = false;
     String menuSignature = String(inSettingsMenu ? "S" : "V") + "|" +
@@ -5768,6 +6002,7 @@ void loop() {
                            String(viewMenuPage) + "|" + String(ledState ? 1 : 0) + "|" +
                            String(ledBrightness) + "|" + String(ledSpeed) + "|" + String(ledKelvin) + "|" + String(stationEnglish ? 1 : 0) + "|" +
                            String(buzzerEnabled ? 1 : 0) + "|" + String(navBeepEnabled ? 1 : 0) + "|" + String(buzzerDurationSetting) + "|" +
+                           String(donateScreenEnabled ? 1 : 0) + "|" +
                            darkModeSetting + "|" + String(spotifyVolumeKnown ? spotifyVolume : -1) + "|" +
                            srvStats.activeView + "|" +
                            String(pairCodeLoading ? 1 : 0) + "|" + String(pairFetchFailed ? 1 : 0) + "|" +
