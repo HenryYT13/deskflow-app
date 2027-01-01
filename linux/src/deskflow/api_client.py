@@ -90,7 +90,7 @@ class DeskFlowApiClient:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "User-Agent": "DeskFlow-Linux-GTK4/4.0.6",
+            "User-Agent": "DeskFlow-Linux-GTK4/4.0.7",
         }
         token = self.config_store.config.device_token
         if authenticated and token:
@@ -320,7 +320,7 @@ class DeskFlowApiClient:
                 "code": clean_code,
                 "device_name": name,
                 "platform": "linux",
-                "client_version": "4.0.6",
+                "client_version": "4.0.7",
             },
             authenticated=False,
         )
@@ -839,8 +839,40 @@ class DeskFlowApiClient:
             payload={"preset_id": preset_id},
         )
 
+    def get_audio_status(self) -> ApiResult:
+        return self.request("GET", "/api/app/control/audio/status")
+
+    def trigger_test_alarm(self) -> ApiResult:
+        return self.request("POST", "/api/app/control/alarm/test", payload={})
+
+    @staticmethod
+    def evaluate_audio_dispatch(res: ApiResult, ok_message: str, is_stop: bool = False) -> tuple[bool, str, str]:
+        """Returns (ok, playback_state, message) inspecting hardware ACK & station online fields."""
+        if not res.ok:
+            return False, "failed", res.error_message or "Audio command failed."
+        data = res.data if isinstance(res.data, dict) else {}
+        ps = str(data.get("playback_state") or "")
+        ack_ok = data.get("ack_ok")
+        online = data.get("station_online")
+        muted = (not is_stop) and (data.get("audio_muted") is True or data.get("buzzer_enabled") is False)
+        if ps == "failed" or ack_ok is False or online is False or muted:
+            err = str(
+                data.get("error")
+                or data.get("ack_detail")
+                or ("station_offline" if online is False else ("audio_muted" if muted else "playback_failed"))
+            )
+            return False, "failed", f"Audio failed: {err}"
+        return True, ("stopped" if is_stop else "playing"), ok_message
+
+    def play_melody_notes(self, title: str, notes: list[list[int]]) -> ApiResult:
+        return self.request(
+            "POST",
+            "/api/app/control/melody/play",
+            payload={"title": title, "notes": notes},
+        )
+
     def play_melody_file(self, filename: str, midi_bytes: bytes) -> ApiResult:
-        """Upload a .mid file and play it on the ESP32 buzzer."""
+        """Upload a .mid file and play it on the ESP32 speaker or buzzer."""
         import base64
 
         return self.request(

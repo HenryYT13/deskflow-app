@@ -135,6 +135,12 @@ interface FocusApiService {
         @Body request: BuzzRequest
     ): Response<ActionSuccessResponse>
 
+    @GET("api/app/control/audio/status")
+    suspend fun getAudioStatus(): Response<AudioStatusResponse>
+
+    @POST("api/app/control/alarm/test")
+    suspend fun triggerTestAlarm(): Response<ActionSuccessResponse>
+
     @POST("api/app/control/morse/play")
     suspend fun playMorse(
         @Body request: MorsePlayRequest

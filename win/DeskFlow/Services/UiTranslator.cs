@@ -145,13 +145,13 @@ public static class UiTranslator
         ["Bàn phím gõ nhanh Morse:"] = "Quick Morse keypad:",
         ["␣ [Ký tự]"] = "␣ [Letter]",
         ["⌫ Xóa ký tự"] = "⌫ Delete character",
-        ["▶ Phát còi ESP32"] = "▶ Play on ESP32 buzzer",
+        ["▶ Phát còi ESP32"] = "▶ Play on ESP32 audio",
         ["⏹ Dừng phát"] = "⏹ Stop",
 
         // --- MIDI ---
-        ["Trình phát nhạc MIDI qua còi ESP32 (Buzzer MIDI Jukebox)"] = "MIDI player on the ESP32 buzzer",
+        ["Trình phát nhạc MIDI qua còi ESP32 (Buzzer MIDI Jukebox)"] = "MIDI player on ESP32 audio",
         ["Chọn bài mẫu 8-bit hoặc chọn file .mid từ máy tính để phát qua loa còi ESP32:"] =
-            "Pick an 8-bit tune or choose a .mid file from this PC to play on the ESP32 buzzer:",
+            "Pick an 8-bit tune or choose a .mid file from this PC to play on the ESP32 speaker/buzzer:",
         ["Giai điệu 8-bit có sẵn"] = "Built-in 8-bit tunes",
         ["▶ Phát bài mẫu"] = "▶ Play preset",
         ["📁 Chọn file .midi từ máy..."] = "📁 Choose a .midi file...",

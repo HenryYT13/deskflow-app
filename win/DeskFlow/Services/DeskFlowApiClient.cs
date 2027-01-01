@@ -126,7 +126,7 @@ public sealed class DeskFlowApiClient
         string fullUrl = $"{baseUrl}{path}";
         var req = new HttpRequestMessage(method, fullUrl);
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        req.Headers.UserAgent.ParseAdd("DeskFlow-Windows-WinUI3/4.0.6");
+        req.Headers.UserAgent.ParseAdd("DeskFlow-Windows-WinUI3/4.0.7");
 
         bool hasAuth = authenticated && !string.IsNullOrWhiteSpace(Settings.DeviceToken);
         if (hasAuth)
@@ -364,7 +364,7 @@ public sealed class DeskFlowApiClient
                     code = clean,
                     device_name = Settings.DeviceName,
                     platform = "windows",
-                    client_version = "4.0.6"
+                    client_version = "4.0.7"
                 },
                 authenticated: false);
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);
@@ -702,6 +702,62 @@ public sealed class DeskFlowApiClient
         }
     }
 
+    private async Task<(bool Ok, string Message)> ParseAudioDispatchAsync(HttpResponseMessage resp, string okMessage, bool isStop = false)
+    {
+        if (!resp.IsSuccessStatusCode)
+            return (false, $"HTTP {(int)resp.StatusCode}");
+
+        try
+        {
+            string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(body))
+            {
+                using var doc = JsonDocument.Parse(body);
+                var root = doc.RootElement;
+                string state = root.TryGetProperty("playback_state", out var ps) && ps.ValueKind == JsonValueKind.String ? (ps.GetString() ?? "") : "";
+                bool ackFalse = root.TryGetProperty("ack_ok", out var ao) && ao.ValueKind == JsonValueKind.False;
+                bool offline = root.TryGetProperty("station_online", out var so) && so.ValueKind == JsonValueKind.False;
+                bool muted = !isStop && root.TryGetProperty("audio_muted", out var am) && am.ValueKind == JsonValueKind.True;
+                if (state == "failed" || ackFalse || offline || muted)
+                {
+                    string err = root.TryGetProperty("error", out var er) && er.ValueKind == JsonValueKind.String
+                        ? (er.GetString() ?? "")
+                        : (root.TryGetProperty("ack_detail", out var ad) && ad.ValueKind == JsonValueKind.String ? (ad.GetString() ?? "") : "");
+                    if (string.IsNullOrWhiteSpace(err))
+                        err = offline ? "station_offline" : (muted ? "audio_muted" : "playback_failed");
+                    return (false, Settings.Language == "vi" ? $"Lỗi phát âm thanh: {err}" : $"Audio playback failed: {err}");
+                }
+            }
+        }
+        catch
+        {
+            // Non-JSON or minimal mock body
+        }
+        return (true, okMessage);
+    }
+
+    public async Task<(bool Ok, string State, bool ExternalSpeaker, string Message)> GetAudioStatusAsync()
+    {
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Get, "/api/app/control/audio/status");
+            using var resp = await _http.SendAsync(req).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+                return (false, "failed", false, $"HTTP {(int)resp.StatusCode}");
+            string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            string state = root.TryGetProperty("playback_state", out var ps) && ps.ValueKind == JsonValueKind.String ? (ps.GetString() ?? "stopped") : "stopped";
+            bool extSpk = root.TryGetProperty("external_speaker", out var es) && es.ValueKind == JsonValueKind.True;
+            string lastErr = root.TryGetProperty("last_error", out var le) && le.ValueKind == JsonValueKind.String ? (le.GetString() ?? "") : "";
+            return (true, state, extSpk, lastErr);
+        }
+        catch (Exception ex)
+        {
+            return (false, "failed", false, ex.Message);
+        }
+    }
+
     public async Task<(bool Ok, string Message)> PlayMorseAsync(string pattern, int unitMs = 60, int freq = 1000)
     {
         try
@@ -711,7 +767,7 @@ public sealed class DeskFlowApiClient
                 "/api/app/control/morse/play",
                 new { pattern, unit_ms = unitMs, freq });
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);
-            return (resp.IsSuccessStatusCode, resp.IsSuccessStatusCode ? "Morse sent to ESP32." : $"HTTP {(int)resp.StatusCode}");
+            return await ParseAudioDispatchAsync(resp, Settings.Language == "vi" ? "Đang phát Morse trên trạm ESP32." : "Playing Morse on ESP32 audio.").ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -728,7 +784,7 @@ public sealed class DeskFlowApiClient
                 "/api/app/control/morse/stop",
                 new { });
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);
-            return (resp.IsSuccessStatusCode, resp.IsSuccessStatusCode ? "Morse playback stopped." : $"HTTP {(int)resp.StatusCode}");
+            return await ParseAudioDispatchAsync(resp, Settings.Language == "vi" ? "Đã dừng phát Morse." : "Morse playback stopped.", isStop: true).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -745,7 +801,24 @@ public sealed class DeskFlowApiClient
                 "/api/app/control/melody/play",
                 new { preset_id = presetId });
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);
-            return (resp.IsSuccessStatusCode, resp.IsSuccessStatusCode ? (Settings.Language == "vi" ? "Đang phát nhạc trên ESP32." : "Playing melody on ESP32.") : $"HTTP {(int)resp.StatusCode}");
+            return await ParseAudioDispatchAsync(resp, Settings.Language == "vi" ? "Đang phát nhạc trên ESP32." : "Playing melody on ESP32.").ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    public async Task<(bool Ok, string Message)> PlayMelodyNotesAsync(string title, List<int[]> notes)
+    {
+        try
+        {
+            using var req = CreateRequest(
+                HttpMethod.Post,
+                "/api/app/control/melody/play",
+                new { title, notes });
+            using var resp = await _http.SendAsync(req).ConfigureAwait(false);
+            return await ParseAudioDispatchAsync(resp, Settings.Language == "vi" ? $"Đang phát '{title}' trên ESP32." : $"Playing '{title}' on ESP32.").ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -764,7 +837,7 @@ public sealed class DeskFlowApiClient
                 "/api/app/control/melody/play",
                 new { midi_base64 = b64, filename, title });
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);
-            return (resp.IsSuccessStatusCode, resp.IsSuccessStatusCode ? (Settings.Language == "vi" ? $"Đang phát file MIDI '{filename}' trên ESP32." : $"Playing MIDI '{filename}' on ESP32.") : $"HTTP {(int)resp.StatusCode}");
+            return await ParseAudioDispatchAsync(resp, Settings.Language == "vi" ? $"Đang phát file MIDI '{filename}' trên ESP32." : $"Playing MIDI '{filename}' on ESP32.").ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -781,7 +854,7 @@ public sealed class DeskFlowApiClient
                 "/api/app/control/melody/stop",
                 new { });
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);
-            return (resp.IsSuccessStatusCode, resp.IsSuccessStatusCode ? (Settings.Language == "vi" ? "Đã dừng phát nhạc trên ESP32." : "Stopped melody playback.") : $"HTTP {(int)resp.StatusCode}");
+            return await ParseAudioDispatchAsync(resp, Settings.Language == "vi" ? "Đã dừng phát nhạc trên ESP32." : "Stopped melody playback.", isStop: true).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -1037,13 +1110,13 @@ public sealed class DeskFlowApiClient
         return string.Empty;
     }
 
-    public async Task<(bool Ok, string Message)> TriggerBuzzAsync(int durationMs = 40)
+    public async Task<(bool Ok, string Message)> TriggerBuzzAsync(int durationMs = 250)
     {
         try
         {
             using var req = CreateRequest(HttpMethod.Post, "/api/app/control/alarm/buzz", new { duration = Math.Clamp(durationMs, 10, 5000) });
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);
-            return (resp.IsSuccessStatusCode, resp.IsSuccessStatusCode ? $"Buzzer triggered ({durationMs}ms)." : $"HTTP {(int)resp.StatusCode}");
+            return await ParseAudioDispatchAsync(resp, Settings.Language == "vi" ? $"Đã phát âm thử trên trạm ({durationMs}ms)." : $"Station test tone played ({durationMs}ms).").ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -1057,7 +1130,7 @@ public sealed class DeskFlowApiClient
         {
             using var req = CreateRequest(HttpMethod.Post, "/api/app/control/alarm/emergency-stop", new { });
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);
-            return (resp.IsSuccessStatusCode, resp.IsSuccessStatusCode ? "Alarm silenced." : $"HTTP {(int)resp.StatusCode}");
+            return await ParseAudioDispatchAsync(resp, Settings.Language == "vi" ? "Đã dừng toàn bộ âm thanh trạm." : "Station audio silenced.", isStop: true).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

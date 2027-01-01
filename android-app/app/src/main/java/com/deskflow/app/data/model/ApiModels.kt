@@ -292,7 +292,34 @@ data class AlarmCancelRequest(
 data class ActionSuccessResponse(
     @SerialName("success") val success: Boolean = false,
     @SerialName("epoch") val epoch: Int? = null,
-    @SerialName("message") val message: String? = null
+    @SerialName("message") val message: String? = null,
+    @SerialName("cmd_id") val cmdId: String? = null,
+    @SerialName("playback_state") val playbackState: String? = null,
+    @SerialName("station_online") val stationOnline: Boolean? = null,
+    @SerialName("external_speaker") val externalSpeaker: Boolean? = null,
+    @SerialName("audio_output_mode") val audioOutputMode: String? = null,
+    @SerialName("buzzer_enabled") val buzzerEnabled: Boolean? = null,
+    @SerialName("audio_muted") val audioMuted: Boolean? = null,
+    @SerialName("acked") val acked: Boolean? = null,
+    @SerialName("ack_ok") val ackOk: Boolean? = null,
+    @SerialName("ack_detail") val ackDetail: String? = null,
+    @SerialName("error") val error: String? = null
+)
+
+@Serializable
+data class AudioStatusResponse(
+    @SerialName("success") val success: Boolean = false,
+    @SerialName("station_online") val stationOnline: Boolean = false,
+    @SerialName("external_speaker") val externalSpeaker: Boolean = false,
+    @SerialName("audio_output_mode") val audioOutputMode: String = "buzzer",
+    @SerialName("buzzer_enabled") val buzzerEnabled: Boolean = true,
+    @SerialName("audio_muted") val audioMuted: Boolean = false,
+    @SerialName("audio_source") val audioSource: String = "none",
+    @SerialName("melody_playing") val melodyPlaying: Boolean = false,
+    @SerialName("morse_playing") val morsePlaying: Boolean = false,
+    @SerialName("alarm_active") val alarmActive: Boolean = false,
+    @SerialName("playback_state") val playbackState: String = "stopped",
+    @SerialName("last_error") val lastError: String? = null
 )
 
 @Serializable

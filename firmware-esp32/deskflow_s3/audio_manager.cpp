@@ -230,6 +230,28 @@ void AudioManager::outputTaskLoop() {
     effVol = effectiveVolumePercent();
     isToneMode = systemTone;
 
+    if (active && !ampWarmed) {
+      // Stabilize I2S clocks with silence before enabling MAX98357A so short tones
+      // (Morse dots, Mini-Piano notes, buzz pulses) never lose their attack while amp=0.
+      if (millis() - warmupStartMs >= AMP_WARMUP_MS) {
+        if (!_muted) {
+          _driver.setAmplifierEnabled(true);
+        }
+        ampWarmed = true;
+        rampPos = 0;
+      }
+      if (!ampWarmed) {
+        unlockState();
+        if (_dmaBounce != nullptr) {
+          memset(_dmaBounce, 0, TONE_CHUNK_SAMPLES * sizeof(int16_t));
+          _driver.writeSamples(_dmaBounce, TONE_CHUNK_SAMPLES * sizeof(int16_t), STREAM_I2S_WRITE_TIMEOUT_MS);
+        } else {
+          vTaskDelay(pdMS_TO_TICKS(4));
+        }
+        continue;
+      }
+    }
+
     if (active && streaming && !paused && _pcmRing != nullptr && _dmaBounce != nullptr && _ringCount >= channels) {
       count = (_ringCount < DMA_BOUNCE_SAMPLES) ? _ringCount : DMA_BOUNCE_SAMPLES;
       count -= (count % channels);
@@ -673,6 +695,12 @@ bool AudioManager::requestSpeakerEnable(bool enable) {
     unlockState();
     return false;
   }
+  if (_powerState == AudioPowerState::Fault) {
+    _driver.end();
+    clearRing();
+    _activeSource = AudioSource::None;
+    _powerState = AudioPowerState::Idle;
+  }
   if (!_driver.begin(_format)) {
     enterFault();
     unlockState();
@@ -680,6 +708,8 @@ bool AudioManager::requestSpeakerEnable(bool enable) {
   }
   clearRing();
   _activeSource = AudioSource::SystemTone;
+  _volumePct = _toneVolumePct;
+  _safeVolumeCapPct = _toneSafeCapPct;
   _powerState = AudioPowerState::WarmingUp;
   _stateEnteredMs = millis();
   startOutputTaskLocked();

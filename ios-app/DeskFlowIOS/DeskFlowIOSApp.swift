@@ -34,6 +34,8 @@ final class DeskFlowIOSAppModel: ObservableObject {
     @Published var morsePattern = "... --- ..."
     @Published var melodyPresets: [DeskFlowMelodyPreset] = []
     @Published var selectedMelodyPresetId = "ode_to_joy"
+    @Published var audioPlaybackState = "stopped"
+    @Published var audioExternalSpeaker = true
     @Published var alarmTime = "06:30"
     @Published var alarmLabel = "Wake Up"
     @Published var lampBrightness: Double = 70
@@ -320,27 +322,58 @@ final class DeskFlowIOSAppModel: ObservableObject {
     }
 
     func sendMorse() async {
+        audioPlaybackState = "connecting"
         await run { [self] in
-            try await client.sendMorse(pattern: morsePattern)
-            message = "Morse transmitted to DeskFlow speaker."
+            do {
+                try await client.sendMorse(pattern: morsePattern)
+                audioPlaybackState = "playing"
+                message = "Morse transmitted to DeskFlow audio."
+            } catch {
+                audioPlaybackState = "failed"
+                throw error
+            }
         }
     }
 
     func stopMorse() async {
+        audioPlaybackState = "connecting"
         await run { [self] in
-            try await client.stopMorse()
-            message = "Morse playback stopped."
+            do {
+                try await client.stopMorse()
+                audioPlaybackState = "stopped"
+                message = "Morse playback stopped."
+            } catch {
+                audioPlaybackState = "failed"
+                throw error
+            }
         }
     }
 
     func triggerBuzz() async {
+        audioPlaybackState = "connecting"
         await run { [self] in
-            try await client.triggerBuzz(durationMs: 250)
-            message = "Test buzz dispatched to DeskFlow speaker."
+            do {
+                try await client.triggerBuzz(durationMs: 250)
+                audioPlaybackState = "playing"
+                message = audioExternalSpeaker ? "Test tone played on DeskFlow speaker." : "Test tone played on DeskFlow buzzer."
+            } catch {
+                audioPlaybackState = "failed"
+                throw error
+            }
+        }
+    }
+
+    func refreshAudioStatus() async {
+        if let st = try? await client.fetchAudioStatus() {
+            audioExternalSpeaker = st.externalSpeaker ?? true
+            if let ps = st.playbackState {
+                audioPlaybackState = ps
+            }
         }
     }
 
     func loadMelodyPresets() async {
+        await refreshAudioStatus()
         if let presets = try? await client.fetchMelodyPresets(), !presets.isEmpty {
             melodyPresets = presets
             if !presets.contains(where: { $0.id == selectedMelodyPresetId }) {
@@ -350,16 +383,30 @@ final class DeskFlowIOSAppModel: ObservableObject {
     }
 
     func playSelectedMelody() async {
+        audioPlaybackState = "connecting"
         await run { [self] in
-            try await client.playMelodyPreset(id: selectedMelodyPresetId)
-            message = "Melody playback sent to DeskFlow speaker."
+            do {
+                try await client.playMelodyPreset(id: selectedMelodyPresetId)
+                audioPlaybackState = "playing"
+                message = "Melody playback started on DeskFlow audio."
+            } catch {
+                audioPlaybackState = "failed"
+                throw error
+            }
         }
     }
 
     func stopMelody() async {
+        audioPlaybackState = "connecting"
         await run { [self] in
-            try await client.stopMelody()
-            message = "Melody playback stopped."
+            do {
+                try await client.stopMelody()
+                audioPlaybackState = "stopped"
+                message = "Melody playback stopped."
+            } catch {
+                audioPlaybackState = "failed"
+                throw error
+            }
         }
     }
 
@@ -700,13 +747,19 @@ private struct StationControlTab: View {
                         }
 
                         DeskFlowCard {
-                            Label("Speaker & Morse Studio", systemImage: "waveform").font(.headline)
+                            HStack {
+                                Label(model.audioExternalSpeaker ? "Speaker & Morse Studio" : "Station Audio & Morse Studio", systemImage: "waveform").font(.headline)
+                                Spacer()
+                                Text(model.audioPlaybackState.capitalized)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(model.audioPlaybackState == "failed" ? .red : (model.audioPlaybackState == "playing" ? .green : .secondary))
+                            }
                             TextField("Morse pattern (... --- ...)", text: $model.morsePattern)
                                 .textFieldStyle(.roundedBorder)
                             HStack {
                                 Button("Play Morse") { Task { await model.sendMorse() } }.buttonStyle(.borderedProminent)
                                 Button("Stop") { Task { await model.stopMorse() } }.buttonStyle(.bordered)
-                                Button("Test Buzz") { Task { await model.triggerBuzz() } }.buttonStyle(.bordered)
+                                Button(model.audioExternalSpeaker ? "Test Speaker" : "Test Audio") { Task { await model.triggerBuzz() } }.buttonStyle(.bordered)
                             }
                             Divider()
                             if !model.melodyPresets.isEmpty {

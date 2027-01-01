@@ -2765,8 +2765,8 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
         conv_group.add(keypad_row)
 
         hw_group = Adw.PreferencesGroup(
-            title="ESP32 Hardware Buzzer Playback",
-            description="Transmits Morse pattern via Backend → MQTT (deskflow/command) → ESP32 GPIO26 buzzer.",
+            title="ESP32 Station Audio Playback (Speaker / Buzzer)",
+            description="Transmits Morse pattern via Backend → MQTT (deskflow/alarm) → ESP32 MAX98357A speaker or buzzer.",
         )
         page.add(hw_group)
 
@@ -2796,8 +2796,8 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
 
         # ---- MIDI melody player (.mid upload + built-in chiptunes) ----
         melody_group = Adw.PreferencesGroup(
-            title="Phát nhạc MIDI trên còi ESP32",
-            description="Chọn bài 8-bit có sẵn hoặc tải lên file .mid để phát qua còi trạm.",
+            title="Phát nhạc MIDI trên loa / còi ESP32",
+            description="Chọn giai điệu có sẵn hoặc tải lên file .mid để phát qua loa ngoài MAX98357A hoặc còi trạm.",
         )
         page.add(melody_group)
 
@@ -2843,12 +2843,12 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
         if idx < 0 or idx >= len(self.MELODY_PRESET_IDS):
             idx = 0
         preset_id = self.MELODY_PRESET_IDS[idx]
-        self._run_bg(
-            lambda: self.api_client.play_melody_preset(preset_id),
-            lambda r: self.show_toast(
-                f"Đang phát {preset_id} trên còi ESP32!" if r.ok else r.error_message
-            ),
-        )
+
+        def _done(r: ApiResult) -> None:
+            _ok, _st, msg = self.api_client.evaluate_audio_dispatch(r, f"Đang phát {preset_id} trên trạm ESP32!")
+            self.show_toast(msg)
+
+        self._run_bg(lambda: self.api_client.play_melody_preset(preset_id), _done)
 
     def _on_pick_midi_file(self, _btn: Gtk.Button) -> None:
         dialog = Gtk.FileDialog()
@@ -2875,11 +2875,13 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
                 import os
 
                 filename = os.path.basename(path)
+                def _done_midi(r: ApiResult) -> None:
+                    _ok, _st, msg = self.api_client.evaluate_audio_dispatch(r, f"Đang phát {filename} trên trạm ESP32!")
+                    self.show_toast(msg)
+
                 self._run_bg(
                     lambda: self.api_client.play_melody_file(filename, data),
-                    lambda r: self.show_toast(
-                        f"Đang phát {filename} trên còi ESP32!" if r.ok else r.error_message
-                    ),
+                    _done_midi,
                 )
             except Exception as exc:
                 logger.debug("[MIDI] File dialog closed or failed: %s", exc)
@@ -2937,19 +2939,15 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
             return
 
         def _done(res: ApiResult) -> None:
-            if res.ok:
-                self.show_toast("Morse pattern sent to ESP32 Station!")
-            else:
-                self.show_toast(f"Morse play error: {res.error_message}")
+            _ok, _st, msg = self.api_client.evaluate_audio_dispatch(res, "Playing Morse on ESP32 Station!")
+            self.show_toast(msg)
 
         self._run_bg(lambda: self.api_client.play_morse(pattern, unit_ms, freq), _done)
 
     def _on_stop_morse_clicked(self, _btn: Gtk.Button) -> None:
         def _done(res: ApiResult) -> None:
-            if res.ok:
-                self.show_toast("Morse playback stopped.")
-            else:
-                self.show_toast(f"Morse stop error: {res.error_message}")
+            _ok, _st, msg = self.api_client.evaluate_audio_dispatch(res, "Morse playback stopped.", is_stop=True)
+            self.show_toast(msg)
 
         self._run_bg(self.api_client.stop_morse, _done)
 

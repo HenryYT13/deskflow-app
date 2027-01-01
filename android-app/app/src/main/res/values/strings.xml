@@ -266,8 +266,8 @@
     <string name="control_alarm_time_label">Alarm Time (HH:MM)</string>
     <string name="control_alarm_schedule_btn">Set Alarm</string>
     <string name="control_alarm_schedule_success">Alarm scheduled for %1$s!</string>
-    <string name="control_buzz_btn">Buzzer Beep</string>
-    <string name="control_buzz_success">Buzzer beep triggered!</string>
+    <string name="control_buzz_btn">Test Station Audio</string>
+    <string name="control_buzz_success">Test tone played on DeskFlow station!</string>
 
     <string name="view_main">Dashboard</string>
     <string name="view_stats">Hardware Stats</string>
@@ -353,16 +353,16 @@
 
     <!-- Morse Converter -->
     <string name="morse_title">Morse Code Converter</string>
-    <string name="morse_subtitle">Convert text to Morse and play via ESP32 buzzer</string>
+    <string name="morse_subtitle">Convert text to Morse and play on ESP32 audio</string>
     <string name="morse_tab_live">Live Sync ⇄</string>
     <string name="morse_tab_text_to_morse">Text → Morse</string>
     <string name="morse_tab_morse_to_text">Morse → Text</string>
     <string name="morse_input_text_label">Plain text (A–Z, 0–9)</string>
     <string name="morse_input_morse_label">Morse code (. and -)</string>
     <string name="morse_output_label">Converted Output</string>
-    <string name="morse_btn_play">Play on Station Buzzer</string>
+    <string name="morse_btn_play">Play on Station Audio</string>
     <string name="morse_btn_stop">Stop Playback</string>
-    <string name="morse_playing_status">Playing on ESP32 buzzer…</string>
+    <string name="morse_playing_status">Playing on ESP32 audio…</string>
     <string name="morse_play_success">Morse playback dispatched to ESP32 station!</string>
     <string name="morse_stop_success">Morse playback stopped!</string>
     <string name="morse_speed_label">Speed (WPM): %1$d WPM (%2$d ms/unit)</string>

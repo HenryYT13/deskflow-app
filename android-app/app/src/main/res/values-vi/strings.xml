@@ -266,8 +266,8 @@
     <string name="control_alarm_time_label">Mốc giờ (HH:MM)</string>
     <string name="control_alarm_schedule_btn">Đặt báo thức</string>
     <string name="control_alarm_schedule_success">Đã đặt báo thức lúc %1$s!</string>
-    <string name="control_buzz_btn">Bíp còi Buzzer</string>
-    <string name="control_buzz_success">Đã kích hoạt còi bíp trên trạm!</string>
+    <string name="control_buzz_btn">Thử âm thanh trạm</string>
+    <string name="control_buzz_success">Đã phát âm thử trên trạm DeskFlow!</string>
 
     <string name="view_main">Đồng hồ chính</string>
     <string name="view_stats">Thông số máy chủ</string>
@@ -353,7 +353,7 @@
 
     <!-- Morse Converter -->
     <string name="morse_title">Bộ chuyển đổi mã Morse</string>
-    <string name="morse_subtitle">Dịch văn bản sang Morse và phát qua còi ESP32</string>
+    <string name="morse_subtitle">Dịch văn bản sang Morse và phát qua loa / còi ESP32</string>
     <string name="morse_tab_live">Trực tiếp ⇄</string>
     <string name="morse_tab_text_to_morse">Văn bản → Morse</string>
     <string name="morse_tab_morse_to_text">Morse → Văn bản</string>

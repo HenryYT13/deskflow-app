@@ -13,7 +13,7 @@
 #include <mbedtls/base64.h>
 #include <esp_ota_ops.h>
 
-#define DESKFLOW_FW_VERSION "4.0.6"
+#define DESKFLOW_FW_VERSION "4.0.7"
 
 // Centralized GPIO & expansion feature flags (SDCard & I2S Audio disabled by default)
 #include "hardware_config.h"
@@ -3407,7 +3407,7 @@ void autoConnectMultiWiFi() {
 void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   String topicStr = String(topic);
 
-  if (topicStr != "deskflow/display" && topicStr != "deskflow/schedule") {
+  if (topicStr != "deskflow/display" && topicStr != "deskflow/schedule" && topicStr != "deskflow/telemetry") {
     String body = "";
     for (unsigned int i = 0; i < length; i++) body += (char)payload[i];
     addLog("MQTT_RX", topicStr + " -> " + body);
@@ -4043,15 +4043,19 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   } 
   else if (topicStr == "deskflow/alarm") {
     String action = doc["action"] | "";
+    String cmdId = doc["cmd_id"] | "";
     auto sendClassicAudioAck = [&](const char* cmd, bool ok, const char* src, const char* detail) {
       if (!mqtt.connected()) return;
-      DynamicJsonDocument ack(256);
+      DynamicJsonDocument ack(320);
       ack["action"] = "audio_ack";
       ack["command"] = cmd;
+      if (cmdId.length() > 0) ack["cmd_id"] = cmdId;
       ack["ok"] = ok;
       ack["source"] = src;
       ack["external_speaker"] = false;
       ack["buzzer_enabled"] = buzzerEnabled;
+      ack["audio_muted"] = !buzzerEnabled;
+      ack["active_source"] = ok ? src : "none";
       if (detail && detail[0]) ack["detail"] = detail;
       String ackOut;
       serializeJson(ack, ackOut);
@@ -4059,6 +4063,7 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       mqtt.publish("deskflow/status_update", ackOut.c_str());
     };
     if (action == "stop_alarm") {
+      bool emergency = (doc["emergency"] | false) || (doc["stop_all_audio"] | false);
       isAlarmActive = false;
       isBuzzing = false;
       stopMorsePlayback();
@@ -4066,9 +4071,12 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       alarmTuneStop();
       stopBuzzer();
       updateLampLed();
-      addLog("ALARM", ">>> DA GIAI DUNG! TAT CHUONG.");
-      sendClassicAudioAck("stop_alarm", true, "none", "stopped");
-      srvStats.activeView = "tkb";
+      addLog("ALARM", emergency ? ">>> EMERGENCY STOP: ALL AUDIO SILENCED." : ">>> DA GIAI DUNG! TAT CHUONG.");
+      if (srvStats.activeView == "math_alarm" || srvStats.activeView == "wakeup_check") {
+        srvStats.activeView = "main";
+      }
+      sendClassicAudioAck("stop_alarm", true, "none", emergency ? "emergency_stop" : "stopped");
+      publishDeviceStatus();
       screenNeedUpdate = true;
     } else if (action == "math_alarm_trigger") {
       stopMorsePlayback();
@@ -4085,6 +4093,7 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       screenNeedUpdate = true;
       addLog("ALARM", ">>> MATH ALARM START: KEU LIEN TUC CHO TOI KHI GIAI!");
       sendClassicAudioAck("math_alarm_trigger", true, "alarm", "ringing");
+      publishDeviceStatus();
     } else if (action == "math_alarm_wakeup_check") {
       isWakeupCheckActive = true;
       int toSec = doc["timeout_sec"] | 45;
@@ -4110,11 +4119,14 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       } else {
         melodyStop();
         startMorsePlayback(pattern, unitMs, freq);
+        updateMorsePlayback();
         sendClassicAudioAck("morse_play", true, "morse", String(morseSequence.length()).c_str());
+        publishDeviceStatus();
       }
     } else if (action == "morse_stop") {
       stopMorsePlayback();
       sendClassicAudioAck("morse_stop", true, "none", "stopped");
+      publishDeviceStatus();
     } else if (action == "melody_play") {
       stopMorsePlayback();
       String title = doc["title"] | "Custom Melody";
@@ -4152,8 +4164,10 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
             addLog("MELODY", "Loi doc file MIDI");
           }
         }
+        if (started) melodyUpdate(buzzerEnabled);
         sendClassicAudioAck("melody_play", started, started ? "melody" : "none",
                             started ? title.c_str() : "empty_or_invalid_notes");
+        publishDeviceStatus();
       }
       screenNeedUpdate = true;
     } else if (action == "melody_stop") {
@@ -4161,11 +4175,13 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       stopBuzzer();
       addLog("MELODY", "Da dung phat nhac MIDI.");
       sendClassicAudioAck("melody_stop", true, "none", "stopped");
+      publishDeviceStatus();
       screenNeedUpdate = true;
     } else {
       unsigned long d = doc["duration"] | 250;
       triggerBuzz(d, true);
       sendClassicAudioAck("buzz", true, "buzzer", String(d).c_str());
+      publishDeviceStatus();
     }
   }
   else if (topicStr == "deskflow/spotify/ack") {
@@ -6110,7 +6126,10 @@ void loop() {
         mqttNextRetryAt = millis() + networkRetryDelay(mqttRetryAttempt++);
       }
     } else {
-      mqtt.loop();
+      for (int mqttDrain = 0; mqttDrain < 8 && mqtt.connected(); ++mqttDrain) {
+        if (!mqtt.loop()) break;
+        if (espClient.available() <= 0) break;
+      }
     }
   } else {
     if (wasConnected) {

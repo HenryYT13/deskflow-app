@@ -12,7 +12,7 @@ public enum DeskFlowAPIError: Error, Equatable, Sendable {
 }
 
 private let deskFlowDefaultBaseURL = URL(string: "https://df.api.thetechdude.io.vn")!
-private let deskFlowClientVersion = "4.0.6"
+private let deskFlowClientVersion = "4.0.7"
 
 @MainActor
 public final class DeskFlowAPIClient: ObservableObject {
@@ -258,27 +258,56 @@ public final class DeskFlowAPIClient: ObservableObject {
         try await sendBodyIgnoringResponse(path: "/api/app/control/lamp/dim", method: "POST", body: LampDimBody(led: clamped))
     }
 
+    private func validateAudioDispatchResponse(_ data: Data) throws {
+        guard !data.isEmpty,
+              let parsed = try? JSONDecoder().decode(DeskFlowAudioDispatchResponse.self, from: data) else {
+            return
+        }
+        if parsed.playbackState == "failed" || parsed.ackOk == false || parsed.stationOnline == false {
+            let reason = parsed.error ?? parsed.ackDetail ?? (parsed.stationOnline == false ? "station_offline" : "playback_failed")
+            throw DeskFlowAPIError.server(status: 200, code: reason, message: reason, retryAfter: nil)
+        }
+    }
+
+    private func sendAudioCommand<B: Encodable>(path: String, body: B) async throws {
+        let request = try makeRequest(path: path, method: "POST", body: body, authenticated: true)
+        let data = try await perform(request)
+        try validateAudioDispatchResponse(data)
+    }
+
+    private func sendAudioEmpty(path: String) async throws {
+        let request = try makeRequest(path: path, method: "POST", body: Optional<String>.none, authenticated: true)
+        let data = try await perform(request)
+        try validateAudioDispatchResponse(data)
+    }
+
+    public func fetchAudioStatus() async throws -> DeskFlowAudioStatusResponse {
+        try await send(path: "/api/app/control/audio/status")
+    }
+
     public func sendMorse(pattern: String, unitMs: Int = 80, freq: Int = 1000) async throws {
         let clean = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { throw DeskFlowAPIError.validation("Morse pattern cannot be empty.") }
-        try await sendBodyIgnoringResponse(
+        try await sendAudioCommand(
             path: "/api/app/control/morse/play",
-            method: "POST",
             body: MorsePlayBody(pattern: clean, unitMs: max(30, min(unitMs, 400)), freq: max(400, min(freq, 5000)))
         )
     }
 
     public func stopMorse() async throws {
-        try await sendEmpty(path: "/api/app/control/morse/stop", method: "POST")
+        try await sendAudioEmpty(path: "/api/app/control/morse/stop")
     }
 
     public func triggerBuzz(durationMs: Int = 250) async throws {
         let clamped = max(50, min(durationMs, 5000))
-        try await sendBodyIgnoringResponse(
+        try await sendAudioCommand(
             path: "/api/app/control/alarm/buzz",
-            method: "POST",
             body: ["duration": clamped]
         )
+    }
+
+    public func triggerTestAlarm() async throws {
+        try await sendAudioEmpty(path: "/api/app/control/alarm/test")
     }
 
     public func fetchMelodyPresets() async throws -> [DeskFlowMelodyPreset] {
@@ -289,15 +318,14 @@ public final class DeskFlowAPIClient: ObservableObject {
     public func playMelodyPreset(id: String) async throws {
         let clean = id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { throw DeskFlowAPIError.validation("Melody preset ID is required.") }
-        try await sendBodyIgnoringResponse(
+        try await sendAudioCommand(
             path: "/api/app/control/melody/play",
-            method: "POST",
             body: ["preset_id": clean]
         )
     }
 
     public func stopMelody() async throws {
-        try await sendEmpty(path: "/api/app/control/melody/stop", method: "POST")
+        try await sendAudioEmpty(path: "/api/app/control/melody/stop")
     }
 
     public func fetchAlarms() async throws -> [DeskFlowAlarm] {
@@ -525,7 +553,7 @@ public final class DeskFlowAPIClient: ObservableObject {
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("DeskFlow-iOS-SwiftUI/4.0.6", forHTTPHeaderField: "User-Agent")
+        request.setValue("DeskFlow-iOS-SwiftUI/4.0.7", forHTTPHeaderField: "User-Agent")
         if authenticated, let token = tokenStore.read(), !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }

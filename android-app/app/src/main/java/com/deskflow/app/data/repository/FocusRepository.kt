@@ -1681,6 +1681,12 @@ class FocusRepository(
     suspend fun playSavedMelody(id: String): ApiResult<ActionSuccessResponse> =
         executeCall("Failed to play saved melody") { apiService.playSavedMelody(id) }
 
+    suspend fun getAudioStatus(): ApiResult<AudioStatusResponse> =
+        executeCall("Failed to load station audio status") { apiService.getAudioStatus() }
+
+    suspend fun triggerTestAlarm(): ApiResult<ActionSuccessResponse> =
+        executeCall("Failed to trigger test alarm") { apiService.triggerTestAlarm() }
+
     suspend fun getMorningBriefing(): ApiResult<MorningBriefingResponse> =
         executeCall("Failed to load morning briefing") { apiService.getMorningBriefing() }
 

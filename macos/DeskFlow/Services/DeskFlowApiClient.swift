@@ -188,7 +188,7 @@ public final class DeskFlowApiClient: ObservableObject {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         req.setValue("no-cache", forHTTPHeaderField: "Pragma")
-        req.setValue("DeskFlow-macOS-SwiftUI/4.0.6", forHTTPHeaderField: "User-Agent")
+        req.setValue("DeskFlow-macOS-SwiftUI/4.0.7", forHTTPHeaderField: "User-Agent")
         let hasAuth = authenticated && !(deviceToken ?? "").isEmpty
         if hasAuth, let token = deviceToken {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -272,7 +272,7 @@ public final class DeskFlowApiClient: ObservableObject {
                     "code": clean,
                     "device_name": deviceName,
                     "platform": "macos",
-                    "client_version": "4.0.6"
+                    "client_version": "4.0.7"
                 ],
                 authenticated: false
             )
@@ -770,6 +770,44 @@ public final class DeskFlowApiClient: ObservableObject {
         }
     }
 
+    private func handleAudioDispatchResponse(
+        data: Data,
+        response: URLResponse,
+        successMessage: String,
+        isStop: Bool = false
+    ) {
+        guard let http = response as? HTTPURLResponse else {
+            errorBannerMessage = "Invalid HTTP response from station audio API."
+            return
+        }
+        guard http.statusCode == 200 else {
+            errorBannerMessage = "Audio command failed (HTTP \(http.statusCode))."
+            return
+        }
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let state = obj["playback_state"] as? String
+            let ackOk = obj["ack_ok"] as? Bool
+            let online = obj["station_online"] as? Bool
+            let muted = obj["audio_muted"] as? Bool
+            let err = obj["error"] as? String ?? obj["ack_detail"] as? String
+            if state == "failed" || ackOk == false || online == false || (!isStop && muted == true) {
+                let reason = err ?? (online == false ? "station_offline" : (muted == true ? "audio_muted" : "playback_failed"))
+                errorBannerMessage = appLanguage == "vi" ? "Lỗi phát âm thanh: \(reason)" : "Audio playback failed: \(reason)"
+                return
+            }
+        }
+        statusBannerMessage = successMessage
+    }
+
+    public func fetchAudioStatus() async -> [String: Any]? {
+        guard let req = try? buildRequest(path: "/api/app/control/audio/status", method: "GET") else { return nil }
+        guard let (data, response) = try? await session.data(for: req),
+              let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            return nil
+        }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
     public func playMorse(pattern: String, unitMs: Int = 60, freq: Int = 1000) async {
         do {
             let req = try buildRequest(
@@ -777,19 +815,29 @@ public final class DeskFlowApiClient: ObservableObject {
                 method: "POST",
                 body: ["pattern": pattern, "unit_ms": unitMs, "freq": freq]
             )
-            let (_, response) = try await session.data(for: req)
-            if let http = response as? HTTPURLResponse, http.statusCode == 200 {
-                statusBannerMessage = "Playing Morse pattern on ESP32 Station."
-            }
+            let (data, response) = try await session.data(for: req)
+            handleAudioDispatchResponse(
+                data: data,
+                response: response,
+                successMessage: appLanguage == "vi" ? "Đang phát mã Morse trên trạm ESP32." : "Playing Morse pattern on ESP32 Station."
+            )
         } catch {
             errorBannerMessage = "Morse play failed: \(error.localizedDescription)"
         }
     }
 
     public func stopMorse() async {
-        if let req = try? buildRequest(path: "/api/app/control/morse/stop", method: "POST", body: [:]) {
-            _ = try? await session.data(for: req)
-            statusBannerMessage = "Stopped Morse playback."
+        do {
+            let req = try buildRequest(path: "/api/app/control/morse/stop", method: "POST", body: [:])
+            let (data, response) = try await session.data(for: req)
+            handleAudioDispatchResponse(
+                data: data,
+                response: response,
+                successMessage: appLanguage == "vi" ? "Đã dừng phát Morse." : "Stopped Morse playback.",
+                isStop: true
+            )
+        } catch {
+            errorBannerMessage = "Morse stop failed: \(error.localizedDescription)"
         }
     }
 
@@ -800,12 +848,32 @@ public final class DeskFlowApiClient: ObservableObject {
                 method: "POST",
                 body: ["preset_id": presetId]
             )
-            let (_, response) = try await session.data(for: req)
-            if let http = response as? HTTPURLResponse, http.statusCode == 200 {
-                statusBannerMessage = appLanguage == "vi" ? "Đang phát nhạc trên còi ESP32." : "Playing melody on ESP32 buzzer."
-            }
+            let (data, response) = try await session.data(for: req)
+            handleAudioDispatchResponse(
+                data: data,
+                response: response,
+                successMessage: appLanguage == "vi" ? "Đang phát giai điệu trên trạm ESP32." : "Playing melody on ESP32 station audio."
+            )
         } catch {
             errorBannerMessage = "Lỗi phát nhạc: \(error.localizedDescription)"
+        }
+    }
+
+    public func playMelodyNotes(title: String, notes: [[Int]]) async {
+        do {
+            let req = try buildRequest(
+                path: "/api/app/control/melody/play",
+                method: "POST",
+                body: ["title": title, "notes": notes]
+            )
+            let (data, response) = try await session.data(for: req)
+            handleAudioDispatchResponse(
+                data: data,
+                response: response,
+                successMessage: appLanguage == "vi" ? "Đang phát \(title) trên ESP32." : "Playing \(title) on ESP32."
+            )
+        } catch {
+            errorBannerMessage = "Note play failed: \(error.localizedDescription)"
         }
     }
 
@@ -818,19 +886,29 @@ public final class DeskFlowApiClient: ObservableObject {
                 method: "POST",
                 body: ["midi_base64": b64, "filename": filename, "title": title]
             )
-            let (_, response) = try await session.data(for: req)
-            if let http = response as? HTTPURLResponse, http.statusCode == 200 {
-                statusBannerMessage = appLanguage == "vi" ? "Đang phát file MIDI: \(filename) trên ESP32." : "Playing MIDI: \(filename) on ESP32."
-            }
+            let (respData, response) = try await session.data(for: req)
+            handleAudioDispatchResponse(
+                data: respData,
+                response: response,
+                successMessage: appLanguage == "vi" ? "Đang phát file MIDI: \(filename) trên ESP32." : "Playing MIDI: \(filename) on ESP32."
+            )
         } catch {
             errorBannerMessage = "Lỗi gửi file MIDI: \(error.localizedDescription)"
         }
     }
 
     public func stopMelody() async {
-        if let req = try? buildRequest(path: "/api/app/control/melody/stop", method: "POST", body: [:]) {
-            _ = try? await session.data(for: req)
-            statusBannerMessage = appLanguage == "vi" ? "Đã dừng phát nhạc trên ESP32." : "Stopped melody playback."
+        do {
+            let req = try buildRequest(path: "/api/app/control/melody/stop", method: "POST", body: [:])
+            let (data, response) = try await session.data(for: req)
+            handleAudioDispatchResponse(
+                data: data,
+                response: response,
+                successMessage: appLanguage == "vi" ? "Đã dừng phát nhạc trên ESP32." : "Stopped melody playback.",
+                isStop: true
+            )
+        } catch {
+            errorBannerMessage = "Melody stop failed: \(error.localizedDescription)"
         }
     }
 
@@ -1190,25 +1268,30 @@ public final class DeskFlowApiClient: ObservableObject {
         }
     }
 
-    public func triggerBuzz(durationMs: Int = 40) async {
+    public func triggerBuzz(durationMs: Int = 250) async {
         guard let req = try? buildRequest(path: "/api/app/control/alarm/buzz", method: "POST", body: ["duration": durationMs]) else { return }
         do {
-            let (_, response) = try await session.data(for: req)
-            if let http = response as? HTTPURLResponse, http.statusCode == 200 {
-                statusBannerMessage = "Triggered buzzer (\(durationMs)ms)."
-            }
+            let (data, response) = try await session.data(for: req)
+            handleAudioDispatchResponse(
+                data: data,
+                response: response,
+                successMessage: appLanguage == "vi" ? "Đã phát âm thử (\(durationMs)ms)." : "Played station test tone (\(durationMs)ms)."
+            )
         } catch {
-            errorBannerMessage = "Buzzer trigger failed: \(error.localizedDescription)"
+            errorBannerMessage = "Station test tone failed: \(error.localizedDescription)"
         }
     }
 
     public func emergencyStop() async {
         guard let req = try? buildRequest(path: "/api/app/control/alarm/emergency-stop", method: "POST", body: [:]) else { return }
         do {
-            let (_, response) = try await session.data(for: req)
-            if let http = response as? HTTPURLResponse, http.statusCode == 200 {
-                statusBannerMessage = "Alarm silenced."
-            }
+            let (data, response) = try await session.data(for: req)
+            handleAudioDispatchResponse(
+                data: data,
+                response: response,
+                successMessage: appLanguage == "vi" ? "Đã tắt toàn bộ âm thanh trạm." : "Station audio silenced.",
+                isStop: true
+            )
         } catch {
             errorBannerMessage = "Emergency stop failed: \(error.localizedDescription)"
         }

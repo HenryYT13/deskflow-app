@@ -329,6 +329,66 @@ struct DevicesEnvelope: Codable {
     var allDevices: [PairedDevice] { devices ?? data ?? [] }
 }
 
+public struct DeskFlowAudioDispatchResponse: Codable, Equatable, Sendable {
+    public let success: Bool?
+    public let cmdId: String?
+    public let playbackState: String?
+    public let stationOnline: Bool?
+    public let externalSpeaker: Bool?
+    public let audioOutputMode: String?
+    public let buzzerEnabled: Bool?
+    public let audioMuted: Bool?
+    public let acked: Bool?
+    public let ackOk: Bool?
+    public let ackDetail: String?
+    public let error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case success
+        case cmdId = "cmd_id"
+        case playbackState = "playback_state"
+        case stationOnline = "station_online"
+        case externalSpeaker = "external_speaker"
+        case audioOutputMode = "audio_output_mode"
+        case buzzerEnabled = "buzzer_enabled"
+        case audioMuted = "audio_muted"
+        case acked
+        case ackOk = "ack_ok"
+        case ackDetail = "ack_detail"
+        case error
+    }
+}
+
+public struct DeskFlowAudioStatusResponse: Codable, Equatable, Sendable {
+    public let success: Bool?
+    public let stationOnline: Bool?
+    public let externalSpeaker: Bool?
+    public let audioOutputMode: String?
+    public let buzzerEnabled: Bool?
+    public let audioMuted: Bool?
+    public let audioSource: String?
+    public let melodyPlaying: Bool?
+    public let morsePlaying: Bool?
+    public let alarmActive: Bool?
+    public let playbackState: String?
+    public let lastError: String?
+
+    enum CodingKeys: String, CodingKey {
+        case success
+        case stationOnline = "station_online"
+        case externalSpeaker = "external_speaker"
+        case audioOutputMode = "audio_output_mode"
+        case buzzerEnabled = "buzzer_enabled"
+        case audioMuted = "audio_muted"
+        case audioSource = "audio_source"
+        case melodyPlaying = "melody_playing"
+        case morsePlaying = "morse_playing"
+        case alarmActive = "alarm_active"
+        case playbackState = "playback_state"
+        case lastError = "last_error"
+    }
+}
+
 public struct StationSettings: Codable, Equatable, Sendable {
     public var darkmodeMode: String?
     public var darkmodeStart: String?
