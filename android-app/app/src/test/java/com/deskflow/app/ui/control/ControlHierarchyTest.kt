@@ -59,7 +59,7 @@ class ControlHierarchyTest {
         val tools = CONTROL_CATEGORIES.find { it.id == "tools" }
         assertNotNull(tools)
         assertEquals(
-            listOf("subcat_tools_notes", "subcat_morse", "subcat_tools_ai"),
+            listOf("subcat_tools_notes", "subcat_morse", "subcat_tools_ai", "subcat_tools_timer"),
             tools!!.subcategories.map { it.id }
         )
 
