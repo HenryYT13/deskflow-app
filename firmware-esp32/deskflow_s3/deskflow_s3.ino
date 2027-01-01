@@ -4,7 +4,11 @@
 #include <DeskFlowOtaEsp32.h>
 #include <DeskFlowOtaTrustStore.h>
 #include <DeskFlowStationTls.h>
+#include <DeskFlowLocalServer.h>
+#include <DeskFlowWifiQr.h>
 #include <WebServer.h>
+#include <DNSServer.h>
+#include <mdns.h>
 #include <PubSubClient.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
@@ -13,7 +17,7 @@
 #include <mbedtls/base64.h>
 #include <esp_ota_ops.h>
 
-#define DESKFLOW_FW_VERSION "4.0.7"
+#define DESKFLOW_FW_VERSION "4.0.8"
 
 // Centralized ESP32-S3 GPIO, memory & expansion flags
 #include "s3_hardware_config.h"
@@ -110,11 +114,12 @@ enum MenuState {
   MENU_PAIR_DEVICE = 5,
   MENU_LED_EFFECT = 6,
   MENU_LED_SPEED = 7,
-  MENU_LED_KELVIN = 8
+  MENU_LED_KELVIN = 8,
+  MENU_WIFI_INFO = 9
 };
 MenuState menuState = MENU_MAIN;
 int menuCurrentItem = 0;
-const int MENU_MAIN_ITEM_COUNT = 17;
+const int MENU_MAIN_ITEM_COUNT = 18;
 bool virtualBatteryEnabled = false;  // Presentation-only UI override ("Pin ao"), persisted in NVS ("virt_bat"), default OFF
 bool donateScreenEnabled = true;     // Show/hide Donate QR screen in View menu & cycling, persisted in NVS ("donate_en")
 bool donateConfigured = false;
@@ -374,7 +379,15 @@ unsigned long apLastAttempt = 0;
 #define DESKFLOW_MQTT_DEFAULT_PASS ""
 #endif
 
-WebServer server(80);
+DeskFlowWebServer server(80);
+DNSServer captiveDns;
+bool captiveDnsRunning = false;
+bool mdnsHttpRegistered = false;
+String lastStationIpStr = "";
+unsigned long lastHttpHealthCheckMs = 0;
+deskflow::wifiqr::CachedQrMatrix wifiQrCache;
+uint8_t wifiQrTab = 0; // AP mode: 0 = Wi-Fi Join QR, 1 = Portal URL QR, 2 = Station Web QR (if STA connected)
+String lastApPopupDrawSig = "";
 WiFiClientSecure espClient;
 PubSubClient mqtt(espClient);
 
@@ -387,6 +400,7 @@ String mqttPass = DESKFLOW_MQTT_DEFAULT_PASS;
 // Network recovery is deliberately owned by loop(): Wi-Fi callbacks only set flags.
 volatile bool wifiGotIpEvent = false;
 volatile bool wifiDisconnectedEvent = false;
+volatile bool wifiApChangedEvent = false;
 volatile uint8_t wifiDisconnectReason = 0;
 bool wifiScanInProgress = false;
 unsigned long wifiScanStartedAt = 0;
@@ -417,17 +431,88 @@ void onWifiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
   } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
     wifiDisconnectReason = info.wifi_sta_disconnected.reason;
     wifiDisconnectedEvent = true;
+  } else if (event == ARDUINO_EVENT_WIFI_AP_START || event == ARDUINO_EVENT_WIFI_AP_STOP) {
+    wifiApChangedEvent = true;
   }
 }
 
 void syncNetworkIndicatorState(bool wifiOnline);
+extern String lastMenuSignature;
+extern bool screenNeedUpdate;
+
+void ensureStationMdns(bool forceRefresh = false) {
+  if (!forceRefresh && mdnsHttpRegistered) return;
+  esp_err_t initErr = mdns_init();
+  if (initErr != ESP_OK && initErr != ESP_ERR_INVALID_STATE) {
+    return;
+  }
+  mdns_hostname_set("deskflow");
+  mdns_instance_name_set("DeskFlow");
+  if (mdnsHttpRegistered) {
+    mdns_service_remove("_http", "_tcp");
+    mdnsHttpRegistered = false;
+  }
+  mdns_txt_item_t httpTxt[] = {
+      {"path", "/"},
+      {"device", "deskflow"},
+      {"target", "esp32-s3"},
+      {"fw", DESKFLOW_FW_VERSION}
+  };
+  esp_err_t addErr = mdns_service_add("DeskFlow", "_http", "_tcp", 80, httpTxt,
+                                      sizeof(httpTxt) / sizeof(httpTxt[0]));
+  mdnsHttpRegistered = (addErr == ESP_OK);
+  addLog("MDNS", String("deskflow.local _http._tcp:80 ") + (mdnsHttpRegistered ? "ready" : ("err=" + String((int)addErr))));
+}
+
+void updateCaptiveDns() {
+  const bool wantDns = apRunning && (WiFi.status() != WL_CONNECTED);
+  if (wantDns && !captiveDnsRunning) {
+    if (captiveDns.start(53, "*", WiFi.softAPIP())) {
+      captiveDnsRunning = true;
+      addLog("DNS", "Captive portal DNS active on 192.168.4.1:53");
+    }
+  } else if (!wantDns && captiveDnsRunning) {
+    captiveDns.stop();
+    captiveDnsRunning = false;
+  }
+}
+
+void ensureLocalHttpServer(bool forceRestart = false) {
+  const bool wasListening = server.isListening();
+  const bool ok = server.ensureRunning(forceRestart);
+  if (ok && (!wasListening || forceRestart)) {
+    const String ip = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : WiFi.softAPIP().toString();
+    addLog("HTTP", String(forceRestart ? "Server restarted" : "Server active") + " on http://" + ip + "/ (rec=" +
+                   String((unsigned long)server.localStats().recoveryCount) + ")");
+  } else if (!ok) {
+    addLog("HTTP", "Local HTTP server listen check failed; will retry");
+  }
+}
+
+void serviceLocalHttpServer() {
+  if (captiveDnsRunning) {
+    captiveDns.processNextRequest();
+  }
+  server.serviceBounded();
+}
 
 void processWifiEvents() {
   if (wifiGotIpEvent) {
     wifiGotIpEvent = false;
+    const String curIp = WiFi.localIP().toString();
+    const bool ipChanged = (curIp != lastStationIpStr);
+    lastStationIpStr = curIp;
     syncNetworkIndicatorState(WiFi.status() == WL_CONNECTED && WiFi.localIP()[0] != 0);
-    addLog("WIFI", "Got IP " + WiFi.localIP().toString() + " gateway=" + WiFi.gatewayIP().toString() +
+    addLog("WIFI", "Got IP " + curIp + " gateway=" + WiFi.gatewayIP().toString() +
                     " dns=" + WiFi.dnsIP().toString() + " rssi=" + String(WiFi.RSSI()));
+    updateCaptiveDns();
+    ensureLocalHttpServer(false);
+    ensureStationMdns(true);
+    if (ipChanged) {
+      lastMenuSignature = "";
+      lastApPopupDrawSig = "";
+      screenNeedUpdate = true;
+    }
     uint8_t staMac[6] = {0};
     WiFi.macAddress(staMac);
     airplayReceiver.onWifiConnected(static_cast<uint32_t>(WiFi.localIP()), staMac);
@@ -439,8 +524,20 @@ void processWifiEvents() {
     wifiDisconnectedEvent = false;
     syncNetworkIndicatorState(false);
     airplayReceiver.onWifiDisconnected();
+    updateCaptiveDns();
+    ensureLocalHttpServer(false);
+    lastMenuSignature = "";
+    lastApPopupDrawSig = "";
     addLog("WIFI", "Disconnected reason=" + String(wifiDisconnectReason) + " (" +
                     String(WiFi.disconnectReasonName((wifi_err_reason_t)wifiDisconnectReason)) + ")");
+  }
+  if (wifiApChangedEvent) {
+    wifiApChangedEvent = false;
+    updateCaptiveDns();
+    ensureLocalHttpServer(false);
+    ensureStationMdns(true);
+    lastMenuSignature = "";
+    lastApPopupDrawSig = "";
   }
 }
 
@@ -2086,6 +2183,10 @@ void drawSettingsMenu() {
                  donateScreenEnabled ? tr("BẬT", "ON") : tr("TẮT", "OFF"));
         drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
         drawUtf8Text(24, y + 28, tr("PLAY: Hiện/ẩn trong menu màn hình", "PLAY: Show/hide in screen menu"), 1, COL_MUTED, COL_CARD, 196);
+      } else if (i == 17) {
+        snprintf(buf, sizeof(buf), "%s%s", pfx.c_str(), tr("WI-FI & WEB QR", "WI-FI & WEB QR"));
+        drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
+        drawUtf8Text(24, y + 28, tr("PLAY: Mã QR Wi-Fi / Trang cấu hình", "PLAY: Wi-Fi / Portal QR code"), 1, COL_MUTED, COL_CARD, 196);
       } else if (i == 12) {
         snprintf(buf, sizeof(buf), "%s%s", pfx.c_str(), tr("THOÁT CÀI ĐẶT", "EXIT SETTINGS"));
         drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
@@ -2369,6 +2470,8 @@ void drawSettingsMenu() {
 
     tft->drawFastHLine(10, 294, 220, COL_BORDER);
     printCenteredText(tr("PLAY: Quay lại  |  NEXT: Mã mới", "PLAY: Back  |  NEXT: New code"), 304, 1, COL_MUTED, COL_BG);
+  } else if (menuState == MENU_WIFI_INFO) {
+    drawWifiQrScreen(false);
   }
 }
 
@@ -3108,6 +3211,121 @@ void performOtaUpdate(const String& url, const String& ver) {
   screenNeedUpdate = true;
 }
 
+void drawWifiQrCard(const char* payload, int topY, int maxBoxPx, int* outBottomY) {
+  int bottomY = topY + maxBoxPx;
+  if (payload && payload[0] && wifiQrCache.ensurePayload(payload)) {
+    const deskflow::wifiqr::QrLayout lay =
+        deskflow::wifiqr::computeQrLayout(240, topY, maxBoxPx, wifiQrCache.size());
+    if (lay.valid) {
+      tft->fillRect(lay.cardX, lay.cardY, lay.cardSizePx, lay.cardSizePx, 0xFFFF);
+      const int sz = wifiQrCache.size();
+      for (int y = 0; y < sz; ++y) {
+        for (int x = 0; x < sz; ++x) {
+          if (wifiQrCache.getModule(x, y)) {
+            tft->fillRect(lay.qrOriginX + x * lay.cellPx,
+                          lay.qrOriginY + y * lay.cellPx,
+                          lay.cellPx, lay.cellPx, 0x0000);
+          }
+        }
+      }
+      bottomY = lay.cardY + lay.cardSizePx;
+      if (outBottomY) *outBottomY = bottomY;
+      return;
+    }
+  }
+  tft->fillRoundRect(34, topY, 172, 132, 8, COL_CARD);
+  tft->drawRoundRect(34, topY, 172, 132, 8, COL_BORDER);
+  printCenteredText(tr("Đang chuẩn bị QR...", "Preparing QR..."), topY + 58, 1, COL_AMBER, COL_CARD);
+  if (outBottomY) *outBottomY = topY + 132;
+}
+
+void drawWifiQrScreen(bool isPopupOverlay) {
+  if (!tft) return;
+  const bool staConnected = (WiFi.status() == WL_CONNECTED && WiFi.localIP()[0] != 0);
+  const bool showApMode = isPopupOverlay || (apRunning && (!staConnected || apManual));
+
+  if (isPopupOverlay) {
+    tft->fillScreen(COL_BG);
+    tft->fillRoundRect(10, 6, 220, 28, 6, 0xC800);
+    printCenteredText(staConnected
+      ? tr("AP thủ công đang bật", "Manual AP enabled")
+      : tr("Wi-Fi chưa kết nối", "Wi-Fi disconnected"), 14, 1, COL_WHITE, 0xC800);
+  }
+
+  char qrPayload[deskflow::wifiqr::kMaxPayloadBytes] = {0};
+  int qrBottomY = 204;
+
+  if (showApMode) {
+    const uint8_t maxTabs = (!isPopupOverlay && staConnected) ? 3 : 2;
+    const uint8_t tab = wifiQrTab % maxTabs;
+    const String apIp = apRunning ? WiFi.softAPIP().toString() : String("192.168.4.1");
+
+    if (tab == 0) {
+      deskflow::wifiqr::formatWifiApQrPayload("DeskFlow",
+                                              apStorageReady ? apPassword.c_str() : "",
+                                              apStorageReady ? "WPA" : "nopass",
+                                              false,
+                                              qrPayload,
+                                              sizeof(qrPayload));
+      printCenteredText(tr("[1/2] Quét để vào Wi-Fi", "[1/2] Scan to join Wi-Fi"),
+                        isPopupOverlay ? 38 : 44, 1, COL_AMBER, COL_BG);
+    } else if (tab == 1) {
+      deskflow::wifiqr::formatLocalPortalUrl(apIp.c_str(), qrPayload, sizeof(qrPayload));
+      printCenteredText(tr("[2/2] Quét mở trang cấu hình", "[2/2] Scan to open portal"),
+                        isPopupOverlay ? 38 : 44, 1, COL_CYAN, COL_BG);
+    } else {
+      const String staIp = WiFi.localIP().toString();
+      deskflow::wifiqr::formatLocalPortalUrl(staIp.c_str(), qrPayload, sizeof(qrPayload));
+      printCenteredText(tr("[3/3] Web cục bộ (LAN)", "[3/3] Local Web (LAN)"),
+                        isPopupOverlay ? 38 : 44, 1, COL_GREEN, COL_BG);
+    }
+
+    drawWifiQrCard(qrPayload, isPopupOverlay ? 54 : 58, 156, &qrBottomY);
+
+    int infoY = min(220, qrBottomY + 6);
+    if (tab == 2 && staConnected) {
+      drawCenteredFitText(String("Wi-Fi: ") + WiFi.SSID(), infoY, COL_WHITE, COL_BG, &infoY);
+      drawCenteredFitText(String("http://") + WiFi.localIP().toString() + "/", infoY, COL_GREEN, COL_BG, &infoY);
+      drawCenteredFitText("http://deskflow.local", infoY, COL_CYAN, COL_BG, &infoY);
+    } else {
+      drawCenteredFitText("SSID: DeskFlow", infoY, COL_WHITE, COL_BG, &infoY);
+      if (apStorageReady && apPassword.length() > 0) {
+        drawCenteredFitText(String(tr("MK: ", "Pass: ")) + apPassword, infoY, COL_AMBER, COL_BG, &infoY);
+      }
+      drawCenteredFitText(String("http://") + apIp + "/", infoY, COL_CYAN, COL_BG, &infoY);
+    }
+
+    tft->drawFastHLine(10, 294, 220, COL_BORDER);
+    printCenteredText(isPopupOverlay
+      ? tr("NEXT: Đổi QR | PLAY: Đóng", "NEXT: Switch QR | PLAY: Close")
+      : tr("NEXT: Đổi QR | PLAY: Quay lại", "NEXT: Switch QR | PLAY: Back"),
+      304, 1, COL_MUTED, COL_BG);
+  } else if (staConnected) {
+    // Connected / Station mode: ONLY local web URL QR — NEVER expose home Wi-Fi password.
+    const String staIp = WiFi.localIP().toString();
+    deskflow::wifiqr::formatLocalPortalUrl(staIp.c_str(), qrPayload, sizeof(qrPayload));
+    printCenteredText(tr("WI-FI ĐÃ KẾT NỐI • WEB QR", "WI-FI CONNECTED • WEB QR"),
+                      44, 1, COL_GREEN, COL_BG);
+    drawWifiQrCard(qrPayload, 58, 160, &qrBottomY);
+
+    int infoY = min(224, qrBottomY + 6);
+    drawCenteredFitText(String("SSID: ") + WiFi.SSID(), infoY, COL_WHITE, COL_BG, &infoY);
+    drawCenteredFitText(String("http://") + staIp + "/", infoY, COL_CYAN, COL_BG, &infoY);
+    drawCenteredFitText(String("deskflow.local  ") + String(WiFi.RSSI()) + " dBm",
+                        min(278, infoY), COL_MUTED, COL_BG, &infoY);
+
+    tft->drawFastHLine(10, 294, 220, COL_BORDER);
+    printCenteredText(tr("NEXT: Bật AP | PLAY: Quay lại", "NEXT: Manual AP | PLAY: Back"),
+                      304, 1, COL_MUTED, COL_BG);
+  } else {
+    printCenteredText(tr("ĐANG KHỞI TẠO AP...", "STARTING AP..."), 112, 1, COL_AMBER, COL_BG);
+    printCenteredText("SSID: DeskFlow", 136, 1, COL_WHITE, COL_BG);
+    printCenteredText("192.168.4.1", 158, 1, COL_CYAN, COL_BG);
+    tft->drawFastHLine(10, 294, 220, COL_BORDER);
+    printCenteredText(tr("PLAY: Quay lại", "PLAY: Back"), 304, 1, COL_MUTED, COL_BG);
+  }
+}
+
 void updateProvisioningAp() {
   bool wanted = apManual || WiFi.status() != WL_CONNECTED;
   if (!wanted && apRunning) {
@@ -3115,6 +3333,9 @@ void updateProvisioningAp() {
     WiFi.softAPdisconnect(true);
     apRunning = false;
     apPopupUntil = 0;
+    lastApPopupDrawSig = "";
+    updateCaptiveDns();
+    ensureLocalHttpServer(false);
     screenNeedUpdate = true;
     lastMenuSignature = "";
   } else if (wanted && !apRunning && apStorageReady &&
@@ -3123,7 +3344,12 @@ void updateProvisioningAp() {
     if (WiFi.softAP("DeskFlow", apPassword.c_str(), 1, 0, 4)) {
       apRunning = true;
       WiFi.softAPsetHostname("deskflow-station");
-      apPopupUntil = millis() + 15000;
+      wifiQrTab = 0;
+      lastApPopupDrawSig = "";
+      apPopupUntil = millis() + 25000;
+      updateCaptiveDns();
+      ensureLocalHttpServer(false);
+      ensureStationMdns(false);
       screenNeedUpdate = true;
       lastMenuSignature = "";
     }
@@ -3141,18 +3367,17 @@ void drawPhysicalScreen() {
   }
 
   if (apPopupUntil && (long)(apPopupUntil - millis()) > 0 && !isAlarmActive) {
-    tft->fillRoundRect(8, 90, 224, 125, 8, 0xF800);
-    printCenteredText(WiFi.status() == WL_CONNECTED
-      ? tr("AP thủ công đang bật", "Manual AP enabled")
-      : tr("Wi-Fi chưa kết nối", "Wi-Fi disconnected"), 100, 1, COL_WHITE, 0xF800);
-    printCenteredText(tr("Kết nối để cấu hình", "Connect to configure"), 120, 1, COL_WHITE, 0xF800);
-    printCenteredText("SSID: DeskFlow", 140, 1, COL_WHITE, 0xF800);
-    printCenteredText(tr("Mật khẩu:", "Password:"), 160, 1, COL_WHITE, 0xF800);
-    printCenteredText(apPassword, 178, 1, COL_WHITE, 0xF800);
-    printCenteredText("192.168.4.1", 198, 1, COL_WHITE, 0xF800);
-    if (s3Display.isDoubleBuffered() && tft == s3Display.renderTarget()) s3Display.present(true);
+    String popupSig = String(WiFi.status() == WL_CONNECTED ? 1 : 0) + "|" +
+                      String(apRunning ? 1 : 0) + "|" + String(wifiQrTab) + "|" +
+                      String(stationEnglish ? 1 : 0) + "|" + WiFi.softAPIP().toString();
+    if (popupSig != lastApPopupDrawSig) {
+      lastApPopupDrawSig = popupSig;
+      drawWifiQrScreen(true);
+      if (s3Display.isDoubleBuffered() && tft == s3Display.renderTarget()) s3Display.present(true);
+    }
     return;
   }
+  lastApPopupDrawSig = "";
 
   if (inSettingsMenu) {
     drawSettingsMenu();
@@ -5465,47 +5690,110 @@ const char HTML_PAGE[] PROGMEM = R"rawliteral(
       }
     }
 
-    setInterval(() => {
-      fetch('/api/status').then(r => r.json()).then(d => {
-        renderVirtualScreen(d);
+    let pollBusy = false;
+    async function pollPortalTelemetry() {
+      if (pollBusy || document.hidden) return;
+      pollBusy = true;
+      try {
+        const ctrl1 = new AbortController();
+        const t1 = setTimeout(() => ctrl1.abort(), 4500);
+        const r1 = await fetch('/api/status', { signal: ctrl1.signal, cache: 'no-store' });
+        clearTimeout(t1);
+        if (r1.ok) {
+          const d = await r1.json();
+          renderVirtualScreen(d);
 
-        document.getElementById('hudLpBat').innerText = (d.lp_bat || 0) + '%';
-        document.getElementById('hudLpRam').innerText = (d.lp_ram || 0) + '%';
-        document.getElementById('hudLpCpu').innerText = (d.lp_cpu || 0) + '%';
+          document.getElementById('hudLpBat').innerText = (d.lp_bat || 0) + '%';
+          document.getElementById('hudLpRam').innerText = (d.lp_ram || 0) + '%';
+          document.getElementById('hudLpCpu').innerText = (d.lp_cpu || 0) + '%';
 
-        document.getElementById('hudSrvUp').innerText = d.uptime || '0h';
-        document.getElementById('hudRam').innerText = d.ram + '%';
-        document.getElementById('hudCpu').innerText = d.cpu + '%';
+          document.getElementById('hudSrvUp').innerText = d.uptime || '0h';
+          document.getElementById('hudRam').innerText = d.ram + '%';
+          document.getElementById('hudCpu').innerText = d.cpu + '%';
 
-        document.getElementById('hudBat').innerText = d.batV + 'V (' + d.batPct + '%)';
-        document.getElementById('hudConn').innerText = d.conn;
-        if (d.ip) {
-          document.getElementById('hudLocalIp').innerText = d.ip;
+          document.getElementById('hudBat').innerText = d.batV + 'V (' + d.batPct + '%)';
+          document.getElementById('hudConn').innerText = d.conn;
+          if (d.ip) {
+            document.getElementById('hudLocalIp').innerText = d.ip;
+          }
+
+          if (typeof d.ledBrightness === 'number') {
+            document.getElementById('hudLedBright').innerText = d.ledBrightness + '%';
+            const range = document.getElementById('ledBrightRange');
+            if (document.activeElement !== range) range.value = d.ledBrightness;
+          }
+          if (typeof d.spotifyVolume === 'number') {
+            document.getElementById('hudSpotifyVol').innerText = d.spotifyVolume + '%';
+          }
         }
 
-        if (typeof d.ledBrightness === 'number') {
-          document.getElementById('hudLedBright').innerText = d.ledBrightness + '%';
-          const range = document.getElementById('ledBrightRange');
-          if (document.activeElement !== range) range.value = d.ledBrightness;
+        const ctrl2 = new AbortController();
+        const t2 = setTimeout(() => ctrl2.abort(), 4500);
+        const r2 = await fetch('/api/logs', { signal: ctrl2.signal, cache: 'no-store' });
+        clearTimeout(t2);
+        if (r2.ok) {
+          const t = await r2.text();
+          const box = document.getElementById('termLogs');
+          const atBottom = box.scrollHeight - box.clientHeight <= box.scrollTop + 30;
+          box.innerText = t;
+          if (atBottom) box.scrollTop = box.scrollHeight;
         }
-        if (typeof d.spotifyVolume === 'number') {
-          document.getElementById('hudSpotifyVol').innerText = d.spotifyVolume + '%';
-        }
-      }).catch(e => console.log(e));
-
-      fetch('/api/logs').then(r => r.text()).then(t => {
-        const box = document.getElementById('termLogs');
-        const atBottom = box.scrollHeight - box.clientHeight <= box.scrollTop + 30;
-        box.innerText = t;
-        if (atBottom) box.scrollTop = box.scrollHeight;
-      }).catch(e => console.log(e));
-    }, 1000);
+      } catch (e) {
+        console.log(e);
+      } finally {
+        pollBusy = false;
+      }
+    }
+    setInterval(pollPortalTelemetry, 2000);
   </script>
 </body>
 </html>
 )rawliteral";
 
-void handleRoot() { server.send(200, "text/html", HTML_PAGE); }
+void handleRoot() {
+  server.sendHeader("Connection", "close");
+  server.sendHeader("Cache-Control", "no-store");
+  server.send_P(200, "text/html; charset=utf-8", HTML_PAGE);
+}
+
+void handleApiHealth() {
+  const bool staUp = (WiFi.status() == WL_CONNECTED && WiFi.localIP()[0] != 0);
+  const String ip = staUp ? WiFi.localIP().toString() : WiFi.softAPIP().toString();
+  const auto& hs = server.localStats();
+  char buf[320];
+  snprintf(buf, sizeof(buf),
+           "{\"ok\":true,\"fw\":\"%s\",\"target\":\"esp32-s3\",\"ip\":\"%s\","
+           "\"mdns\":\"deskflow.local\",\"mdns_registered\":%s,"
+           "\"wifi_connected\":%s,\"ap_running\":%s,"
+           "\"http_recoveries\":%lu,\"http_requests\":%lu,\"stale_dropped\":%lu,\"uptime_s\":%lu}",
+           DESKFLOW_FW_VERSION,
+           ip.c_str(),
+           mdnsHttpRegistered ? "true" : "false",
+           staUp ? "true" : "false",
+           apRunning ? "true" : "false",
+           (unsigned long)hs.recoveryCount,
+           (unsigned long)hs.requestsHandled,
+           (unsigned long)hs.staleClientsDropped,
+           (unsigned long)(millis() / 1000UL));
+  server.sendHeader("Connection", "close");
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", buf);
+}
+
+void handleNotFound() {
+  const String uri = server.uri();
+  server.sendHeader("Connection", "close");
+  if (uri == "/favicon.ico") {
+    server.send(204, "text/plain", "");
+    return;
+  }
+  if (apRunning && deskflow::localnet::isCaptivePortalProbePath(uri.c_str())) {
+    server.sendHeader("Location", String("http://") + WiFi.softAPIP().toString() + "/", true);
+    server.send(302, "text/plain", "");
+    return;
+  }
+  server.send(404, "application/json", "{\"error\":\"not_found\"}");
+}
 void handleApiBuzz() { 
   triggerBuzz(250, true); 
   server.sendHeader("Access-Control-Allow-Origin", "*");
@@ -5778,12 +6066,18 @@ void handleApiStatus() {
   if (WiFi.status() == WL_CONNECTED) {
     doc["conn"] = "CONNECTED (" + WiFi.SSID() + ")";
     doc["ip"] = WiFi.localIP().toString();
+    doc["portal_url"] = "http://" + WiFi.localIP().toString() + "/";
   } else {
     doc["conn"] = "AP MODE";
-    doc["ip"] = "192.168.4.1";
+    doc["ip"] = WiFi.softAPIP().toString();
+    doc["portal_url"] = "http://" + WiFi.softAPIP().toString() + "/";
   }
+  doc["mdns"] = "deskflow.local";
+  doc["mdns_registered"] = mdnsHttpRegistered;
   String out;
   serializeJson(doc, out);
+  server.sendHeader("Connection", "close");
+  server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", out);
 }
 
@@ -5892,8 +6186,19 @@ void handleApiMemory() {
   rt["mqtt_connected"] = mqtt.connected();
   rt["mqtt_reconnects"] = mqttReconnectCount;
 
+  JsonObject httpObj = doc.createNestedObject("http");
+  const auto& hs = server.localStats();
+  httpObj["listening"] = server.isListening();
+  httpObj["recoveries"] = hs.recoveryCount;
+  httpObj["requests"] = hs.requestsHandled;
+  httpObj["stale_dropped"] = hs.staleClientsDropped;
+  httpObj["mdns_registered"] = mdnsHttpRegistered;
+  httpObj["captive_dns"] = captiveDnsRunning;
+
   String out;
   serializeJson(doc, out);
+  server.sendHeader("Connection", "close");
+  server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", out);
 }
 
@@ -5955,6 +6260,8 @@ void handleApiAction() {
 
 void handleApiLogs() {
   char* buf = static_cast<char*>(MemoryManager::allocatePSRAM(4100, true, "api_logs"));
+  server.sendHeader("Connection", "close");
+  server.sendHeader("Cache-Control", "no-store");
   if (!buf) {
     server.send(503, "text/plain; charset=utf-8", "[SYSTEM] Logs temporarily unavailable.\n");
     return;
@@ -6102,7 +6409,9 @@ void handleMenuPlay() {
       triggerSelfOtaFromMenu();
     } else if (menuCurrentItem == 13) {
       apManual = !apManual;
-      if (apManual && apRunning) apPopupUntil = millis() + 15000;
+      wifiQrTab = 0;
+      lastApPopupDrawSig = "";
+      if (apManual && apRunning) apPopupUntil = millis() + 25000;
       updateProvisioningAp();
       screenNeedUpdate = true;
       lastMenuSignature = "";
@@ -6138,6 +6447,13 @@ void handleMenuPlay() {
       lastMenuSignature = "";
       triggerBuzz(45);
       addLog("DONATE", String("Donate screen: ") + (donateScreenEnabled ? "ON" : "OFF"));
+    } else if (menuCurrentItem == 17) {
+      menuState = MENU_WIFI_INFO;
+      wifiQrTab = 0;
+      lastMenuSignature = "";
+      menuForceFullRedraw = true;
+      screenNeedUpdate = true;
+      triggerBuzz(35);
     } else if (menuCurrentItem == 12) {
       inSettingsMenu = false;
       menuState = MENU_MAIN;
@@ -6267,6 +6583,12 @@ void handleMenuPlay() {
     menuState = MENU_MAIN;
     screenNeedUpdate = true;
     triggerBuzz(35);
+  } else if (menuState == MENU_WIFI_INFO) {
+    menuState = MENU_MAIN;
+    lastMenuSignature = "";
+    menuForceFullRedraw = true;
+    screenNeedUpdate = true;
+    triggerBuzz(35);
   }
 }
 
@@ -6279,6 +6601,21 @@ void handleMenuNext() {
     triggerBuzz(20);
   } else if (menuState == MENU_PAIR_DEVICE) {
     triggerPairCodeRequestFromMenu();
+  } else if (menuState == MENU_WIFI_INFO) {
+    const bool staConnected = (WiFi.status() == WL_CONNECTED && WiFi.localIP()[0] != 0);
+    if (apRunning && (!staConnected || apManual)) {
+      const uint8_t maxTabs = staConnected ? 3 : 2;
+      wifiQrTab = (wifiQrTab + 1) % maxTabs;
+    } else {
+      apManual = !apManual;
+      wifiQrTab = 0;
+      updateProvisioningAp();
+      apPopupUntil = 0; // Stay inside MENU_WIFI_INFO instead of stacking popup
+    }
+    lastMenuSignature = "";
+    menuForceFullRedraw = true;
+    screenNeedUpdate = true;
+    triggerBuzz(20);
   } else if (menuState == MENU_ADJUST_LED) {
     ledBrightness = min(100, ledBrightness + 5);
     bool oldState = ledState;
@@ -6335,6 +6672,21 @@ void handleMenuPrev() {
   if (menuState == MENU_MAIN) {
     menuCurrentItem = (menuCurrentItem - 1 + MENU_MAIN_ITEM_COUNT) % MENU_MAIN_ITEM_COUNT;
     menuPage = menuCurrentItem / MENU_ROWS_PER_PAGE;
+    screenNeedUpdate = true;
+    triggerBuzz(20);
+  } else if (menuState == MENU_WIFI_INFO) {
+    const bool staConnected = (WiFi.status() == WL_CONNECTED && WiFi.localIP()[0] != 0);
+    if (apRunning && (!staConnected || apManual)) {
+      const uint8_t maxTabs = staConnected ? 3 : 2;
+      wifiQrTab = (wifiQrTab + maxTabs - 1) % maxTabs;
+    } else {
+      apManual = !apManual;
+      wifiQrTab = 0;
+      updateProvisioningAp();
+      apPopupUntil = 0;
+    }
+    lastMenuSignature = "";
+    menuForceFullRedraw = true;
     screenNeedUpdate = true;
     triggerBuzz(20);
   } else if (menuState == MENU_ADJUST_LED) {
@@ -6534,7 +6886,15 @@ void handleHardwareButtons() {
   } else if (curPlay == HIGH && playPressed) {
     playPressed = false;
     if (!playLongTriggered) {
-      if (inSettingsMenu) {
+      if (apPopupUntil && (long)(apPopupUntil - millis()) > 0 && !isAlarmActive) {
+        apPopupUntil = 0;
+        lastApPopupDrawSig = "";
+        lastRenderedView = "";
+        lastMenuSignature = "";
+        menuForceFullRedraw = true;
+        screenNeedUpdate = true;
+        triggerBuzz(30);
+      } else if (inSettingsMenu) {
         handleMenuPlay();
       } else if (inViewMenu) {
         srvStats.activeView = VIEW_MENU_ITEMS[viewMenuIndex].id;
@@ -6601,7 +6961,13 @@ void handleHardwareButtons() {
   } else if (curNext == HIGH && nextPressed) {
     nextPressed = false;
     if (!nextLongTriggered) {
-      if (inSettingsMenu) {
+      if (apPopupUntil && (long)(apPopupUntil - millis()) > 0 && !isAlarmActive) {
+        wifiQrTab = (wifiQrTab + 1) % 2;
+        apPopupUntil = millis() + 25000;
+        lastApPopupDrawSig = "";
+        screenNeedUpdate = true;
+        triggerBuzz(20);
+      } else if (inSettingsMenu) {
         handleMenuNext();
       } else if (inViewMenu) {
         viewMenuIndex = (viewMenuIndex + 1) % activeViewMenuCount();
@@ -6682,7 +7048,13 @@ void handleHardwareButtons() {
   } else if (curPrev == HIGH && prevPressed) {
     prevPressed = false;
     if (!prevLongTriggered) {
-      if (inSettingsMenu) {
+      if (apPopupUntil && (long)(apPopupUntil - millis()) > 0 && !isAlarmActive) {
+        wifiQrTab = (wifiQrTab + 1) % 2;
+        apPopupUntil = millis() + 25000;
+        lastApPopupDrawSig = "";
+        screenNeedUpdate = true;
+        triggerBuzz(20);
+      } else if (inSettingsMenu) {
         handleMenuPrev();
       } else if (inViewMenu) {
         int totalViews = activeViewMenuCount();
@@ -6866,6 +7238,7 @@ void setup() {
                   ", AirPlay=" + String(DESKFLOW_ENABLE_AIRPLAY));
 
   WiFi.onEvent(onWifiEvent);
+  WiFi.setHostname("deskflow");
   WiFi.setAutoReconnect(true);
   WiFi.persistent(true);
   WiFi.setTxPower(WIFI_POWER_17dBm);
@@ -6950,6 +7323,7 @@ void setup() {
   mqtt.setBufferSize(16384);
 
   server.on("/", handleRoot);
+  server.on("/api/health", handleApiHealth);
   server.on("/api/buzz", handleApiBuzz);
   server.on("/api/morse", handleApiMorse);
   server.on("/api/led", handleApiLed);
@@ -6988,7 +7362,9 @@ void setup() {
     }
     server.send(200, "application/json", String("{\"muted\":") + (audioManager.isMuted() ? "true" : "false") + "}");
   });
-  server.begin();
+  server.onNotFound(handleNotFound);
+  ensureLocalHttpServer(true);
+  ensureStationMdns(true);
 
   autoConnectMultiWiFi();
   if (WiFi.status() == WL_CONNECTED) {
@@ -7023,7 +7399,14 @@ void loop() {
     menuForceFullRedraw = true;
   }
   loopDiag.enterPhase(deskflow::diag::LoopPhase::HttpServer, millis());
-  server.handleClient();
+  serviceLocalHttpServer();
+  if (millis() - lastHttpHealthCheckMs >= 10000UL) {
+    lastHttpHealthCheckMs = millis();
+    ensureLocalHttpServer(false);
+    if (!mdnsHttpRegistered && (WiFi.status() == WL_CONNECTED || apRunning)) {
+      ensureStationMdns(false);
+    }
+  }
   loopDiag.enterPhase(deskflow::diag::LoopPhase::Buttons, millis());
   handleHardwareButtons();
   loopDiag.enterPhase(deskflow::diag::LoopPhase::Storage, millis());
@@ -7219,7 +7602,9 @@ void loop() {
                            String(airplayReceiver.isSessionActive() ? static_cast<int>(airplayReceiver.snapshot().volumePct) : -1) + "|" +
                            srvStats.activeView + "|" +
                            String(pairCodeLoading ? 1 : 0) + "|" + String(pairFetchFailed ? 1 : 0) + "|" +
-                           pairCodeValue + "|" + String(pairQrSize);
+                           pairCodeValue + "|" + String(pairQrSize) + "|" +
+                           String(WiFi.status() == WL_CONNECTED ? 1 : 0) + "|" + WiFi.localIP().toString() + "|" +
+                           String(apRunning ? 1 : 0) + "|" + String(apManual ? 1 : 0) + "|" + String(wifiQrTab);
     if (menuSignature != lastMenuSignature) {
       if (lastMenuSignature.length() == 0) menuForceFullRedraw = true;
       lastMenuSignature = menuSignature;
@@ -7296,6 +7681,7 @@ void loop() {
     serviceWifiRecovery();
   }
   processWifiEvents();
+  serviceLocalHttpServer();
 
   loopDiag.enterPhase(deskflow::diag::LoopPhase::Watchdog, millis());
   if (millis() - lastNetworkDiag > 30000) {

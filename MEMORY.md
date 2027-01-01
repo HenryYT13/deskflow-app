@@ -1,6 +1,6 @@
 # DeskFlow — Project Memory & Architecture Reference
 
-> **Canonical Version:** `4.0.1` (from [`VERSION`](VERSION))
+> **Canonical Version:** `4.0.8` (from [`VERSION`](VERSION))
 > **Repository:** `HenryYT13/deskflow-app`  
 > **Scope:** Cross-platform client applications (Android, iOS, Windows, Linux, macOS) + ESP32-S3 / ESP32 Classic Station firmware. The backend REST/MQTTS server lives in `HenryYT13/deskflow-backend`.
 
@@ -22,7 +22,7 @@
 
 | Path | Responsibility |
 |---|---|
-| [`VERSION`](VERSION) | Single source of truth for semver (`4.0.1`). |
+| [`VERSION`](VERSION) | Single source of truth for semver (`4.0.8`). |
 | [`global.json`](global.json) | Pins .NET SDK `8.0.100` (`latestFeature`). |
 | [`scripts/sync_version.py`](scripts/sync_version.py) | Propagates `VERSION` across Linux, Windows, macOS, and ESP32 (`android-app` reads `VERSION` directly in Gradle). |
 | [`shared/api-contracts/`](shared/api-contracts/) | Partial [`openapi.yaml`](shared/api-contracts/openapi.yaml) and [`mqtt-contracts.json`](shared/api-contracts/mqtt-contracts.json) (**lagging behind actual clients/firmware**). |
@@ -68,13 +68,13 @@ flowchart LR
 
     API <-->|Loopback Auth 1883| MQTT
     MQTT <-->|Authenticated TLS 8883| ESP
-    ESP -->|HTTPS setInsecure: pair-code, ota, screenshot| API
+    ESP -->|HTTPS: signed OTA; pair-code/screenshot transport constraints documented| API
     PORTAL <-->|Local Wi-Fi / SoftAP| ESP
 ```
 
 - **State & Sync Pattern:**
   - Desktop & Android clients communicate strictly via HTTP polling (`1s` loop on Windows/Linux/macOS for telemetry + station status + Spotify; `12s` notification polling and `30s` focus polling in Android services). There are **no** WebSockets or SSE streams in client code.
-  - ESP32 receives real-time updates via MQTT (`PubSubClient`) and serves a local `WebServer` on port 80 for Wi-Fi/broker provisioning, live screen mirroring, and direct hardware controls.
+  - ESP32 receives real-time updates via MQTT (`PubSubClient`) and serves a bounded, recoverable local HTTP server on port 80 for Wi-Fi/broker provisioning, live screen mirroring, and direct hardware controls; mDNS and captive DNS recover across STA/AP/DHCP transitions.
 
 ---
 
@@ -170,7 +170,7 @@ only once the backend confirms it. The backend owns the QR proxy and SePay webho
 | **Calendar** | `GET .../calendar/status`, `POST .../sync`, `/config`, `/oauth/start`, `/oauth/disconnect`, `/events`, `DELETE .../events/{id}` | Yes | All 4 | Android also calls `/calendar/quick-add`, `/ai-sync-tkb`, `/control/calendar/holiday` |
 | **Settings & Misc** | `GET/POST /api/app/control/settings`, `POST .../timer/start` | Yes | All 4 / And+Mac | ESP32 `darkmode_mode`/`start`/`end`, hardware config; `25m` quick timer |
 | **Android-only Extras** | `GET /api/app/control/notifications`, `POST /api/app/ai/chat`, `/control/boot-logo`, `/game/mode`, `/ota/*`, `/backup`, `/restore`, `/github/sync`, `/screenshot/capture`, `/timetable/upload-excel`, `GET /api/public/status` | Yes | Android | Web-parity features implemented in Android `DeskFlowWebParityExtras.kt` / `FocusApiService.kt` |
-| **ESP32 Direct HTTPS** | `GET /api/app/station/pair-code`, `POST /api/app/station/ota-trigger`, `GET /api/app/control/ota/firmware.bin`, `POST /api/app/station/screenshot?w=240&h=320` | No | ESP32 | Unauthenticated HTTPS with `WiFiClientSecure.setInsecure()` |
+| **ESP32 Direct HTTPS** | `GET /api/app/station/pair-code`, `POST /api/app/station/ota-trigger`, `GET /api/app/control/ota/firmware.bin`, `POST /api/app/station/screenshot?w=240&h=320` | No | ESP32 | Signed OTA uses the fixed HTTPS origin and ECDSA P-256 verification; pair-code/screenshot transport constraints remain documented in `SECURE_OTA.md` and source. |
 
 ### MQTT Contract (Verified in `deskflow_s3.ino` & `khkt.ino`)
 - **Broker:** Authenticated TLS `mqtt.thetechdude.io.vn:8883` using ESP-IDF built-in CA certificate bundle (`DeskFlowStationTls::configureMqttTls()`, no `setInsecure()`); automatic NVS migration away from legacy `10th012013.duckdns.org:1883`.
@@ -217,7 +217,7 @@ only once the backend confirms it. The backend owns the QR proxy and SePay webho
 - **Power & Boot:** Disables brownout detector (`WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0)`) to avoid voltage-dip resets; Wi-Fi sleep disabled (`WiFi.setSleep(false)`), TX power `17dBm`.
 - **Connectivity:** Password-protected SoftAP `"DeskFlow"` (`192.168.4.1`) starts on disconnection or manual request + multi-network STA auto-connect by strongest RSSI (stored in NVS `wifi_array`).
 - **Display Views:** 18 views in `VIEW_MENU_ITEMS` (long `PREV` opens View Selector; long `PLAY` cycles a subset of 11 views; long `NEXT` opens Hardware Settings menu including `"Pin ảo"` virtual battery override).
-- **ESP32-S3 Unified Audio, AirPlay & MicroSD (`firmware-esp32/deskflow_s3/`):** `ESP32-S3-WROOM-1-N16R8` (`IO35/36/37` reserved for Octal PSRAM, `IO19/20` native USB, MAX98357A `BCLK=21`, `LRCLK=40`, `DIN=41`, `AMP_EN=18`, `I2S0`, TTP223 `GPIO4/5/6`). Unified `AudioManager` + `audio_output.h` routes UI feedback, Morse, MIDI, alarms (stream preemption), startup chime, AirPlay 1 (RAOP/ALAC/DMAP/DACP), and MicroSD RIFF/WAV (`SdAudioPlayer`) with 4 ms anti-click ramps; `DESKFLOW_ENABLE_EXTERNAL_SPEAKER=0` retains legacy piezo buzzer fallback on both S3 and Classic.
+- **ESP32-S3 Unified Audio, AirPlay & MicroSD (`firmware-esp32/deskflow_s3/`):** `ESP32-S3-WROOM-1-N16R8` (`IO35/36/37` reserved for Octal PSRAM, `IO19/20` native USB, MAX98357A `BCLK=21`, `LRCLK=40`, `DIN=41`, `AMP_EN=18`, `I2S0`, TTP223 `GPIO4/5/6`). Unified `AudioManager` + `audio_output.h` routes UI feedback, Morse, MIDI, alarms (stream preemption), startup chime, experimental AirPlay 1 (RAOP/ALAC/DMAP/DACP), and MicroSD RIFF/WAV (`SdAudioPlayer`) with 4 ms anti-click ramps; `DESKFLOW_ENABLE_EXTERNAL_SPEAKER=0` retains legacy piezo buzzer fallback on both S3 and Classic.
 
 ---
 
@@ -226,7 +226,7 @@ only once the backend confirms it. The backend owns the QR proxy and SePay webho
 | Target | Toolchain / Requirements | Verified / CI Commands |
 |---|---|---|
 | **Version Sync** | Python 3 | `python3 scripts/sync_version.py [X.Y.Z]` |
-| **Linux** | Python `>= 3.10`, `python3-gi`, `gir1.2-gtk-4.0`, `gir1.2-adw-1`, optional `psutil`, `rpm` & `binutils` for packaging | **Unit tests (verified locally):** `python3 -m unittest discover -s linux/tests -v` (20 passed, 1 skipped due to missing `aiohttp`)<br>**Self-test:** `./linux/bin/deskflow --self-test`<br>**Package:** `./linux/packaging/build_packages.sh [VERSION]` |
+| **Linux** | Python `>= 3.10`, `python3-gi`, `gir1.2-gtk-4.0`, `gir1.2-adw-1`, optional `psutil`, `rpm` & `binutils` for packaging | **Unit tests (verified locally):** `python3 -m unittest discover -s linux/tests -v` (22 passed, 1 skipped due to missing `aiohttp`)<br>**Self-test:** `./linux/bin/deskflow --self-test`<br>**Package:** `./linux/packaging/build_packages.sh [VERSION]` |
 | **Android** | JDK 17, Android SDK (compileSdk 35) | **CI Build:** `cd android-app && ./gradlew assembleDebug --no-daemon`<br>**Tests (from README):** `./gradlew testDebugUnitTest assembleDebug` *(not run locally)* |
 | **Windows** | .NET 8 SDK (`8.0.100`), Windows App SDK 1.5, Inno Setup 6 (on Windows) | **CI Publish:** `msbuild win\DeskFlow\DeskFlow.csproj -restore -t:Publish -p:Configuration=Release -p:Platform=x64 -p:RuntimeIdentifier=win-x64 -p:SelfContained=true -p:PublishDir=...`<br>**Tests:** `dotnet test win/Tests/DeskFlow.Tests.csproj -c Release` *(not run locally; no `dotnet`)* |
 | **macOS** | macOS 13+, Swift 5.9 / Xcode Command Line Tools | **Self-test / Unit:** `swift test` or `DeskFlow --run-tests` / `--self-test`<br>**Package & Verify:** `./macos/scripts/build_macos_dmg.sh [VERSION]` & `./macos/scripts/verify_macos_bundle.sh` *(not run locally)* |
@@ -238,7 +238,7 @@ only once the backend confirms it. The backend owns the QR proxy and SePay webho
 
 - **API Contract Drift:** `shared/api-contracts/openapi.yaml` and `mqtt-contracts.json` do not reflect all live endpoints/topics. **Always inspect actual client code (`FocusApiService.kt`, `DeskFlowApiClient.cs`, `api_client.py`, `DeskFlowApiClient.swift`) and `khkt.ino` before changing contracts.**
 - **Token Storage Asymmetry:** Android uses `EncryptedSharedPreferences`; Linux (`settings.json` `chmod 0600`), Windows (`settings.json`), and macOS (`UserDefaults`) store `device_token` in plaintext. Never log `device_token` or `Authorization` headers.
-- **ESP32 Security Gaps:** Plaintext MQTT without credentials/TLS, open Wi-Fi SoftAP (`""` password), `WiFiClientSecure.setInsecure()` on HTTPS calls (pair-code, screenshot, OTA), and `deskflow/system/restart` unauthenticated MQTT publish in `v24_views.h`.
+- **ESP32 Security Gaps:** Pair-code and screenshot HTTPS paths still require the transport constraints documented in source; review the unauthenticated local portal/system-control surface and `deskflow/system/restart` authorization before production deployment. Signed OTA itself uses the pinned HTTPS origin, built-in CA bundle, redirect rejection, ECDSA P-256 verification, and monotonic security floors.
 - **Platform Focus Lock Limits:**
   - Linux Wayland compositors intentionally block `_NET_WM_STATE_ABOVE`; only X11 gets always-on-top.
   - Windows `AppWindow` pins Windows App SDK 1.5 (`IsClosable` is 1.6+, so `Closing` event cancellation is required).
@@ -249,10 +249,10 @@ only once the backend confirms it. The backend owns the QR proxy and SePay webho
 
 ## 10. Current Project Status
 
-- **Stable:** Core REST pairing, Focus Lock policies (with unit tests on all 5 native client platforms), Notes/Countdowns authoritative CRUD, Clock Style Studio (7 styles), Morse Code bidirectional converter, TKB/Weather/Calendar/Spotify integrations, optional Donate / Support DeskFlow section inside Settings across all 6 platforms (Android, iOS, Web, macOS, Windows, Linux — backed by server-authoritative `/api/donations*` + VietQR proxy with regression tests), hardware-aware ESP32 OTA telemetry (`mcu`, `chip_id`, `fw_variant`, `external_speaker`, `airplay`, `ota_slot_bytes`) matching backend variant verification, and CI release pipelines for all targets.
+- **Stable:** Core REST pairing, Focus Lock policies (with unit tests on all 5 native client platforms), Notes/Countdowns authoritative CRUD, Clock Style Studio (7 styles), Morse Code bidirectional converter, TKB/Weather/Calendar/Spotify integrations, optional Donate / Support DeskFlow section inside Settings across all 6 platforms (Android, iOS, Web, macOS, Windows, Linux — backed by server-authoritative `/api/donations*` + VietQR proxy with regression tests), hardware-aware ESP32 OTA telemetry (`mcu`, `chip_id`, `fw_variant`, `external_speaker`, `airplay`, `ota_slot_bytes`) matching backend variant verification, local HTTP/mDNS recovery and Wi-Fi QR host tests, and CI release pipelines for all targets.
 - **Incomplete / Needs Refactoring:**
   - `khkt.ino` is a 5,341-line monolith with a stray [`khkt.ino.pre_validation_backup`](firmware-esp32/khkt/khkt.ino.pre_validation_backup) and blocking `delay()` calls in `v24_views.h`.
-  - `shared/api-contracts/` and root/platform READMEs are out of sync with the v4.0.1 feature set.
+  - `shared/api-contracts/` and root/platform READMEs remain out of sync with the v4.0.8 feature set.
   - Cross-platform feature gap: Android has Web-parity v2.2/v2.3 features (AI Copilot, Morning Briefing, OTA manager, Boot Logo, Arcade launcher, Screenshot capture, Melody library) that desktop clients lack.
   - `DeviceSyncV24Helper.kt`, Linux `updater.py`, and Windows `CheckForUpdatesAsync()` are unwired; Windows `CheckForUpdatesAsync()` hardcodes `"2.4.0"`.
 

@@ -43,7 +43,7 @@ final class DeskFlowIOSCoreTests: XCTestCase {
             XCTAssertEqual(object["pairing_code"], "ABCD1234")
             XCTAssertEqual(object["device_name"], "Test iPhone")
             XCTAssertEqual(object["platform"], "ios")
-            XCTAssertEqual(object["client_version"], "4.0.7")
+            XCTAssertEqual(object["client_version"], "4.0.8")
             XCTAssertEqual(object["code"], "ABCD1234")
             return (200, Data(#"{"success":true,"device_token":"token-123","device_id":"device-123","device_name":"Test iPhone","scopes":["focus","control"],"expires_at":"2030-01-01T00:00:00Z","paired_at":"2026-12-31T00:00:00Z"}"#.utf8))
         }

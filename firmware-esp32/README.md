@@ -29,9 +29,9 @@ For comparative builds set `EXTRA_FLAGS` to `-DDESKFLOW_AUDIO_I2S_PORT=1 -DDESKF
 
 Local six-variant compile output (not hardware-verified) is under `artifacts/firmware-s3-audio-matrix/`. Flash offsets and SHA-256 sums are in that directory. Hardware checks are listed in [`docs/s3_audio_tft_acceptance.md`](docs/s3_audio_tft_acceptance.md). Manual CI: `.github/workflows/s3-audio-matrix.yml`.
 
-## OTA security limitation
+## OTA security
 
-OTA updates are disabled on both targets. The shared verifier, installer, signed release format and USB/UART recovery steps are documented in [Secure OTA](SECURE_OTA.md).
+Wireless OTA is available only through the signed ECDSA P-256 manifest and HTTPS installer described in [Secure OTA](SECURE_OTA.md). Unsigned or legacy update paths are rejected. Release signing still requires the protected GitHub Actions secrets and a physical/runtime verification pass.
 
 ## ESP32-S3 Target (`deskflow_s3/`) Quick Reference
 

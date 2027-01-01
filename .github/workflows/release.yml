@@ -293,6 +293,8 @@ jobs:
           bash firmware-esp32/tests/test_s3_speaker.sh
           bash firmware-esp32/tests/test_s3_airplay.sh
           bash firmware-esp32/tests/test_s3_audio_playback.sh
+          bash firmware-esp32/tests/test_s3_freeze_stability.sh
+          bash firmware-esp32/tests/test_local_webserver_and_wifi_qr.sh
           python3 firmware-esp32/tests/test_esp32_donation.py
           node firmware-esp32/tests/test_network_recovery.js
           node firmware-esp32/tests/test_wifi_portal.js
@@ -318,7 +320,7 @@ jobs:
           mkdir -p artifacts/release-fw
 
           # 1. ESP32-S3 Standard (piezo fallback, AirPlay disabled)
-          EXTRA_FLAGS="-DDESKFLOW_ENABLE_EXTERNAL_SPEAKER=0 -DDESKFLOW_ENABLE_AIRPLAY=0" \
+          EXTRA_FLAGS="-DDESKFLOW_ENABLE_AUDIO=0 -DDESKFLOW_ENABLE_EXTERNAL_SPEAKER=0 -DDESKFLOW_ENABLE_AIRPLAY=0 -DDESKFLOW_ENABLE_SDCARD=0" \
             ./firmware-esp32/scripts/build_s3.sh artifacts/fw-s3-standard
           cp artifacts/fw-s3-standard/deskflow_s3.ino.bin "artifacts/release-fw/DeskFlow-${VERSION}-esp32s3-standard.bin"
           cat > artifacts/fw-s3-standard/FLASH_INSTRUCTIONS.md <<EOF
@@ -330,19 +332,19 @@ jobs:
           EOF
           (cd artifacts/fw-s3-standard && zip -r "../release-fw/DeskFlow-${VERSION}-esp32s3-standard-flash-pkg.zip" *.bin FLASH_INSTRUCTIONS.md)
 
-          # 2. ESP32-S3 External Speaker (MAX98357A) + AirPlay 1 (RAOP/DACP) + MicroSD WAV
+          # 2. ESP32-S3 External Speaker (MAX98357A) + experimental AirPlay 1 (RAOP/DACP) + MicroSD WAV
           EXTRA_FLAGS="-DDESKFLOW_ENABLE_AUDIO=1 -DDESKFLOW_ENABLE_EXTERNAL_SPEAKER=1 -DDESKFLOW_ENABLE_AIRPLAY=1 -DDESKFLOW_ENABLE_SDCARD=1" \
             ./firmware-esp32/scripts/build_s3.sh artifacts/fw-s3-speaker-airplay
-          cp artifacts/fw-s3-speaker-airplay/deskflow_s3.ino.bin "artifacts/release-fw/DeskFlow-${VERSION}-esp32s3-speaker-airplay.bin"
+          cp artifacts/fw-s3-speaker-airplay/deskflow_s3.ino.bin "artifacts/release-fw/DeskFlow-${VERSION}-esp32s3-speaker-airplay-experimental.bin"
           cat > artifacts/fw-s3-speaker-airplay/FLASH_INSTRUCTIONS.md <<EOF
-          # DeskFlow ${VERSION} — ESP32-S3 External Speaker + AirPlay Flash Package
+          # DeskFlow ${VERSION} — ESP32-S3 External Speaker + experimental AirPlay Flash Package
           Pins: MAX98357A BCLK=GPIO21, LRCLK=GPIO40, DIN=GPIO41, AMP_EN=GPIO18 (I2S0); TTP223=GPIO4/5/6.
           App-only upgrade (preserves Wi-Fi/MQTT NVS & SPIFFS):
             esptool --port <PORT> --baud 921600 --after watchdog-reset write-flash --flash-mode keep --flash-freq keep --flash-size keep 0x10000 deskflow_s3.ino.bin
           Full fresh flash:
             esptool --port <PORT> --baud 921600 write-flash 0x0 deskflow_s3.ino.bootloader.bin 0x8000 deskflow_s3.ino.partitions.bin 0x10000 deskflow_s3.ino.bin
           EOF
-          (cd artifacts/fw-s3-speaker-airplay && zip -r "../release-fw/DeskFlow-${VERSION}-esp32s3-speaker-airplay-flash-pkg.zip" *.bin FLASH_INSTRUCTIONS.md)
+          (cd artifacts/fw-s3-speaker-airplay && zip -r "../release-fw/DeskFlow-${VERSION}-esp32s3-speaker-airplay-experimental-flash-pkg.zip" *.bin FLASH_INSTRUCTIONS.md)
 
           # 3. ESP32 Classic (WROOM-32, min_spiffs)
           ./firmware-esp32/scripts/build_classic.sh artifacts/fw-classic
@@ -373,13 +375,13 @@ jobs:
             exit 1
           fi
           python3 firmware-esp32/scripts/sign_ota.py \
-            --image "artifacts/release-fw/DeskFlow-${VERSION}-esp32s3-speaker-airplay.bin" \
+            --image "artifacts/release-fw/DeskFlow-${VERSION}-esp32s3-speaker-airplay-experimental.bin" \
             --target esp32-s3 \
             --version "$VERSION" \
             --security-version "$SEC_VER" \
             --private-key-env DESKFLOW_OTA_SIGNING_KEY_PEM \
             --key-id "$DESKFLOW_OTA_KEY_ID" \
-            --output "artifacts/release-fw/DeskFlow-${VERSION}-esp32s3-speaker-airplay.manifest" \
+            --output "artifacts/release-fw/DeskFlow-${VERSION}-esp32s3-speaker-airplay-experimental.manifest" \
             --export-pubkey-der "artifacts/release-fw/DeskFlow-${VERSION}-ota-trust-root.pub.der"
           python3 firmware-esp32/scripts/sign_ota.py \
             --image "artifacts/release-fw/DeskFlow-${VERSION}-esp32s3-standard.bin" \

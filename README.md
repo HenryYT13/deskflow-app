@@ -6,7 +6,7 @@
 
 **Cross-platform study & focus companion ecosystem combining dedicated ESP32 hardware stations with native Android, Windows, Linux, and macOS clients.**
 
-![Version](https://img.shields.io/badge/version-4.0.1-0ea5e9)
+![Version](https://img.shields.io/badge/version-4.0.8-0ea5e9)
 ![ESP32 Classic](https://img.shields.io/badge/hardware-ESP32--WROOM--32%20(Core%20Verified%20%7C%20Exp.%20Untested)-0284c7)
 ![ESP32-S3](https://img.shields.io/badge/hardware-ESP32--S3%20N16R8%20(Proposed%20%2F%20Untested)-d97706)
 ![Clients](https://img.shields.io/badge/clients-Android%20%7C%20Windows%20%7C%20Linux%20%7C%20macOS-6366f1)
@@ -67,7 +67,7 @@ Status labels below distinguish **implemented source code** (`Implemented` in ex
 
 ### Connectivity
 - **Simultaneous `WIFI_AP_STA` + Local HTTP Portal (`:80`) + MQTT (`PubSubClient`):** **Implemented** (SoftAP `DeskFlow-Station` `192.168.4.1`, `/api/status`, `/api/logs`, `/api/memory` on S3).
-- **HTTPS OTA, Pair-Code & Screenshot Upload (`WiFiClientSecure`):** **Implemented** (note: currently uses `setInsecure()`).
+- **HTTPS OTA, Pair-Code & Screenshot Upload (`WiFiClientSecure`):** **Implemented with signed OTA verification** for OTA manifests/images; pair-code and screenshot paths retain their separately documented transport constraints.
 - **BLE Features:** **Planned** (hardware radio exists on Classic and BLE 5 on S3; no BLE application service is implemented).
 
 ### Hardware Peripherals
@@ -265,7 +265,7 @@ Full board guides, overview diagrams, and color-coded SVG/PNG schematics live in
   - [`firmware-esp32/khkt/`](firmware-esp32/khkt/): Classic ESP32 sketch (`khkt.ino`), `hardware_config.h`, shared clock/i18n/alarm/arcade/view headers, and MicroSD/I2S drivers.
   - [`firmware-esp32/deskflow_s3/`](firmware-esp32/deskflow_s3/): Dedicated S3 sketch (`deskflow_s3.ino`), `s3_hardware_config.h`, `MemoryManager`, `S3DisplayManager` (PSRAM canvas + differential dirty-span flush + single-pass RLE), SPI-mutexed `SdCardDriver`/`StorageManager` (PSRAM cache), `AudioManager`/`I2sAudioDriver` (PSRAM PCM ring + internal DMA bounce), and `/api/memory` endpoint.
 - **Client Synchronization:** Desktop & Android apps poll backend REST endpoints (`1s` desktop loop); ESP32 stations receive real-time events over MQTT (`PubSubClient` on port `1883`) and serve a local HTTP configuration portal on port `80`.
-- **Canonical Versioning:** [`VERSION`](VERSION) (`4.0.1`) is synchronized across all clients and both `.ino` sketches via [`scripts/sync_version.py`](scripts/sync_version.py).
+- **Canonical Versioning:** [`VERSION`](VERSION) (`4.0.8`) is synchronized across all clients and both `.ino` sketches via [`scripts/sync_version.py`](scripts/sync_version.py).
 
 ---
 
