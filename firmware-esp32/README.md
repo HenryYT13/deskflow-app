@@ -7,6 +7,32 @@ This directory contains **two completely independent firmware targets**:
 
 ---
 
+## ESP32-S3 speaker
+
+The default S3 build enables the MAX98357A speaker for button and arcade beeps, manual buzzes, and short notifications. The math alarm, Morse, and MIDI keep their existing GPIO17 buzzer timing and take priority over the speaker. The audio path uses 22,050 Hz mono PCM16 and limits synthesized tones to three seconds. The driver clocks zeros while muted at startup and during underruns. It drains queued samples before normal shutdown.
+
+| MAX98357A | ESP32-S3 wiring |
+|---|---|
+| VIN, GND | Regulated 5 V and common ground |
+| BCLK, WS, DIN | GPIO21, GPIO40, GPIO41 |
+| SD / EN | GPIO18, active high. Verify the board holds SD_MODE low during reset, including any pull-up fitted to the amplifier module. |
+| GAIN | Leave open if supported by the module |
+| SPK+ and SPK− | Across the speaker terminals. Both outputs are driven. Keep both isolated from ground. |
+
+Use a speaker and regulated supply rated for the amplifier load. Check the 5 V rail under load on the intended board.
+
+Hold NEXT to open Hardware Settings, select the buzzer settings, then choose **TEST SPEAKER**. PLAY starts a 750 ms, 1 kHz tone. Press PLAY again on the same row to stop it. The AUDIO log reports queueing, completed PCM submission, stop and failure. Listen on the physical speaker to confirm the wiring and output.
+
+For a board with only the GPIO17 buzzer, build S3 with `EXTRA_FLAGS="-DDESKFLOW_ENABLE_EXTERNAL_SPEAKER=0"`. GPIO18 is still driven to the amplifier shutdown level by S3 firmware, including when audio is disabled; verify that this GPIO is safe on the actual board. A reset-time hardware pull-down is still required because firmware cannot control the pin before setup.
+
+For comparative builds set `EXTRA_FLAGS` to `-DDESKFLOW_AUDIO_I2S_PORT=1 -DDESKFLOW_TFT_SPI_HZ=40000000UL` (port 0 or 1; SPI 80000000UL, 40000000UL, or 20000000UL). These flags do not change GPIO wiring. Serial logs report SPI configuration, audio state, and I2S `on_sent` underrun counts when the callback registers. The host PCM and power tests (`bash firmware-esp32/tests/test_s3_speaker.sh`) use a fake I2S sink; they do not validate electrical noise, real DMA, timing, or playback.
+
+Local six-variant compile output (not hardware-verified) is under `artifacts/firmware-s3-audio-matrix/`. Flash offsets and SHA-256 sums are in that directory. Hardware checks are listed in [`docs/s3_audio_tft_acceptance.md`](docs/s3_audio_tft_acceptance.md). Manual CI: `.github/workflows/s3-audio-matrix.yml`.
+
+## OTA security limitation
+
+OTA updates are disabled on both targets. The shared verifier, installer, signed release format and USB/UART recovery steps are documented in [Secure OTA](SECURE_OTA.md).
+
 ## ESP32-S3 Target (`deskflow_s3/`) Quick Reference
 
 - **RAM Expansion Research & PCB Options:** [`docs/hardware/esp32_s3_ram_expansion.md`](../docs/hardware/esp32_s3_ram_expansion.md)
@@ -39,7 +65,7 @@ Arduino C++ firmware for the ESP32-WROOM-32 DeskFlow Station (`ST7789 240×320 T
 
 ## Compiling with Arduino CLI
 ```bash
-arduino-cli compile --fqbn esp32:esp32:esp32 firmware-esp32/khkt --output-dir artifacts/firmware
+./firmware-esp32/scripts/build_classic.sh
 ```
 Output binaries: `artifacts/firmware-esp32/khkt.ino.bin`, `khkt.ino.elf`, `khkt.ino.merged.bin`
 
@@ -67,9 +93,25 @@ MQTT `deskflow/display` → `{"action":"led","act":"on"|"off"|"toggle"|"blink"}`
 `{"action":"dim","led_bright":0-100}`. Screen brightness was removed: the ST7789
 backlight is hard-wired to 3.3 V.
 
+## Wi-Fi provisioning
+
+Both firmware targets start the password-protected `DeskFlow` access point when the
+station is disconnected and stop the automatic AP after it connects. The red
+on-device popup shows the SSID, generated password and `192.168.4.1` for 15 seconds;
+press any button to dismiss it. In AP mode, the popup also renders a Wi-Fi QR using
+the actual SSID, password and WPA security. After DHCP assigns a station address,
+the popup regenerates as a portal URL QR containing only the LAN IP; the home
+Wi-Fi password is never exposed by the display, logs, MQTT or API. Hold NEXT for
+settings, select **WIFI AP**, and press PLAY to enable or disable manual AP mode;
+this can keep the AP running while connected. The password is stored in NVS and
+is not logged. If NVS cannot store it, the AP does not start. The HTTP portal is
+advertised as `deskflow.local` with `_http._tcp` mDNS and remains accessible on
+the station's LAN address without portal login; the AP password does not protect
+access from the existing LAN.
+
 ## HTTP portal
 `http://<station-ip>/` now exposes LED on/off, a 0-100% brightness slider, Spotify
 volume +/-5% (relayed to the backend) and a VI/EN switch, alongside the live screen
 mirror, telemetry and Wi-Fi manager.
 - Backend hook: `alarm_engine.play_melody()` / `stop_melody()` publish these commands.
-- Parser was verified on a host build; firmware itself not compiled (no arduino-cli available).
+- Use the target build scripts to include the local DeskFlowOta library. The S3 build uses its sketch-local partition table.

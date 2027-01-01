@@ -14,7 +14,7 @@ extern void triggerBuzz(unsigned long durationMs, bool force);
 extern const char* tr(const char* vi, const char* en);
 extern String getFormattedRealTime(bool withAmPm);
 
-// (#11) Quick Formulas & Periodic Table State
+// Quick Formulas & Periodic Table State
 int formulaTab = 0; // 0 = Formulas, 1 = Periodic Table
 int formulaIdx = 0;
 
@@ -76,7 +76,7 @@ inline void drawFormulasView(bool viewChanged) {
   printCenteredText(tr("<< / >> Đổi mục  |  PLAY Đổi tab", "<< / >> Item  |  PLAY Tab"), 272, 1, COL_MUTED, COL_BG);
 }
 
-// (#51) Matrix Digital Rain Screensaver Clock
+// Matrix Digital Rain Screensaver Clock
 inline void drawMatrixRainView(bool viewChanged) {
   static int colY[15] = {0};
   static unsigned long lastFrame = 0;
@@ -110,26 +110,84 @@ inline void drawMatrixRainView(bool viewChanged) {
   printCenteredText("MATRIX NODE // LIVE", 156, 1, COL_MUTED, COL_CARD);
 }
 
-// (#55) Spotify Vinyl Spinning Disc Player View
+// Spotify Vinyl Spinning Disc Player View (with rotating album cover art)
 extern struct ServerStats srvStats;
+extern uint16_t vinylCoverRgb565[DESKFLOW_VINYL_COVER_SIZE * DESKFLOW_VINYL_COVER_SIZE];
+extern bool vinylCoverReady;
+extern uint32_t vinylCoverVersion;
+
+inline void drawVinylCoverDisc(int cx, int cy, float angleDeg) {
+  constexpr int R_ART = 32;
+  constexpr int R_ART_SQ = R_ART * R_ART;
+  constexpr int R_HOLE_SQ = 25;  // r = 5 spindle hole
+  constexpr int R_RIM_SQ = 36;   // r = 6 spindle rim
+  const float rad = angleDeg * 0.0174532925f;
+  const float scale = 23.5f / static_cast<float>(R_ART);
+  const int32_t cQ12 = static_cast<int32_t>(cosf(rad) * scale * 4096.0f);
+  const int32_t sQ12 = static_cast<int32_t>(sinf(rad) * scale * 4096.0f);
+  const int32_t centerQ12 = (DESKFLOW_VINYL_COVER_SIZE - 1) * 2048 + 2048;
+
+  uint16_t rowBuf[2 * R_ART + 1];
+  for (int dy = -R_ART; dy <= R_ART; ++dy) {
+    const int dy2 = dy * dy;
+    int maxDx = 0;
+    while ((maxDx + 1) * (maxDx + 1) + dy2 <= R_ART_SQ) ++maxDx;
+    const int span = maxDx * 2 + 1;
+    int32_t uQ12 = (-maxDx) * cQ12 + dy * sQ12 + centerQ12;
+    int32_t vQ12 = -(-maxDx) * sQ12 + dy * cQ12 + centerQ12;
+    for (int i = 0; i < span; ++i) {
+      const int dx = -maxDx + i;
+      const int d2 = dx * dx + dy2;
+      if (d2 <= R_HOLE_SQ) {
+        rowBuf[i] = COL_BG;
+      } else if (d2 <= R_RIM_SQ) {
+        rowBuf[i] = COL_BORDER;
+      } else {
+        int sx = uQ12 >> 12;
+        int sy = vQ12 >> 12;
+        if (sx < 0) sx = 0;
+        else if (sx >= DESKFLOW_VINYL_COVER_SIZE) sx = DESKFLOW_VINYL_COVER_SIZE - 1;
+        if (sy < 0) sy = 0;
+        else if (sy >= DESKFLOW_VINYL_COVER_SIZE) sy = DESKFLOW_VINYL_COVER_SIZE - 1;
+        rowBuf[i] = vinylCoverRgb565[sy * DESKFLOW_VINYL_COVER_SIZE + sx];
+      }
+      uQ12 += cQ12;
+      vQ12 -= sQ12;
+    }
+    tft->drawRGBBitmap(cx - maxDx, cy + dy, rowBuf, span, 1);
+  }
+  tft->drawCircle(cx, cy, R_ART + 1, COL_BORDER);
+}
+
 inline void drawSpotifyVinylView(bool viewChanged) {
   static float angleDeg = 0.0f;
   static unsigned long lastSpin = 0;
   static String lastTrack = "";
   static int lastPct = -1;
+  static uint32_t lastCoverVer = 0;
+  static bool lastCoverReady = false;
+
+  constexpr int cx = 120;
+  constexpr int cy = 122;
 
   if (viewChanged || srvStats.currentTrack != lastTrack) {
     lastTrack = srvStats.currentTrack;
     lastPct = -1;
+    lastCoverVer = vinylCoverVersion;
+    lastCoverReady = vinylCoverReady;
     tft->fillRect(0, 26, 240, 268, COL_BG);
-    // Vinyl base circle
-    int cx = 120, cy = 122;
+    // Vinyl base circle + LP grooves clear of r=45 marker & r=32 cover label
     tft->fillCircle(cx, cy, 62, 0x10A2);
     tft->drawCircle(cx, cy, 62, COL_BORDER);
-    tft->drawCircle(cx, cy, 50, 0x2965);
-    tft->drawCircle(cx, cy, 38, 0x2965);
-    tft->fillCircle(cx, cy, 20, COL_AMBER);
-    tft->fillCircle(cx, cy, 5, COL_BG);
+    tft->drawCircle(cx, cy, 56, 0x2965);
+    tft->drawCircle(cx, cy, 51, 0x2965);
+    tft->drawCircle(cx, cy, 39, 0x2965);
+    if (vinylCoverReady) {
+      drawVinylCoverDisc(cx, cy, angleDeg);
+    } else {
+      tft->fillCircle(cx, cy, 20, COL_AMBER);
+      tft->fillCircle(cx, cy, 5, COL_BG);
+    }
     // Tonearm
     tft->drawLine(196, 62, 168, 114, COL_WHITE);
     tft->drawLine(197, 62, 169, 114, COL_WHITE);
@@ -138,19 +196,31 @@ inline void drawSpotifyVinylView(bool viewChanged) {
     drawUtf8Text(16, 198, srvStats.currentTrack, 1, COL_WHITE, COL_BG, 208);
     drawUtf8Text(16, 218, srvStats.currentArtist, 1, COL_MUTED, COL_BG, 208);
     printCenteredText(tr("<< Trước  |  PLAY  |  >> Tiếp", "<< Prev  |  PLAY  |  >> Next"), 272, 1, COL_MUTED, COL_BG);
+  } else if (vinylCoverReady != lastCoverReady || (vinylCoverReady && vinylCoverVersion != lastCoverVer)) {
+    lastCoverReady = vinylCoverReady;
+    lastCoverVer = vinylCoverVersion;
+    if (vinylCoverReady) {
+      drawVinylCoverDisc(cx, cy, angleDeg);
+    } else {
+      tft->fillCircle(cx, cy, 33, 0x10A2);
+      tft->fillCircle(cx, cy, 20, COL_AMBER);
+      tft->fillCircle(cx, cy, 5, COL_BG);
+    }
   }
 
-  if (millis() - lastSpin >= 110) {
+  if (srvStats.spotifyPlaying && (millis() - lastSpin >= 100)) {
     lastSpin = millis();
-    int cx = 120, cy = 122;
     // Erase old marker dot, advance angle, draw glowing dot on LP groove
-    int oldX = cx + (int)(cosf(angleDeg * 0.01745f) * 44);
-    int oldY = cy + (int)(sinf(angleDeg * 0.01745f) * 44);
+    int oldX = cx + (int)(cosf(angleDeg * 0.01745f) * 45);
+    int oldY = cy + (int)(sinf(angleDeg * 0.01745f) * 45);
     tft->fillCircle(oldX, oldY, 3, 0x10A2);
-    angleDeg = fmodf(angleDeg + 18.0f, 360.0f);
-    int newX = cx + (int)(cosf(angleDeg * 0.01745f) * 44);
-    int newY = cy + (int)(sinf(angleDeg * 0.01745f) * 44);
+    angleDeg = fmodf(angleDeg + 15.0f, 360.0f);
+    int newX = cx + (int)(cosf(angleDeg * 0.01745f) * 45);
+    int newY = cy + (int)(sinf(angleDeg * 0.01745f) * 45);
     tft->fillCircle(newX, newY, 3, COL_CYAN);
+    if (vinylCoverReady) {
+      drawVinylCoverDisc(cx, cy, angleDeg);
+    }
   }
 
   if (srvStats.progressPct != lastPct) {
@@ -161,7 +231,7 @@ inline void drawSpotifyVinylView(bool viewChanged) {
   }
 }
 
-// (#57) GitHub Contributions & CI Screen State
+// GitHub Contributions & CI Screen State
 String ghUsername = "HenryYT13";
 int ghRepos = 0;
 int ghFollowers = 0;
@@ -199,7 +269,7 @@ inline void drawGitHubView(bool viewChanged) {
   printCenteredText("Synced from GitHub API", 268, 1, COL_MUTED, COL_BG);
 }
 
-// (#75) Full-Res 240x320 Strip Offscreen Screenshot Capture (2 passes x 240x160 -> RGB565 RLE -> HTTPS Upload)
+// Full-Res 240x320 Strip Offscreen Screenshot Capture (2 passes x 240x160 -> RGB565 RLE -> HTTPS Upload)
 class FullStripCaptureGFX : public Adafruit_GFX {
 public:
   uint16_t* buf;
@@ -276,9 +346,8 @@ inline void captureAndUploadScreenshot() {
 
   {
     WiFiClientSecure client;
-    client.setInsecure();
     HTTPClient http;
-    if (http.begin(client, "https://df.api.thetechdude.io.vn/api/app/station/screenshot?w=240&h=320")) {
+    if (deskflow::station::beginHttps(http, client, deskflow::station::HttpsRoute::screenshot)) {
       http.setTimeout(15000);
       http.addHeader("Content-Type", "application/octet-stream");
       int code = http.POST(rle.data(), rle.size());

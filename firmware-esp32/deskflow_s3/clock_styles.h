@@ -124,7 +124,7 @@ void loadClockConfigNVS();
 void saveClockConfigNVS();
 
 // MQTT Integration & ACK
-void handleClockConfigPayload(DynamicJsonDocument& doc);
+void handleClockConfigPayload(const JsonDocument& doc);
 void sendClockStyleAck(const String& status, const String& err = "");
 void sendClockStyleRequest();
 

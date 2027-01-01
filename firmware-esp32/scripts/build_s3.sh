@@ -7,7 +7,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SKETCH_DIR="${ROOT_DIR}/firmware-esp32/deskflow_s3"
 OUT_DIR="${1:-${ROOT_DIR}/artifacts/firmware-s3}"
-FQBN="${DESKFLOW_S3_FQBN:-esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,FlashMode=qio,PartitionScheme=default_16MB,CPUFreq=240,USBMode=hwcdc,CDCOnBoot=cdc}"
+FQBN="${DESKFLOW_S3_FQBN:-esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi,FlashMode=qio,PartitionScheme=custom,CPUFreq=240,USBMode=hwcdc,CDCOnBoot=cdc}"
 EXTRA_FLAGS="${EXTRA_FLAGS:-}"
 
 if ! command -v arduino-cli >/dev/null 2>&1; then
@@ -16,9 +16,14 @@ if ! command -v arduino-cli >/dev/null 2>&1; then
 fi
 
 mkdir -p "${OUT_DIR}"
+BUILD_DIR="$(mktemp -d)"
+trap 'rm -rf "$BUILD_DIR"' EXIT
 echo "Building DeskFlow ESP32-S3 (${FQBN}) -> ${OUT_DIR}"
 if [[ -n "${EXTRA_FLAGS}" ]]; then
   arduino-cli compile \
+    --library "${ROOT_DIR}/firmware-esp32/libraries/DeskFlowOta" \
+    --build-path "${BUILD_DIR}" \
+    --build-property upload.maximum_size=6553600 \
     --fqbn "${FQBN}" \
     --build-property "compiler.cpp.extra_flags=${EXTRA_FLAGS}" \
     --build-property "compiler.c.extra_flags=${EXTRA_FLAGS}" \
@@ -26,6 +31,9 @@ if [[ -n "${EXTRA_FLAGS}" ]]; then
     "${SKETCH_DIR}"
 else
   arduino-cli compile \
+    --library "${ROOT_DIR}/firmware-esp32/libraries/DeskFlowOta" \
+    --build-path "${BUILD_DIR}" \
+    --build-property upload.maximum_size=6553600 \
     --fqbn "${FQBN}" \
     --output-dir "${OUT_DIR}" \
     "${SKETCH_DIR}"
