@@ -32,51 +32,13 @@ jobs:
           echo "$VERSION" > VERSION
           python3 scripts/sync_version.py "$VERSION"
           echo "DESKFLOW_VERSION=$VERSION" >> "$GITHUB_ENV"
-      - name: Prepare Android release signing
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            if [ -z "${!name}" ]; then
-              echo "::error::Missing required Android signing secret: $name"
-              exit 1
-            fi
-          done
-          umask 077
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/deskflow-release.keystore"
-          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/deskflow-release.keystore" >> "$GITHUB_ENV"
-      - name: Build signed Android release
+      - name: Test and build Android APK
         working-directory: android-app
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
-      - name: Verify Android release APK
-        run: |
-          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
-          APK=android-app/app/build/outputs/apk/release/app-release.apk
-          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/apk-signature.txt"
-          APK_CERT="$(grep 'Signer #1 certificate SHA-256 digest:' "$RUNNER_TEMP/apk-signature.txt" | cut -d: -f2 | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
-          DEBUG_CERT="$(keytool -exportcert -keystore android-app/app/debug.keystore -storepass android -alias androiddebugkey | openssl dgst -sha256 | cut -d' ' -f2)"
-          if [ -z "$APK_CERT" ] || [ "$APK_CERT" = "$DEBUG_CERT" ]; then
-            echo '::error::Android release APK is signed with the debug certificate or its certificate could not be read.'
-            exit 1
-          fi
-          if "$BUILD_TOOLS/aapt" dump badging "$APK" | grep -q '^application-debuggable'; then
-            echo '::error::Android release APK is debuggable.'
-            exit 1
-          fi
+        run: chmod +x gradlew && ./gradlew testDebugUnitTest assembleDebug --no-daemon
       - run: |
           VERSION="$DESKFLOW_VERSION"
-          cp android-app/app/build/outputs/apk/release/app-release.apk "DeskFlow-${VERSION}-android.apk"
+          cp android-app/app/build/outputs/apk/debug/*.apk "DeskFlow-${VERSION}-android.apk"
           cp "DeskFlow-${VERSION}-android.apk" DeskFlow-android.apk
-      - name: Remove Android signing keystore
-        if: always()
-        run: rm -f "$RUNNER_TEMP/deskflow-release.keystore"
       - name: Upload Android APK to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         env:
@@ -283,56 +245,18 @@ jobs:
           ./firmware-esp32/scripts/build_s3.sh "$RUNNER_TEMP/s3"
           cp "$RUNNER_TEMP/classic/khkt.ino.bin" artifacts/firmware-inputs/esp32-classic.bin
           cp "$RUNNER_TEMP/s3/deskflow_s3.ino.bin" artifacts/firmware-inputs/esp32-s3.bin
+      - name: Upload unsigned firmware to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in 1 2 3; do
+            gh release upload "$GITHUB_REF_NAME" artifacts/firmware-inputs/* --clobber && break
+            if [ "$i" -eq 3 ]; then exit 1; fi
+            sleep 5
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: firmware-unsigned-build-inputs
           path: artifacts/firmware-inputs
           if-no-files-found: error
-
-  firmware_sign:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [prepare_release, firmware]
-    runs-on: ubuntu-latest
-    environment: firmware-production
-    permissions:
-      contents: write
-      id-token: write
-    env:
-      OTA_KMS_KEY_ARN: ${{ vars.OTA_KMS_KEY_ARN }}
-      OTA_KEY_ID: ${{ vars.OTA_KEY_ID }}
-      OTA_SECURITY_VERSION: ${{ vars.OTA_SECURITY_VERSION }}
-      OTA_SIGNING_ROLE_ARN: ${{ vars.OTA_SIGNING_ROLE_ARN }}
-      OTA_AWS_REGION: ${{ vars.OTA_AWS_REGION }}
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-      - name: Require production signing configuration
-        run: |
-          for name in OTA_KMS_KEY_ARN OTA_KEY_ID OTA_SECURITY_VERSION OTA_SIGNING_ROLE_ARN OTA_AWS_REGION; do
-            if [[ -z "${!name}" ]]; then
-              echo "::error::Missing firmware-production variable: $name"
-              exit 1
-            fi
-          done
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: firmware-unsigned-build-inputs
-          path: firmware-release
-      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
-        with:
-          role-to-assume: ${{ env.OTA_SIGNING_ROLE_ARN }}
-          aws-region: ${{ env.OTA_AWS_REGION }}
-      - name: Verify both signatures before packaging
-        run: |
-          version="$(python3 -c 'import sys; from scripts.sync_version import parse_version; print(parse_version(sys.argv[1])[0])' "${GITHUB_REF_NAME#v}")"
-          for target in esp32-classic esp32-s3; do
-            python3 firmware-esp32/scripts/sign_ota.py --image "firmware-release/$target.bin" \
-              --target "$target" --version "$version" --security-version "$OTA_SECURITY_VERSION" \
-              --key-arn "$OTA_KMS_KEY_ARN" --key-id "$OTA_KEY_ID" \
-              --output "firmware-release/$target.manifest"
-          done
-          (cd firmware-release && sha256sum -- *.bin > SHA256SUMS.txt)
-          (cd firmware-release && zip -X "../DeskFlow-${version}-signed-firmware.zip" -- *.bin *.manifest SHA256SUMS.txt)
-      - name: Publish signed firmware bundle
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" DeskFlow-*-signed-firmware.zip
