@@ -2851,14 +2851,14 @@ public sealed partial class MainWindow : Window
 
     private async Task RefreshOtaStatusAsync()
     {
-        if (_client == null || !_client.IsPaired) return;
+        if (_client == null || !_client.Settings.IsPaired) return;
         var (ok, st, _) = await _client.GetOtaStatusAsync();
         if (ok) DispatcherQueue.TryEnqueue(() => UpdateOtaCardUi(st));
     }
 
     private async void OtaCheckButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_client == null || !_client.IsPaired) return;
+        if (_client == null || !_client.Settings.IsPaired) return;
         bool isVi = Strings.CurrentLanguage == "vi";
         if (OtaCheckButton != null) OtaCheckButton.IsEnabled = false;
         try
@@ -2884,7 +2884,7 @@ public sealed partial class MainWindow : Window
 
     private async void OtaInstallButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_client == null || !_client.IsPaired) return;
+        if (_client == null || !_client.Settings.IsPaired) return;
         bool isVi = Strings.CurrentLanguage == "vi";
         string ver = _lastOtaStatus?.LatestVersion ?? _lastOtaStatus?.Version ?? "";
         var dlg = new ContentDialog
