@@ -197,7 +197,12 @@ final class DeskFlowTests: XCTestCase {
             .appendingPathComponent("DeskFlow/Views/DonationMacView.swift")
         let donateSource = try String(contentsOf: donateUrl, encoding: .utf8)
         XCTAssertTrue(donateSource.contains("Payment information is not configured on the server"))
-        XCTAssertTrue(donateSource.contains("case .failure:"))
+        XCTAssertTrue(donateSource.contains("NSSavePanel"))
+        XCTAssertTrue(donateSource.contains("Download QR"))
+        XCTAssertTrue(donateSource.contains("Tải mã QR"))
+        XCTAssertTrue(donateSource.contains("donation_qr_cache.png"))
+        XCTAssertTrue(donateSource.contains("UNUserNotificationCenter"))
+        XCTAssertFalse(donateSource.contains("Create support QR"))
         XCTAssertFalse(donateSource.contains("102888932897"))
         XCTAssertFalse(donateSource.contains("SEVQR"))
     }

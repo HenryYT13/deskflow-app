@@ -42,22 +42,31 @@ data class PairSessionApproveResponse(
 
 @Serializable
 data class DonationCreateRequest(
-    @SerialName("amount_vnd") val amountVnd: Int?,
+    @SerialName("amount_vnd") val amountVnd: Int? = null,
     @SerialName("donor_name") val donorName: String? = null,
     @SerialName("message") val message: String? = null,
-    @SerialName("anonymous") val anonymous: Boolean = false
+    @SerialName("anonymous") val anonymous: Boolean = false,
+    @SerialName("client_id") val clientId: String? = null,
+    @SerialName("platform") val platform: String = "android",
+    @SerialName("reuse_active") val reuseActive: Boolean = true,
+    @SerialName("refresh") val refresh: Boolean = false,
+    @SerialName("session_token") val sessionToken: String? = null
 )
 
 @Serializable
 data class DonationDto(
     @SerialName("id") val id: String,
     @SerialName("payment_code") val paymentCode: String,
-    @SerialName("amount_vnd") val amountVnd: Long?,
-    @SerialName("anonymous") val anonymous: Boolean,
+    @SerialName("amount_vnd") val amountVnd: Long? = null,
+    @SerialName("anonymous") val anonymous: Boolean = false,
     @SerialName("status") val status: String,
-    @SerialName("created_at") val createdAt: Long,
-    @SerialName("expires_at") val expiresAt: Long,
-    @SerialName("completed_at") val completedAt: Long? = null
+    @SerialName("created_at") val createdAt: Long = 0,
+    @SerialName("expires_at") val expiresAt: Long = 0,
+    @SerialName("completed_at") val completedAt: Long? = null,
+    @SerialName("confirmation_count") val confirmationCount: Int = 0,
+    @SerialName("total_confirmed_vnd") val totalConfirmedVnd: Long = 0,
+    @SerialName("last_confirmed_amount_vnd") val lastConfirmedAmountVnd: Long? = null,
+    @SerialName("last_confirmation_id") val lastConfirmationId: String? = null
 )
 
 @Serializable
@@ -65,16 +74,36 @@ data class DonationPaymentDto(
     @SerialName("bank") val bank: String,
     @SerialName("account") val account: String,
     @SerialName("account_holder") val accountHolder: String? = null,
-    @SerialName("amount_vnd") val amountVnd: Long?,
+    @SerialName("amount_vnd") val amountVnd: Long? = null,
     @SerialName("memo") val memo: String,
-    @SerialName("qr_image_url") val qrImageUrl: String
+    @SerialName("qr_image_url") val qrImageUrl: String,
+    @SerialName("qr_download_url") val qrDownloadUrl: String? = null
 )
 
 @Serializable
 data class DonationResponse(
-    @SerialName("success") val success: Boolean,
+    @SerialName("success") val success: Boolean = true,
     @SerialName("donation") val donation: DonationDto,
-    @SerialName("payment") val payment: DonationPaymentDto? = null
+    @SerialName("payment") val payment: DonationPaymentDto? = null,
+    @SerialName("session_token") val sessionToken: String? = null
+)
+
+@Serializable
+data class DonationConfirmationDto(
+    @SerialName("id") val id: String,
+    @SerialName("donation_id") val donationId: String,
+    @SerialName("payment_code") val paymentCode: String,
+    @SerialName("amount_vnd") val amountVnd: Long,
+    @SerialName("confirmed_at") val confirmedAt: Long = 0,
+    @SerialName("seq") val seq: Int = 0,
+    @SerialName("gateway_transaction_id") val gatewayTransactionId: String? = null
+)
+
+@Serializable
+data class DonationConfirmationsResponse(
+    @SerialName("success") val success: Boolean = true,
+    @SerialName("confirmations") val confirmations: List<DonationConfirmationDto> = emptyList(),
+    @SerialName("statistics") val statistics: DonationStatisticsDto? = null
 )
 
 @Serializable

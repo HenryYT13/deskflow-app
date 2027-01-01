@@ -954,19 +954,22 @@
                     <StackPanel x:Name="DonationPanel" Spacing="16" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                             <TextBlock x:Name="DonationHeaderTitle" Text="Ủng hộ DeskFlow" FontSize="26" FontWeight="Bold" VerticalAlignment="Center" />
+                            <Button x:Name="DonationRefreshButton" Content="Làm mới mã QR" Click="DonationRefresh_Click" VerticalAlignment="Center" />
                             <Button x:Name="DonationBackToGateButton" Content="Quay lại ghép nối" Click="DonationBackToGate_Click" Visibility="Collapsed" VerticalAlignment="Center" />
                         </StackPanel>
-                        <TextBlock x:Name="DonationHeaderSubtitle" Text="Hoàn toàn tự nguyện — thanh toán chỉ hoàn tất sau khi DeskFlow Backend xác minh giao dịch." Foreground="#94A3B8" TextWrapping="Wrap" />
+                        <TextBlock x:Name="DonationHeaderSubtitle" Text="Quét hoặc tải mã VietQR PNG vào ứng dụng ngân hàng và tự nhập số tiền tùy ý. Hoàn toàn tự nguyện." Foreground="#94A3B8" TextWrapping="Wrap" />
+                        <TextBlock x:Name="DonationOfflineBadge" Text="Chế độ ngoại tuyến — đang hiển thị VietQR đã lưu." Foreground="#F59E0B" FontSize="12" Visibility="Collapsed" />
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" CornerRadius="10" Padding="16">
-                            <StackPanel Spacing="10">
-                                <TextBox x:Name="DonationNameBox" Header="Tên (không bắt buộc)" />
-                                <TextBox x:Name="DonationMessageBox" Header="Lời nhắn (không bắt buộc)" />
-                                <CheckBox x:Name="DonationAnonymousBox" Content="Ủng hộ ẩn danh" />
-                                <Button x:Name="DonationCreateButton" Content="Tạo mã QR ủng hộ" Click="DonationCreate_Click" Style="{StaticResource AccentButtonStyle}" />
-                                <TextBlock x:Name="DonationStatusText" TextWrapping="Wrap" />
-                                <Image x:Name="DonationQrImage" Width="220" Height="220" Stretch="Uniform" ImageFailed="DonationQrImage_ImageFailed" />
+                            <StackPanel Spacing="12">
+                                <Border Background="White" CornerRadius="10" Padding="8" HorizontalAlignment="Left">
+                                    <Image x:Name="DonationQrImage" Width="220" Height="220" Stretch="Uniform" ImageFailed="DonationQrImage_ImageFailed" />
+                                </Border>
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button x:Name="DonationDownloadButton" Content="Tải mã QR" Click="DonationDownloadQr_Click" Style="{StaticResource AccentButtonStyle}" IsEnabled="False" />
+                                    <Button x:Name="DonationCopyButton" Content="Sao chép nội dung" Click="DonationCopy_Click" Visibility="Collapsed" />
+                                </StackPanel>
                                 <TextBlock x:Name="DonationQrErrorText" Foreground="#F59E0B" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" />
-                                <Button x:Name="DonationCopyButton" Content="Sao chép nội dung" Click="DonationCopy_Click" Visibility="Collapsed" />
+                                <TextBlock x:Name="DonationStatusText" TextWrapping="Wrap" />
                                 <InfoBar x:Name="DonationNotice" Severity="Success" IsClosable="True" />
                             </StackPanel>
                         </Border>

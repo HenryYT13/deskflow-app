@@ -13,11 +13,12 @@ struct DeskFlowApp: App {
 
     private let timer = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
     private let telemetryTimer = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
+    private let donationTimer = Timer.publish(every: 5.0, on: .main, in: .common).autoconnect()
 
     init() {
         let args = CommandLine.arguments
         if args.contains("--version") {
-            print("Deskflow macOS (Swift + SwiftUI) v4.0.5")
+            print("Deskflow macOS (Swift + SwiftUI) v4.0.6")
             exit(0)
         }
         if args.contains("--run-tests") {
@@ -101,8 +102,19 @@ struct DeskFlowApp: App {
                         await apiClient.fetchSpotifyStatus()
                     }
                 }
+                .onReceive(donationTimer) { _ in
+                    Task {
+                        await apiClient.checkDonationConfirmations()
+                    }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    Task {
+                        await apiClient.checkDonationConfirmations()
+                    }
+                }
                 .task {
                     FocusWindowLock.shared.bind(client: apiClient)
+                    MacDonationSessionStore.requestNotificationPermissionIfBundled()
 
                     let args = CommandLine.arguments
                     if args.contains("--run-tests") {

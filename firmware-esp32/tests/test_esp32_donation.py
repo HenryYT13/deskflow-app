@@ -36,25 +36,26 @@ def verify_sketch(path: pathlib.Path) -> None:
     assert_contains(src, "void drawDonateView(bool viewChanged)", label)
     assert_contains(src, "void drawDonateThanksOverlay()", label)
 
-    # 2. Settings toggle + NVS persistence ("donate_en")
+    # 2. Direct Settings entry + separate Settings toggle + NVS persistence
+    assert_contains(src, 'tr("ỦNG HỘ DESKFLOW", "SUPPORT DESKFLOW")', label)
     assert_contains(src, 'tr("MÀN HÌNH ỦNG HỘ", "DONATE SCREEN")', label)
     assert_contains(src, 'prefs.putBool("donate_en", donateScreenEnabled)', label)
     assert_contains(src, 'prefs.getBool("donate_en", true)', label)
+    assert_contains(src, "prevViewBeforeDonate", label)
 
-    # 3. Offline NVS cache for VietQR bitmap, bank, reference & stats
+    # 3. Offline NVS cache for unique VietQR session, bank, reference, stats & dedupe
     assert_contains(src, "void loadDonateCache()", label)
     assert_contains(src, "void saveDonateCache()", label)
-    for key in ('"don_cfg"', '"don_sz"', '"don_bits"', '"don_ref"', '"don_bank"', '"don_cnt"', '"don_amt"'):
+    for key in ('"don_cfg"', '"don_id"', '"don_code"', '"don_sz"', '"don_bits"', '"don_ref"', '"don_bank"', '"don_cnt"', '"don_amt"', '"don_lcid"'):
         assert_contains(src, key, label)
 
-    # 4. MQTT real-time synchronization topics
-    for topic in (
-        '"deskflow/donation/config"',
-        '"deskflow/donation/stats"',
-        '"deskflow/donation/confirmed"',
-        '"deskflow/donation/request"',
-    ):
-        assert_contains(src, topic, label)
+    # 4. Device-scoped private MQTT topics + global stats
+    assert_contains(src, "getDonationStationId()", label)
+    assert_contains(src, '"/donation/session"', label)
+    assert_contains(src, '"/donation/confirmed"', label)
+    assert_contains(src, '"/donation/request"', label)
+    assert_contains(src, '"deskflow/donation/stats"', label)
+    assert_contains(src, 'tr("Đã nhận: ", "Received: ")', label)
 
     # 5. High-contrast ST7789 VietQR scaling & guaranteed >=4-module quiet zone
     assert_contains(src, "int cell = max(2, min(5, 224 / (donateQrSize + 8)));", label)

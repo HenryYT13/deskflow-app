@@ -28,6 +28,13 @@
     <string name="donation_history_title">Lịch sử trên thiết bị này</string>
     <string name="donation_history_empty">Chưa có giao dịch nào trên thiết bị này.</string>
     <string name="donation_thank_you">Đã nhận %1$s. Cảm ơn bạn đã ủng hộ DeskFlow!</string>
+    <string name="donation_download_qr">Tải mã QR</string>
+    <string name="donation_refresh_qr">Làm mới QR</string>
+    <string name="donation_qr_saved">Đã lưu mã QR: %1$s</string>
+    <string name="donation_qr_save_failed">Không thể lưu ảnh mã QR PNG.</string>
+    <string name="donation_offline_cache">Chế độ ngoại tuyến — đang hiển thị VietQR đã lưu.</string>
+    <string name="donation_notif_title">Cảm ơn bạn đã ủng hộ DeskFlow!</string>
+    <string name="donation_notif_body">DeskFlow đã nhận được khoản ủng hộ %1$s ₫.</string>
     <string name="donation_dismiss">Đóng</string>
     <string name="donation_back">Quay lại</string>
     <string name="app_name">Deskflow</string>

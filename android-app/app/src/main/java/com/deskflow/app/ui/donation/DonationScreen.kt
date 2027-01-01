@@ -1,16 +1,22 @@
 package com.deskflow.app.ui.donation
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -27,84 +33,117 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.net.URL
-import java.text.NumberFormat
-import java.util.Locale
-
-private const val DONATION_HISTORY_PREFS = "donation_history"
-private const val DONATION_HISTORY_KEY = "ids"
 
 @Composable
 fun DonationScreen(repository: FocusRepository, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+
+    val initialCache = remember { DonationSessionStore.loadCachedSession(context) }
+    val initialBytes = remember { DonationSessionStore.loadCachedQrPngBytes(context) }
+
     var received by remember { mutableStateOf<Long?>(null) }
-    var donorName by remember { mutableStateOf("") }
-    var message by remember { mutableStateOf("") }
-    var anonymous by remember { mutableStateOf(false) }
-    var donation by remember { mutableStateOf<DonationDto?>(null) }
-    var payment by remember { mutableStateOf<DonationPaymentDto?>(null) }
+    var donation by remember { mutableStateOf<DonationDto?>(initialCache?.donation) }
+    var payment by remember { mutableStateOf<DonationPaymentDto?>(initialCache?.payment) }
+    var offlineCached by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf<List<DonationDto>>(emptyList()) }
     var stats by remember { mutableStateOf<String?>(null) }
     var summaryLoading by remember { mutableStateOf(true) }
     var summaryError by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var copiedFeedback by remember { mutableStateOf(false) }
+    var saveFeedback by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var qrBytes by remember { mutableStateOf<ByteArray?>(initialBytes) }
+    var qrBitmap by remember {
+        mutableStateOf<Bitmap?>(
+            initialBytes?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+        )
+    }
     var qrLoading by remember { mutableStateOf(false) }
     var qrLoadFailed by remember { mutableStateOf(false) }
     var qrReloadNonce by remember { mutableIntStateOf(0) }
-    val format = remember { NumberFormat.getCurrencyInstance(Locale("vi", "VN")) }
 
-    fun loadSummary() = scope.launch {
-        summaryLoading = true
-        summaryError = null
-        when (val result = repository.getDonationHistory(historyIds(context))) {
+    fun formatVnd(amount: Long): String = "${DonationSessionStore.formatVndNumber(amount)} ₫"
+
+    fun loadSummary(silent: Boolean = false) = scope.launch {
+        if (!silent) {
+            summaryLoading = true
+            summaryError = null
+        }
+        when (val result = repository.getDonationHistory(DonationSessionStore.getHistoryIds(context))) {
             is ApiResult.Success -> history = result.data.donations
             is ApiResult.Error -> Unit
         }
         when (val result = repository.getDonationStatistics()) {
             is ApiResult.Success -> {
-                stats = "${format.format(result.data.statistics.completedAmountVnd)} • ${result.data.statistics.completedCount}"
+                stats = "${formatVnd(result.data.statistics.completedAmountVnd.toLong())} • ${result.data.statistics.completedCount}"
                 summaryError = null
             }
             is ApiResult.Error -> {
-                summaryError = result.message.ifBlank { context.getString(R.string.donation_summary_error) }
+                if (!silent) {
+                    summaryError = result.message.ifBlank { context.getString(R.string.donation_summary_error) }
+                }
             }
         }
-        summaryLoading = false
+        if (!silent) summaryLoading = false
     }
 
-    LaunchedEffect(Unit) { loadSummary() }
-    LaunchedEffect(donation?.id, donation?.status) {
-        while (donation?.status == "pending") {
-            delay(3_000)
-            val id = donation?.id ?: break
-            when (val result = repository.getDonation(id)) {
-                is ApiResult.Success -> {
-                    val updated = result.data.donation
-                    if (updated.id == id && updated.status == "completed") {
-                        received = updated.amountVnd?.takeIf { it > 0 }
-                    }
-                    donation = updated
-                    payment = result.data.payment
-                    error = null
-                }
-                is ApiResult.Error -> error = result.message
+    fun ensureSession(refresh: Boolean = false) = scope.launch {
+        if (busy) return@launch
+        busy = true
+        error = null
+        val clientId = DonationSessionStore.getOrCreateClientId(context)
+        val existingToken = DonationSessionStore.getSessionToken(context)
+        when (
+            val result = repository.createDonation(
+                clientId = clientId,
+                reuseActive = !refresh,
+                refresh = refresh,
+                sessionToken = existingToken
+            )
+        ) {
+            is ApiResult.Success -> {
+                DonationSessionStore.saveSession(context, result.data)
+                donation = result.data.donation
+                payment = result.data.payment
+                offlineCached = false
+                loadSummary(silent = true)
             }
-            if (donation?.status == "pending" && System.currentTimeMillis() / 1000 >= (donation?.expiresAt ?: 0)) {
-                payment = null
-                error = context.getString(R.string.donation_timeout)
-                break
+            is ApiResult.Error -> {
+                val cached = DonationSessionStore.loadCachedSession(context)
+                if (cached?.payment != null && !refresh) {
+                    donation = cached.donation
+                    payment = cached.payment
+                    offlineCached = true
+                } else {
+                    error = result.message
+                }
             }
         }
-        if (donation != null && donation?.status != "pending") loadSummary()
+        busy = false
     }
+
+    LaunchedEffect(Unit) {
+        ensureSession(refresh = false)
+        loadSummary(silent = false)
+        while (true) {
+            delay(15_000)
+            loadSummary(silent = true)
+        }
+    }
+
+    LaunchedEffect(repository) {
+        repository.donationConfirmations.collect { conf ->
+            received = conf.amountVnd
+            loadSummary(silent = true)
+        }
+    }
+
     LaunchedEffect(received) {
         if (received != null) {
-            delay(5_000)
+            delay(8_000)
             received = null
         }
     }
@@ -114,21 +153,40 @@ fun DonationScreen(repository: FocusRepository, onBack: () -> Unit) {
             copiedFeedback = false
         }
     }
+    LaunchedEffect(saveFeedback) {
+        if (saveFeedback != null) {
+            delay(3_500)
+            saveFeedback = null
+        }
+    }
+
     LaunchedEffect(payment?.qrImageUrl, qrReloadNonce) {
         val url = payment?.qrImageUrl
         if (url.isNullOrBlank()) {
-            qrBitmap = null
             qrLoading = false
             qrLoadFailed = false
         } else {
-            qrLoading = true
+            qrLoading = qrBitmap == null
             qrLoadFailed = false
-            val decoded = withContext(Dispatchers.IO) {
-                runCatching { URL(url).openStream().use(BitmapFactory::decodeStream) }.getOrNull()
+            val downloaded = withContext(Dispatchers.IO) {
+                repository.downloadDonationQrBytes(url)
             }
-            qrBitmap = decoded
+            if (downloaded != null) {
+                val decoded = withContext(Dispatchers.IO) {
+                    runCatching { BitmapFactory.decodeByteArray(downloaded, 0, downloaded.size) }.getOrNull()
+                }
+                if (decoded != null) {
+                    qrBytes = downloaded
+                    qrBitmap = decoded
+                    DonationSessionStore.saveQrPngBytes(context, downloaded)
+                    qrLoadFailed = false
+                } else {
+                    qrLoadFailed = qrBitmap == null
+                }
+            } else {
+                qrLoadFailed = qrBitmap == null
+            }
             qrLoading = false
-            qrLoadFailed = decoded == null
         }
     }
 
@@ -137,11 +195,25 @@ fun DonationScreen(repository: FocusRepository, onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text(
-                stringResource(R.string.donation_title),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    stringResource(R.string.donation_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                OutlinedButton(
+                    onClick = { ensureSession(refresh = true) },
+                    enabled = !busy
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.donation_refresh_qr))
+                }
+            }
         }
         item {
             Text(
@@ -150,14 +222,25 @@ fun DonationScreen(repository: FocusRepository, onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        if (offlineCached) {
+            item {
+                Text(
+                    stringResource(R.string.donation_offline_cache),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary
+                )
+            }
+        }
         error?.let { messageText ->
             item { Text(messageText, color = MaterialTheme.colorScheme.error) }
         }
         received?.let { amount ->
             item {
+                val (notifTitle, notifBody) = DonationSessionStore.formatConfirmationNotification(context, amount)
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(stringResource(R.string.donation_thank_you, format.format(amount)))
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(notifTitle, fontWeight = FontWeight.Bold)
+                        Text(notifBody)
                         TextButton(onClick = { received = null }) {
                             Text(stringResource(R.string.donation_dismiss))
                         }
@@ -165,84 +248,35 @@ fun DonationScreen(repository: FocusRepository, onBack: () -> Unit) {
                 }
             }
         }
-        if (donation == null || donation?.status != "pending" || payment == null) {
+
+        if (busy && payment == null) {
             item {
-                OutlinedTextField(
-                    donorName,
-                    { donorName = it },
-                    enabled = !anonymous,
-                    label = { Text(stringResource(R.string.donation_donor_name_label)) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            item {
-                OutlinedTextField(
-                    message,
-                    { message = it },
-                    label = { Text(stringResource(R.string.donation_message_label)) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(anonymous, { anonymous = it })
-                    Text(stringResource(R.string.donation_anonymous_label))
+                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
                 }
             }
+        } else if (payment != null) {
             item {
-                Button(
-                    onClick = {
-                        busy = true
-                        error = null
-                        scope.launch {
-                            when (
-                                val result = repository.createDonation(
-                                    null,
-                                    donorName.takeIf { it.isNotBlank() },
-                                    message.takeIf { it.isNotBlank() },
-                                    anonymous
-                                )
-                            ) {
-                                is ApiResult.Success -> {
-                                    donation = result.data.donation
-                                    payment = result.data.payment
-                                    saveHistoryId(context, result.data.donation.id)
-                                    loadSummary()
-                                }
-                                is ApiResult.Error -> error = result.message
-                            }
-                            busy = false
-                        }
-                    },
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        stringResource(
-                            if (busy) R.string.donation_creating else R.string.donation_create_action
-                        )
-                    )
-                }
-            }
-        }
-        if (donation != null) {
-            item {
-                Text(
-                    "${stringResource(R.string.donation_status_prefix)} ${donation!!.status}",
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            donation?.amountVnd?.let { amount -> item { Text(format.format(amount)) } }
-            if (payment != null) {
-                item {
                     when {
                         qrBitmap != null -> Image(
                             qrBitmap!!.asImageBitmap(),
                             contentDescription = stringResource(R.string.donation_qr_content_desc),
-                            modifier = Modifier.size(220.dp)
+                            modifier = Modifier
+                                .size(250.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White)
+                                .padding(8.dp)
                         )
                         qrLoading -> CircularProgressIndicator()
-                        qrLoadFailed -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        qrLoadFailed -> Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Text(
                                 stringResource(R.string.donation_qr_load_failed),
                                 color = MaterialTheme.colorScheme.error
@@ -252,44 +286,83 @@ fun DonationScreen(repository: FocusRepository, onBack: () -> Unit) {
                             }
                         }
                     }
-                }
-                item {
-                    Text(
-                        "${stringResource(R.string.donation_bank_label)}: ${payment!!.bank}\n" +
-                            "${stringResource(R.string.donation_account_label)}: ${payment!!.account}\n" +
-                            "${stringResource(R.string.donation_memo_label)}: ${payment!!.memo}\n" +
-                            stringResource(R.string.donation_memo_hint)
-                    )
-                }
-                payment?.accountHolder?.let { holder -> item { Text(holder) } }
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = {
-                            payment?.memo?.let {
-                                clipboard.setText(AnnotatedString(it))
-                                copiedFeedback = true
+
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                val bytes = qrBytes ?: withContext(Dispatchers.IO) {
+                                    val src = payment?.qrDownloadUrl ?: payment?.qrImageUrl ?: return@withContext null
+                                    repository.downloadDonationQrBytes(src)
+                                }
+                                if (bytes == null) {
+                                    saveFeedback = context.getString(R.string.donation_qr_save_failed)
+                                    return@launch
+                                }
+                                val filename = "deskflow-vietqr-${donation?.paymentCode ?: "support"}.png"
+                                val saved = withContext(Dispatchers.IO) {
+                                    DonationSessionStore.saveQrPngToGallery(context, bytes, filename)
+                                }
+                                saveFeedback = if (saved.isSuccess) {
+                                    context.getString(R.string.donation_qr_saved, filename)
+                                } else {
+                                    context.getString(R.string.donation_qr_save_failed)
+                                }
                             }
-                        }) {
-                            Text(stringResource(R.string.donation_copy_memo))
-                        }
-                        if (copiedFeedback) {
-                            Text(
-                                stringResource(R.string.donation_copied_memo),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
+                        },
+                        enabled = qrBitmap != null || qrBytes != null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.donation_download_qr))
+                    }
+
+                    saveFeedback?.let { msg ->
+                        Text(
+                            msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
-            } else if (donation!!.status == "pending") {
-                item {
-                    Text(
-                        stringResource(R.string.donation_unconfigured),
-                        color = MaterialTheme.colorScheme.error
-                    )
+            }
+            item {
+                Text(
+                    "${stringResource(R.string.donation_bank_label)}: ${payment!!.bank}\n" +
+                        "${stringResource(R.string.donation_account_label)}: ${payment!!.account}\n" +
+                        "${stringResource(R.string.donation_memo_label)}: ${payment!!.memo}\n" +
+                        stringResource(R.string.donation_memo_hint)
+                )
+            }
+            payment?.accountHolder?.let { holder -> item { Text(holder) } }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        payment?.memo?.let {
+                            clipboard.setText(AnnotatedString(it))
+                            copiedFeedback = true
+                        }
+                    }) {
+                        Text(stringResource(R.string.donation_copy_memo))
+                    }
+                    if (copiedFeedback) {
+                        Text(
+                            stringResource(R.string.donation_copied_memo),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
+        } else if (donation != null) {
+            item {
+                Text(
+                    stringResource(R.string.donation_unconfigured),
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
         }
+
         item { HorizontalDivider() }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -313,7 +386,7 @@ fun DonationScreen(repository: FocusRepository, onBack: () -> Unit) {
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(onClick = { loadSummary() }) {
+                        TextButton(onClick = { loadSummary(silent = false) }) {
                             Text(stringResource(R.string.donation_retry))
                         }
                     }
@@ -331,24 +404,17 @@ fun DonationScreen(repository: FocusRepository, onBack: () -> Unit) {
             }
         } else {
             items(history, key = { it.id }) { item ->
+                val shownAmount = when {
+                    item.totalConfirmedVnd > 0 -> formatVnd(item.totalConfirmedVnd)
+                    item.amountVnd != null -> formatVnd(item.amountVnd)
+                    else -> "—"
+                }
                 ListItem(
-                    headlineContent = { Text(item.amountVnd?.let { format.format(it) } ?: "—") },
+                    headlineContent = { Text("${item.paymentCode} • $shownAmount") },
                     supportingContent = { Text(item.status) }
                 )
             }
         }
         item { TextButton(onClick = onBack) { Text(stringResource(R.string.donation_back)) } }
     }
-}
-
-private fun historyIds(context: Context): List<String> =
-    context.getSharedPreferences(DONATION_HISTORY_PREFS, Context.MODE_PRIVATE)
-        .getStringSet(DONATION_HISTORY_KEY, emptySet())!!.toList()
-
-private fun saveHistoryId(context: Context, id: String) {
-    val ids = (historyIds(context) + id).distinct().takeLast(50).toSet()
-    context.getSharedPreferences(DONATION_HISTORY_PREFS, Context.MODE_PRIVATE)
-        .edit()
-        .putStringSet(DONATION_HISTORY_KEY, ids)
-        .apply()
 }

@@ -520,12 +520,48 @@ public class DeskFlowTests
         Assert.Contains("x:Name=\"OpenDonationButton\"", xaml);
         Assert.Contains("x:Name=\"SupportStatsText\"", xaml);
         Assert.Contains("x:Name=\"SupportRetryButton\"", xaml);
+        Assert.Contains("x:Name=\"DonationDownloadButton\"", xaml);
+        Assert.Contains("x:Name=\"DonationRefreshButton\"", xaml);
         Assert.Contains("x:Name=\"DonationQrErrorText\"", xaml);
         Assert.Contains("x:Name=\"GateSupportButton\"", xaml);
         Assert.Contains("ImageFailed=\"DonationQrImage_ImageFailed\"", xaml);
         Assert.Contains("Click=\"OpenDonation_Click\"", xaml);
+        Assert.DoesNotContain("DonationNameBox", xaml);
+        Assert.DoesNotContain("DonationMessageBox", xaml);
+        Assert.DoesNotContain("DonationAnonymousBox", xaml);
         Assert.DoesNotContain("102888932897", xaml);
         Assert.DoesNotContain("SEVQR", xaml);
+    }
+
+    [Fact]
+    public async Task GetDonationConfirmationsAsync_SendsSessionTokenAndDecodes()
+    {
+        string? capturedToken = null;
+        var handler = new StubHttpMessageHandler(req =>
+        {
+            Assert.Equal(HttpMethod.Get, req.Method);
+            Assert.Equal("/api/donations/confirmations", req.RequestUri?.AbsolutePath);
+            if (req.Headers.TryGetValues("X-Donation-Session-Token", out var vals))
+                capturedToken = string.Join(",", vals);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"success":true,"confirmations":[{"id":"cnf_win_1","donation_id":"don_win_1","payment_code":"DFD7K9M2X4P","amount_vnd":25000,"confirmed_at":1700000010,"seq":1}]}""",
+                    Encoding.UTF8,
+                    "application/json")
+            });
+        });
+
+        var client = new DeskFlowApiClient(
+            new WindowsAppSettings { ApiUrl = "https://mock.deskflow.local" },
+            new HttpClient(handler));
+
+        var (ok, resp, err) = await client.GetDonationConfirmationsAsync("tok_win_secret");
+        Assert.True(ok, err);
+        Assert.Equal("tok_win_secret", capturedToken);
+        Assert.NotNull(resp);
+        Assert.Single(resp!.Confirmations);
+        Assert.Equal(25000, resp.Confirmations[0].AmountVnd);
     }
 
     [Fact]

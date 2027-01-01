@@ -39,6 +39,9 @@ import com.deskflow.app.data.local.SecurePreferences
 import com.deskflow.app.data.repository.ApiResult
 import com.deskflow.app.domain.model.ChallengeInfo
 import com.deskflow.app.service.FocusNotificationService
+import com.deskflow.app.service.NotificationHelper
+import com.deskflow.app.ui.donation.DonationSessionStore
+import kotlinx.coroutines.delay
 import com.deskflow.app.ui.i18n.AppStrings
 import com.deskflow.app.ui.focus.ChallengeDialog
 import com.deskflow.app.ui.focus.FocusActiveNoticeDialog
@@ -219,13 +222,46 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        // Refresh status on lifecycle resume
+                        suspend fun checkDonationConfirmations() {
+                            val token = DonationSessionStore.getSessionToken(context) ?: return
+                            val afterId = DonationSessionStore.getLastConfirmationId(context)
+                            when (val res = repository.getDonationConfirmations(token, afterId)) {
+                                is ApiResult.Success -> {
+                                    for (conf in res.data.confirmations) {
+                                        if (DonationSessionStore.hasNotified(context, conf.id)) continue
+                                        DonationSessionStore.markNotified(context, conf.id)
+                                        val (title, body) = DonationSessionStore.formatConfirmationNotification(context, conf.amountVnd)
+                                        NotificationHelper.showAlert(
+                                            context = context,
+                                            title = title,
+                                            body = body,
+                                            notifId = 40600 + (conf.id.hashCode() and 0x0FFF),
+                                            urgent = true
+                                        )
+                                        Toast.makeText(context, "$title $body", Toast.LENGTH_LONG).show()
+                                        repository.emitDonationConfirmation(conf)
+                                    }
+                                }
+                                is ApiResult.Error -> Unit
+                            }
+                        }
+
+                        // App-wide donation confirmation monitor (works on every screen & across restarts)
+                        LaunchedEffect(repository, currentLanguage) {
+                            while (true) {
+                                checkDonationConfirmations()
+                                delay(5_000)
+                            }
+                        }
+
+                        // Refresh status & check pending donation confirmations on lifecycle resume
                         val lifecycleOwner = LocalLifecycleOwner.current
                         DisposableEffect(lifecycleOwner) {
                             val observer = LifecycleEventObserver { _, event ->
                                 if (event == Lifecycle.Event.ON_RESUME) {
                                     coroutineScope.launch {
                                         repository.refreshAll()
+                                        checkDonationConfirmations()
                                     }
                                 }
                             }

@@ -28,6 +28,13 @@
     <string name="donation_history_title">History on this device</string>
     <string name="donation_history_empty">No support requests on this device yet.</string>
     <string name="donation_thank_you">Received %1$s. Thank you for supporting DeskFlow!</string>
+    <string name="donation_download_qr">Download QR</string>
+    <string name="donation_refresh_qr">Refresh QR</string>
+    <string name="donation_qr_saved">Saved QR image: %1$s</string>
+    <string name="donation_qr_save_failed">Could not save QR PNG image.</string>
+    <string name="donation_offline_cache">Offline mode — showing cached VietQR.</string>
+    <string name="donation_notif_title">Thank you for supporting DeskFlow!</string>
+    <string name="donation_notif_body">DeskFlow has received your donation of %1$s VND.</string>
     <string name="donation_dismiss">Dismiss</string>
     <string name="donation_back">Back</string>
     <string name="app_name">Deskflow</string>

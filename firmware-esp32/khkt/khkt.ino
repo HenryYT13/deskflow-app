@@ -13,7 +13,7 @@
 #include <mbedtls/base64.h>
 #include <esp_ota_ops.h>
 
-#define DESKFLOW_FW_VERSION "4.0.5"
+#define DESKFLOW_FW_VERSION "4.0.6"
 
 // Centralized GPIO & expansion feature flags (SDCard & I2S Audio disabled by default)
 #include "hardware_config.h"
@@ -90,17 +90,21 @@ enum MenuState {
 };
 MenuState menuState = MENU_MAIN;
 int menuCurrentItem = 0;
-const int MENU_MAIN_ITEM_COUNT = 15;
+const int MENU_MAIN_ITEM_COUNT = 16;
 bool donateScreenEnabled = true;     // Show/hide Donate QR screen in View menu & cycling, persisted in NVS ("donate_en")
 bool donateConfigured = false;
 int donateQrSize = 0;
 String donateQrBits = "";
+String donateSessionId = "";
+String donatePaymentCode = "";
 String donateReference = "";
 String donateBank = "";
 int donateConfirmedCount = 0;
 uint64_t donateConfirmedAmount = 0;
 unsigned long donateThanksUntil = 0;
 uint64_t donateLastConfirmedAmount = 0;
+String donateLastConfId = "";
+String prevViewBeforeDonate = "";
 String lastDonateSig = "";
 int ledKelvin = 4500;
 String pairCodeValue = "";
@@ -1715,10 +1719,14 @@ void drawSettingsMenu() {
         drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
         drawUtf8Text(24, y + 28, tr("PLAY: Bật/tắt AP thủ công", "PLAY: Toggle manual AP"), 1, COL_MUTED, COL_CARD, 196);
       } else if (i == 14) {
+        snprintf(buf, sizeof(buf), "%s%s", pfx.c_str(), tr("ỦNG HỘ DESKFLOW", "SUPPORT DESKFLOW"));
+        drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
+        drawUtf8Text(24, y + 28, tr("PLAY: Mở mã VietQR ngay", "PLAY: Open VietQR now"), 1, COL_MUTED, COL_CARD, 196);
+      } else if (i == 15) {
         snprintf(buf, sizeof(buf), "%s%s: %s", pfx.c_str(), tr("MÀN HÌNH ỦNG HỘ", "DONATE SCREEN"),
                  donateScreenEnabled ? tr("BẬT", "ON") : tr("TẮT", "OFF"));
         drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
-        drawUtf8Text(24, y + 28, tr("PLAY: Bật/tắt trang VietQR tùy chọn", "PLAY: Toggle optional VietQR screen"), 1, COL_MUTED, COL_CARD, 196);
+        drawUtf8Text(24, y + 28, tr("PLAY: Hiện/ẩn trong menu màn hình", "PLAY: Show/hide in screen menu"), 1, COL_MUTED, COL_CARD, 196);
       } else if (i == 12) {
         snprintf(buf, sizeof(buf), "%s%s", pfx.c_str(), tr("THOÁT CÀI ĐẶT", "EXIT SETTINGS"));
         drawUtf8Text(20, y + 10, String(buf), 1, titleCol, COL_CARD, 200);
@@ -3189,16 +3197,44 @@ static String formatVndDots(uint64_t amount) {
   return out;
 }
 
+static String getDonationStationId() {
+  String mac = WiFi.macAddress();
+  String out = "";
+  for (unsigned int i = 0; i < mac.length(); i++) {
+    char c = mac.charAt(i);
+    if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) out += c;
+    else if (c >= 'A' && c <= 'F') out += (char)(c - 'A' + 'a');
+  }
+  return out.length() > 0 ? out : String("esp32");
+}
+
+void requestStationDonationSession(bool refresh) {
+  if (!mqtt.connected()) return;
+  String sid = getDonationStationId();
+  String topic = "deskflow/station/" + sid + "/donation/request";
+  DynamicJsonDocument req(256);
+  req["action"] = refresh ? "refresh_session" : "ensure_session";
+  req["station_id"] = sid;
+  req["refresh"] = refresh;
+  if (donateLastConfId.length() > 0) req["last_confirmation_id"] = donateLastConfId;
+  String out;
+  serializeJson(req, out);
+  mqtt.publish(topic.c_str(), out.c_str());
+}
+
 void loadDonateCache() {
   donateScreenEnabled = prefs.getBool("donate_en", true);
   donateConfigured = prefs.getBool("don_cfg", false);
+  donateSessionId = prefs.getString("don_id", "");
+  donatePaymentCode = prefs.getString("don_code", "");
   donateQrSize = prefs.getInt("don_sz", 0);
   donateQrBits = prefs.getString("don_bits", "");
   donateReference = prefs.getString("don_ref", "");
   donateBank = prefs.getString("don_bank", "");
   donateConfirmedCount = prefs.getInt("don_cnt", 0);
   donateConfirmedAmount = prefs.getULong64("don_amt", 0);
-  if (donateQrSize < 21 || donateQrSize > 65 || donateQrBits.length() == 0) {
+  donateLastConfId = prefs.getString("don_lcid", "");
+  if (donateQrSize < 21 || donateQrSize > 65 || donateQrBits.length() == 0 || donatePaymentCode.length() == 0) {
     donateConfigured = false;
     donateQrSize = 0;
     donateQrBits = "";
@@ -3207,6 +3243,8 @@ void loadDonateCache() {
 
 void saveDonateCache() {
   prefs.putBool("don_cfg", donateConfigured);
+  prefs.putString("don_id", donateSessionId);
+  prefs.putString("don_code", donatePaymentCode);
   prefs.putInt("don_sz", donateQrSize);
   prefs.putString("don_bits", donateQrBits);
   prefs.putString("don_ref", donateReference);
@@ -3221,11 +3259,12 @@ void drawDonateThanksOverlay() {
     donateThanksUntil = 0;
     return;
   }
-  tft->fillRoundRect(10, 26, 220, 48, 8, 0x0320);
-  tft->drawRoundRect(10, 26, 220, 48, 8, COL_GREEN);
-  printCenteredText(tr("CẢM ƠN ĐÃ ỦNG HỘ!", "THANK YOU FOR SUPPORTING!"), 34, 1, COL_GREEN, 0x0320);
-  String amtLine = "+" + formatVndDots(donateLastConfirmedAmount) + (stationEnglish ? " VND" : " đ");
-  printCenteredText(amtLine, 52, 1, COL_WHITE, 0x0320);
+  tft->fillRoundRect(10, 26, 220, 52, 8, 0x0320);
+  tft->drawRoundRect(10, 26, 220, 52, 8, COL_GREEN);
+  printCenteredText(tr("CẢM ƠN ĐÃ ỦNG HỘ!", "THANK YOU FOR SUPPORTING!"), 35, 1, COL_GREEN, 0x0320);
+  String amtLine = String(tr("Đã nhận: ", "Received: ")) + formatVndDots(donateLastConfirmedAmount) +
+                   (stationEnglish ? " VND" : " đ");
+  printCenteredText(amtLine, 55, 1, COL_WHITE, 0x0320);
 }
 
 void drawDonateView(bool viewChanged) {
@@ -3434,14 +3473,17 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     screenNeedUpdate = true;
     addLog("FOCUS", "Sync: phase=" + focusPhase + " rem=" + String(focusRemainingSeconds) + "s");
   }
-  else if (topicStr == "deskflow/donation/config") {
+  else if (topicStr == ("deskflow/station/" + getDonationStationId() + "/donation/session")) {
     bool cfg = doc["configured"] | false;
     int sz = doc["qr_size"] | 0;
     String bits = doc["qr_bits"] | "";
+    String code = doc["payment_code"] | "";
     donateConfirmedCount = doc["completed_count"] | donateConfirmedCount;
     donateConfirmedAmount = (uint64_t)(doc["completed_amount_vnd"] | (unsigned long long)donateConfirmedAmount);
-    if (cfg && sz >= 21 && sz <= 65 && bits.length() > 0) {
+    if (cfg && sz >= 21 && sz <= 65 && bits.length() > 0 && code.length() > 0) {
       donateConfigured = true;
+      donateSessionId = doc["donation_id"] | "";
+      donatePaymentCode = code;
       donateQrSize = sz;
       donateQrBits = bits;
       donateBank = doc["bank"] | "";
@@ -3456,7 +3498,7 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     saveDonateCache();
     lastDonateSig = "";
     if (srvStats.activeView == "donate") screenNeedUpdate = true;
-    addLog("DONATE", String("Config synced: cfg=") + (donateConfigured ? "1" : "0") + " qr=" + String(donateQrSize));
+    addLog("DONATE", String("Station session synced: code=") + donatePaymentCode + " qr=" + String(donateQrSize));
   }
   else if (topicStr == "deskflow/donation/stats") {
     donateConfirmedCount = doc["completed_count"] | donateConfirmedCount;
@@ -3466,9 +3508,14 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     lastDonateSig = "";
     if (srvStats.activeView == "donate") screenNeedUpdate = true;
   }
-  else if (topicStr == "deskflow/donation/confirmed") {
+  else if (topicStr == ("deskflow/station/" + getDonationStationId() + "/donation/confirmed")) {
+    String confId = doc["confirmation_id"] | "";
     uint64_t amt = (uint64_t)(doc["amount_vnd"] | 0ULL);
-    if (amt > 0) {
+    if (amt > 0 && (confId.length() == 0 || confId != donateLastConfId)) {
+      if (confId.length() > 0) {
+        donateLastConfId = confId;
+        prefs.putString("don_lcid", donateLastConfId);
+      }
       donateLastConfirmedAmount = amt;
       donateConfirmedCount = doc["completed_count"] | (donateConfirmedCount + 1);
       donateConfirmedAmount = (uint64_t)(doc["completed_amount_vnd"] | (unsigned long long)(donateConfirmedAmount + amt));
@@ -3478,7 +3525,7 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       lastDonateSig = "";
       screenNeedUpdate = true;
       if (buzzerEnabled) triggerBuzz(55);
-      addLog("DONATE", "Backend confirmed donation: +" + formatVndDots(amt) + " VND");
+      addLog("DONATE", "Private station confirmation: +" + formatVndDots(amt) + " VND");
     }
   }
   else if (topicStr == "deskflow/schedule" || topicStr == "deskflow/display") {
@@ -4212,10 +4259,15 @@ void reconnectMqtt() {
       mqtt.subscribe("deskflow/timer");
       mqtt.subscribe("deskflow/hardware");
       mqtt.subscribe("deskflow/spotify/ack");
-      mqtt.subscribe("deskflow/donation/config");
       mqtt.subscribe("deskflow/donation/stats");
-      mqtt.subscribe("deskflow/donation/confirmed");
-      mqtt.publish("deskflow/donation/request", "{\"action\":\"sync\"}");
+      {
+        String sid = getDonationStationId();
+        String sessTopic = "deskflow/station/" + sid + "/donation/session";
+        String confTopic = "deskflow/station/" + sid + "/donation/confirmed";
+        mqtt.subscribe(sessTopic.c_str());
+        mqtt.subscribe(confTopic.c_str());
+        requestStationDonationSession(false);
+      }
       if (pendingLocalLangSync) {
         sendClockStyleAck("applied", "");
         publishStationLanguageUpdate();
@@ -5165,6 +5217,18 @@ void handleMenuPlay() {
       screenNeedUpdate = true;
       lastMenuSignature = "";
     } else if (menuCurrentItem == 14) {
+      if (srvStats.activeView != "donate") prevViewBeforeDonate = srvStats.activeView;
+      inSettingsMenu = false;
+      menuState = MENU_MAIN;
+      srvStats.activeView = "donate";
+      lastRenderedView = "";
+      lastDonateSig = "";
+      screenNeedUpdate = true;
+      triggerBuzz(45);
+      if (!donateConfigured) requestStationDonationSession(false);
+      if (mqtt.connected()) publishDeviceStatus();
+      addLog("DONATE", "Opened Donate QR directly from Settings");
+    } else if (menuCurrentItem == 15) {
       donateScreenEnabled = !donateScreenEnabled;
       prefs.putBool("donate_en", donateScreenEnabled);
       if (!donateScreenEnabled && srvStats.activeView == "donate") {
@@ -5602,6 +5666,12 @@ void handleHardwareButtons() {
           formulaIdx++;
           screenNeedUpdate = true;
           triggerBuzz(20);
+        } else if (srvStats.activeView == "donate") {
+          if (mqtt.connected()) {
+            requestStationDonationSession(true);
+            triggerBuzz(30);
+            addLog("DONATE", "Requested refreshed unique VietQR session");
+          }
         } else {
           triggerBuzz(30);
           sendButtonAction("press_next");
@@ -5985,11 +6055,16 @@ void loop() {
     pairFetchFailed = true;
   }
 
-  // Clear expired donation thank-you banner cleanly
+  // Clear expired donation thank-you banner and restore previous view after 8s
   if (donateThanksUntil != 0 && (long)(donateThanksUntil - millis()) <= 0) {
     donateThanksUntil = 0;
     lastDonateSig = "";
     lastRenderedView = "";
+    if (srvStats.activeView == "donate" && prevViewBeforeDonate.length() > 0 && prevViewBeforeDonate != "donate") {
+      srvStats.activeView = prevViewBeforeDonate;
+      prevViewBeforeDonate = "";
+      if (mqtt.connected()) publishDeviceStatus();
+    }
     screenNeedUpdate = true;
   }
 

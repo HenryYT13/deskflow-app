@@ -87,6 +87,7 @@ public final class DeskFlowApiClient: ObservableObject {
     @Published public private(set) var activeChallengeId: String?
     @Published public private(set) var activeChallengeQuestion: String?
     @Published public var statusBannerMessage: String?
+    @Published public var latestDonationConfirmation: DonationConfirmationDto?
     @Published public var errorBannerMessage: String?
     @Published public private(set) var healthStatusText: String = "Not tested yet"
 
@@ -187,7 +188,7 @@ public final class DeskFlowApiClient: ObservableObject {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         req.setValue("no-cache", forHTTPHeaderField: "Pragma")
-        req.setValue("DeskFlow-macOS-SwiftUI/4.0.5", forHTTPHeaderField: "User-Agent")
+        req.setValue("DeskFlow-macOS-SwiftUI/4.0.6", forHTTPHeaderField: "User-Agent")
         let hasAuth = authenticated && !(deviceToken ?? "").isEmpty
         if hasAuth, let token = deviceToken {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -271,7 +272,7 @@ public final class DeskFlowApiClient: ObservableObject {
                     "code": clean,
                     "device_name": deviceName,
                     "platform": "macos",
-                    "client_version": "4.0.5"
+                    "client_version": "4.0.6"
                 ],
                 authenticated: false
             )
@@ -323,16 +324,43 @@ public final class DeskFlowApiClient: ObservableObject {
 
     // MARK: - Donations (backend-only payment authority)
 
-    public func createDonation(amountVnd: Int?, donorName: String?, message: String?, anonymous: Bool) async -> DonationResponseDto? {
+    public func resolveApiUrl(_ pathOrUrl: String) -> URL? {
+        if pathOrUrl.hasPrefix("http://") || pathOrUrl.hasPrefix("https://") {
+            return URL(string: pathOrUrl)
+        }
+        let cleanBase = apiUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        let cleanPath = pathOrUrl.hasPrefix("/") ? pathOrUrl : "/\(pathOrUrl)"
+        return URL(string: cleanBase + cleanPath)
+    }
+
+    public func createDonation(
+        amountVnd: Int? = nil,
+        donorName: String? = nil,
+        message: String? = nil,
+        anonymous: Bool = false,
+        clientId: String? = nil,
+        reuseActive: Bool = true,
+        refresh: Bool = false,
+        sessionToken: String? = nil
+    ) async -> DonationResponseDto? {
         do {
-            var body: [String: Any] = ["anonymous": anonymous]
+            var body: [String: Any] = [
+                "anonymous": anonymous,
+                "platform": "macos",
+                "reuse_active": reuseActive,
+                "refresh": refresh,
+            ]
             if let amountVnd { body["amount_vnd"] = amountVnd }
             if let donorName, !donorName.isEmpty { body["donor_name"] = donorName }
             if let message, !message.isEmpty { body["message"] = message }
+            if let clientId, !clientId.isEmpty { body["client_id"] = clientId }
+            if let sessionToken, !sessionToken.isEmpty { body["session_token"] = sessionToken }
             let req = try buildRequest(path: "/api/donations", method: "POST", body: body, authenticated: false)
             let (data, response) = try await session.data(for: req)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 201 else { return nil }
-            return try JSONDecoder().decode(DonationResponseDto.self, from: data)
+            guard let http = response as? HTTPURLResponse, (200...201).contains(http.statusCode) else { return nil }
+            let decoded = try JSONDecoder().decode(DonationResponseDto.self, from: data)
+            MacDonationSessionStore.saveSession(decoded)
+            return decoded
         } catch { return nil }
     }
 
@@ -343,6 +371,60 @@ public final class DeskFlowApiClient: ObservableObject {
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
             return try JSONDecoder().decode(DonationResponseDto.self, from: data)
         } catch { return nil }
+    }
+
+    public func getDonationConfirmations(sessionToken: String, afterConfirmationId: String? = nil) async -> DonationConfirmationsResponseDto? {
+        do {
+            var path = "/api/donations/confirmations"
+            if let after = afterConfirmationId, !after.isEmpty {
+                let encoded = after.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? after
+                path += "?after_confirmation_id=\(encoded)"
+            }
+            var req = try buildRequest(path: path, authenticated: false)
+            req.setValue(sessionToken, forHTTPHeaderField: "X-Donation-Session-Token")
+            let (data, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            return try JSONDecoder().decode(DonationConfirmationsResponseDto.self, from: data)
+        } catch { return nil }
+    }
+
+    public func downloadDonationQrBytes(pathOrUrl: String) async -> Data? {
+        guard let url = resolveApiUrl(pathOrUrl) else { return nil }
+        do {
+            var req = URLRequest(url: url)
+            req.httpMethod = "GET"
+            req.timeoutInterval = 15
+            let (data, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode), !data.isEmpty else {
+                return nil
+            }
+            return data
+        } catch { return nil }
+    }
+
+    public func checkDonationConfirmations() async {
+        guard let token = MacDonationSessionStore.sessionToken, !token.isEmpty else { return }
+        guard let res = await getDonationConfirmations(
+            sessionToken: token,
+            afterConfirmationId: MacDonationSessionStore.lastConfirmationId
+        ) else { return }
+        let isVi = appLanguage != "en"
+        for conf in res.confirmations {
+            if MacDonationSessionStore.hasNotified(conf.id) { continue }
+            MacDonationSessionStore.markNotified(conf.id)
+            let formatted = MacDonationSessionStore.formatVndGrouped(conf.amountVnd)
+            let title = isVi ? "Cảm ơn bạn đã ủng hộ DeskFlow!" : "Thank you for supporting DeskFlow!"
+            let body = isVi
+                ? "DeskFlow đã nhận được khoản ủng hộ \(formatted) ₫."
+                : "DeskFlow has received your donation of \(formatted) VND."
+            latestDonationConfirmation = conf
+            statusBannerMessage = "\(title) \(body)"
+            await MacDonationSessionStore.postNativeNotification(
+                confirmationId: conf.id,
+                title: title,
+                body: body
+            )
+        }
     }
 
     public func getDonationStatistics() async -> DonationStatisticsDto? {

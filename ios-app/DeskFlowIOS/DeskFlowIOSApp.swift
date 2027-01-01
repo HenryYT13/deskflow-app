@@ -42,6 +42,24 @@ final class DeskFlowIOSAppModel: ObservableObject {
     @Published var message: String?
     @Published var isWorking = false
     @Published private(set) var displayedRemainingSeconds = 0
+    @Published var languageCode: String = {
+        if let saved = UserDefaults.standard.string(forKey: "deskflow_ios_lang"), !saved.isEmpty {
+            return saved
+        }
+        let pref = Locale.preferredLanguages.first?.lowercased() ?? "vi"
+        return pref.hasPrefix("en") ? "en" : "vi"
+    }()
+    @Published var latestDonationConfirmation: DonationConfirmation?
+
+    var isVi: Bool { languageCode != "en" }
+
+    func tr(_ vi: String, _ en: String) -> String { isVi ? vi : en }
+
+    func setLanguage(_ code: String) {
+        let normalized = code == "en" ? "en" : "vi"
+        languageCode = normalized
+        UserDefaults.standard.set(normalized, forKey: "deskflow_ios_lang")
+    }
 
     private var monitoringTask: Task<Void, Never>?
 
@@ -129,6 +147,9 @@ final class DeskFlowIOSAppModel: ObservableObject {
                 if self.client.isPaired && ticks % 30 == 0 {
                     await self.refreshState()
                 }
+                if ticks % 5 == 0 {
+                    await self.checkDonationConfirmations()
+                }
             }
         }
     }
@@ -139,7 +160,35 @@ final class DeskFlowIOSAppModel: ObservableObject {
     }
 
     func handleForeground() {
-        Task { await refreshState() }
+        Task {
+            await refreshState()
+            await checkDonationConfirmations()
+        }
+    }
+
+    func checkDonationConfirmations() async {
+        guard let token = IOSDonationSessionStore.sessionToken, !token.isEmpty else { return }
+        guard let res = try? await client.getDonationConfirmations(
+            sessionToken: token,
+            afterConfirmationId: IOSDonationSessionStore.lastConfirmationId
+        ) else { return }
+        for conf in res.confirmations {
+            if IOSDonationSessionStore.hasNotified(conf.id) { continue }
+            IOSDonationSessionStore.markNotified(conf.id)
+            let formatted = IOSDonationSessionStore.formatVndGrouped(conf.amountVnd)
+            let title = tr("Cảm ơn bạn đã ủng hộ DeskFlow!", "Thank you for supporting DeskFlow!")
+            let body = tr(
+                "DeskFlow đã nhận được khoản ủng hộ \(formatted) ₫.",
+                "DeskFlow has received your donation of \(formatted) VND."
+            )
+            latestDonationConfirmation = conf
+            message = "\(title) \(body)"
+            await DeskFlowNotificationManager.shared.postDonationConfirmed(
+                confirmationId: conf.id,
+                title: title,
+                body: body
+            )
+        }
     }
 
     func startFocus() async {
@@ -818,7 +867,18 @@ private struct SettingsTab: View {
                     }
                 }
 
-                Section("Support DeskFlow") {
+                Section(model.tr("Ngôn ngữ / Language", "Language")) {
+                    Picker(model.tr("Ngôn ngữ", "Language"), selection: Binding(
+                        get: { model.languageCode },
+                        set: { model.setLanguage($0) }
+                    )) {
+                        Text("Tiếng Việt").tag("vi")
+                        Text("English").tag("en")
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section(model.tr("Ủng hộ DeskFlow", "Support DeskFlow")) {
                     NavigationLink {
                         DonationSupportView()
                     } label: {
@@ -828,15 +888,18 @@ private struct SettingsTab: View {
                                 .font(.title3)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
-                                    Text("Donate / Support DeskFlow")
+                                    Text(model.tr("Ủng hộ DeskFlow", "Support DeskFlow"))
                                         .font(.subheadline.weight(.semibold))
-                                    Text("Optional")
+                                    Text(model.tr("Tùy chọn", "Optional"))
                                         .font(.caption2.weight(.medium))
                                         .foregroundStyle(.pink)
                                 }
-                                Text("Completely optional — all DeskFlow features remain free and unlocked. QR & bank details come from DeskFlow Backend.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                Text(model.tr(
+                                    "Hoàn toàn tự nguyện — mở ngay mã VietQR để quét hoặc lưu PNG vào ứng dụng ngân hàng với số tiền tùy ý.",
+                                    "Completely optional — immediately displays a VietQR you can scan or save as PNG with any amount."
+                                ))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -845,7 +908,7 @@ private struct SettingsTab: View {
                     if isLoadingSupport {
                         HStack(spacing: 8) {
                             ProgressView()
-                            Text("Loading support status from server…")
+                            Text(model.tr("Đang tải trạng thái ủng hộ từ máy chủ…", "Loading support status from server…"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -855,14 +918,14 @@ private struct SettingsTab: View {
                                 .font(.caption)
                                 .foregroundStyle(.orange)
                             Spacer()
-                            Button("Retry") {
+                            Button(model.tr("Thử lại", "Retry")) {
                                 Task { await loadSupportSummary() }
                             }
                             .font(.caption.weight(.semibold))
                         }
                     } else if let supportStats {
                         LabeledContent(
-                            "Confirmed Community Support",
+                            model.tr("Cộng đồng đã xác nhận", "Confirmed Community Support"),
                             value: "\(formatVnd(supportStats.completedAmountVnd)) (\(supportStats.completedCount))"
                         )
                         .font(.caption)
@@ -918,68 +981,213 @@ private struct SettingsTab: View {
     }
 }
 
+private enum IOSDonationSessionStore {
+    private static let clientIdKey = "deskflow_ios_donation_client_id_v1"
+    private static let sessionTokenKey = "deskflow_ios_donation_session_token_v1"
+    private static let cachedSessionKey = "deskflow_ios_donation_cached_session_v2"
+    private static let historyKey = "deskflow_ios_donation_ids_v1"
+    private static let notifiedIdsKey = "deskflow_ios_donation_notified_ids_v1"
+    private static let lastConfirmationKey = "deskflow_ios_donation_last_conf_v1"
+
+    static var sessionToken: String? {
+        UserDefaults.standard.string(forKey: sessionTokenKey)
+    }
+
+    static var lastConfirmationId: String? {
+        UserDefaults.standard.string(forKey: lastConfirmationKey)
+    }
+
+    static func getOrCreateClientId() -> String {
+        if let existing = UserDefaults.standard.string(forKey: clientIdKey), !existing.isEmpty {
+            return existing
+        }
+        let created = "ios_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(20)
+        UserDefaults.standard.set(String(created), forKey: clientIdKey)
+        return String(created)
+    }
+
+    static func saveSession(_ response: DonationResponse) {
+        if let token = response.sessionToken, !token.isEmpty {
+            UserDefaults.standard.set(token, forKey: sessionTokenKey)
+        }
+        if let encoded = try? JSONEncoder().encode(response) {
+            UserDefaults.standard.set(encoded, forKey: cachedSessionKey)
+        }
+        let updated = [response.donation.id] + loadHistoryIds().filter { $0 != response.donation.id }
+        UserDefaults.standard.set(Array(updated.prefix(50)), forKey: historyKey)
+    }
+
+    static func loadCachedSession() -> DonationResponse? {
+        guard let data = UserDefaults.standard.data(forKey: cachedSessionKey) else { return nil }
+        return try? JSONDecoder().decode(DonationResponse.self, from: data)
+    }
+
+    static func loadHistoryIds() -> [String] {
+        UserDefaults.standard.stringArray(forKey: historyKey) ?? []
+    }
+
+    private static var qrCacheFileURL: URL? {
+        guard let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("donation_qr_cache.png")
+    }
+
+    static func saveQrPngData(_ data: Data) {
+        guard let url = qrCacheFileURL else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    static func loadCachedQrPngData() -> Data? {
+        guard let url = qrCacheFileURL else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    static func exportTempPngURL(data: Data, paymentCode: String) -> URL? {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("deskflow-vietqr-\(paymentCode).png")
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    static func hasNotified(_ confirmationId: String) -> Bool {
+        let ids = UserDefaults.standard.stringArray(forKey: notifiedIdsKey) ?? []
+        return ids.contains(confirmationId)
+    }
+
+    static func markNotified(_ confirmationId: String) {
+        let prev = (UserDefaults.standard.stringArray(forKey: notifiedIdsKey) ?? []).filter { $0 != confirmationId }
+        UserDefaults.standard.set(Array(([confirmationId] + prev).prefix(100)), forKey: notifiedIdsKey)
+        UserDefaults.standard.set(confirmationId, forKey: lastConfirmationKey)
+    }
+
+    static func formatVndGrouped(_ value: Int) -> String {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.locale = Locale(identifier: "vi_VN")
+        f.maximumFractionDigits = 0
+        return f.string(from: NSNumber(value: max(0, value))) ?? "\(value)"
+    }
+}
+
 private struct DonationSupportView: View {
     @EnvironmentObject private var model: DeskFlowIOSAppModel
-    @State private var donorName = ""
-    @State private var message = ""
-    @State private var anonymous = false
-    @State private var donation: DonationResponse?
+    @State private var donation: DonationResponse? = IOSDonationSessionStore.loadCachedSession()
+    @State private var qrPngData: Data? = IOSDonationSessionStore.loadCachedQrPngData()
+    @State private var shareFileURL: URL?
+    @State private var offlineCached = false
     @State private var history: [DonationRecord] = []
     @State private var stats: DonationStatistics?
     @State private var isLoadingSummary = true
     @State private var summaryError: String?
-    @State private var qrReloadToken = 0
+    @State private var qrLoadFailed = false
     @State private var confirmedAmount: Int?
-    @State private var copiedLabel: String?
+    @State private var feedbackLabel: String?
     @State private var errorMessage = ""
     @State private var isBusy = false
 
-    private let historyKey = "deskflow_ios_donation_ids_v1"
-
-    private var currencyFormatter: NumberFormatter {
-        let f = NumberFormatter()
-        f.numberStyle = .currency
-        f.currencyCode = "VND"
-        f.locale = Locale(identifier: "vi_VN")
-        f.maximumFractionDigits = 0
-        return f
-    }
-
     private func formatVnd(_ value: Int) -> String {
-        currencyFormatter.string(from: NSNumber(value: value)) ?? "\(value) VND"
-    }
-
-    private func loadStoredIds() -> [String] {
-        UserDefaults.standard.stringArray(forKey: historyKey) ?? []
-    }
-
-    private func saveStoredId(_ id: String) {
-        let updated = [id] + loadStoredIds().filter { $0 != id }
-        UserDefaults.standard.set(Array(updated.prefix(50)), forKey: historyKey)
+        "\(IOSDonationSessionStore.formatVndGrouped(value)) ₫"
     }
 
     private func copyToClipboard(_ value: String, label: String) {
         #if canImport(UIKit)
         UIPasteboard.general.string = value
         #endif
-        copiedLabel = label
+        feedbackLabel = label
     }
 
-    private func loadSummary() async {
-        isLoadingSummary = true
-        summaryError = nil
+    private func loadSummary(silent: Bool = false) async {
+        if !silent {
+            isLoadingSummary = true
+            summaryError = nil
+        }
         do {
             stats = try await model.client.getDonationStatistics()
+            summaryError = nil
         } catch {
-            summaryError = error.localizedDescription
+            if !silent { summaryError = error.localizedDescription }
         }
-        let ids = loadStoredIds()
+        let ids = IOSDonationSessionStore.loadHistoryIds()
         if ids.isEmpty {
             history = []
         } else if let loaded = try? await model.client.getDonationHistory(ids: ids) {
             history = loaded
         }
-        isLoadingSummary = false
+        if !silent { isLoadingSummary = false }
+    }
+
+    private func fetchQrBytes(for response: DonationResponse) async {
+        guard let payment = response.payment else { return }
+        qrLoadFailed = false
+        do {
+            let data = try await model.client.downloadDonationQR(pathOrURL: payment.qrImageUrl)
+            qrPngData = data
+            IOSDonationSessionStore.saveQrPngData(data)
+            shareFileURL = IOSDonationSessionStore.exportTempPngURL(
+                data: data,
+                paymentCode: response.donation.paymentCode
+            )
+            qrLoadFailed = false
+        } catch {
+            if qrPngData == nil {
+                qrLoadFailed = true
+            }
+        }
+    }
+
+    private func ensureSession(refresh: Bool = false) async {
+        guard !isBusy else { return }
+        isBusy = true
+        errorMessage = ""
+        do {
+            let res = try await model.client.createDonation(
+                clientId: IOSDonationSessionStore.getOrCreateClientId(),
+                platform: "ios",
+                reuseActive: !refresh,
+                refresh: refresh,
+                sessionToken: IOSDonationSessionStore.sessionToken
+            )
+            IOSDonationSessionStore.saveSession(res)
+            donation = res
+            offlineCached = false
+            await fetchQrBytes(for: res)
+            await loadSummary(silent: true)
+        } catch {
+            if let cached = IOSDonationSessionStore.loadCachedSession(), !refresh {
+                donation = cached
+                if let cachedPng = IOSDonationSessionStore.loadCachedQrPngData() {
+                    qrPngData = cachedPng
+                    shareFileURL = IOSDonationSessionStore.exportTempPngURL(
+                        data: cachedPng,
+                        paymentCode: cached.donation.paymentCode
+                    )
+                }
+                offlineCached = true
+            } else {
+                errorMessage = error.localizedDescription
+            }
+        }
+        isBusy = false
+    }
+
+    private func saveQrToPhotos() {
+        #if canImport(UIKit)
+        guard let data = qrPngData, let image = UIImage(data: data) else {
+            feedbackLabel = model.tr("Không thể lưu ảnh mã QR PNG.", "Could not save QR PNG image.")
+            return
+        }
+        UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+        feedbackLabel = model.tr(
+            "Đã lưu mã VietQR PNG vào thư viện Ảnh!",
+            "Saved VietQR PNG to your Photos library!"
+        )
+        #endif
     }
 
     var body: some View {
@@ -990,143 +1198,159 @@ private struct DonationSupportView: View {
                         .foregroundStyle(.pink)
                         .font(.title2)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Support DeskFlow")
+                        Text(model.tr("Ủng hộ DeskFlow", "Support DeskFlow"))
                             .font(.headline)
-                        Text("Donations are completely optional and never gate any feature. Payment instructions and QR codes are issued and verified by DeskFlow Backend.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        Text(model.tr(
+                            "Quét hoặc lưu mã VietQR vào ứng dụng ngân hàng và tự nhập số tiền tùy ý. Hoàn toàn tự nguyện.",
+                            "Scan or save this VietQR in your banking app and enter any desired amount. Completely optional."
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     }
                 }
                 .padding(.vertical, 4)
+
+                if offlineCached {
+                    Label(
+                        model.tr("Chế độ ngoại tuyến — đang hiển thị VietQR đã lưu.", "Offline mode — showing cached VietQR."),
+                        systemImage: "wifi.slash"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                }
             }
 
             if let confirmedAmount {
                 Section {
-                    Label(
-                        "Received \(formatVnd(confirmedAmount)). Thank you for supporting DeskFlow!",
-                        systemImage: "checkmark.circle.fill"
-                    )
-                    .foregroundStyle(.green)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label(
+                            model.tr("Cảm ơn bạn đã ủng hộ DeskFlow!", "Thank you for supporting DeskFlow!"),
+                            systemImage: "checkmark.circle.fill"
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.green)
+                        Text(model.tr(
+                            "DeskFlow đã nhận được khoản ủng hộ \(IOSDonationSessionStore.formatVndGrouped(confirmedAmount)) ₫.",
+                            "DeskFlow has received your donation of \(IOSDonationSessionStore.formatVndGrouped(confirmedAmount)) VND."
+                        ))
+                        .font(.caption)
+                    }
                 }
             }
 
-            if let donation {
-                Section("Active Support Request") {
+            Section {
+                if isBusy && donation?.payment == nil {
                     HStack {
-                        Text("Status")
                         Spacer()
-                        Text(donation.donation.status.capitalized)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(donation.donation.status == "completed" ? .green : .orange)
+                        ProgressView()
+                        Spacer()
                     }
-                    if let amount = donation.donation.amountVnd, amount > 0 {
-                        HStack {
-                            Text("Amount")
-                            Spacer()
-                            Text(formatVnd(amount))
-                        }
-                    }
-                    if let payment = donation.payment {
-                        if let qrUrl = URL(string: payment.qrImageUrl) {
-                            HStack {
-                                Spacer()
-                                AsyncImage(url: qrUrl) { phase in
-                                    switch phase {
-                                    case .success(let image):
-                                        image
-                                            .resizable()
-                                            .interpolation(.none)
-                                            .scaledToFit()
-                                            .frame(width: 220, height: 220)
-                                            .background(Color.white)
-                                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                                    case .failure:
-                                        VStack(spacing: 8) {
-                                            Text("QR unavailable — use bank details below.")
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                                .multilineTextAlignment(.center)
-                                            Button("Retry QR") {
-                                                qrReloadToken += 1
-                                            }
-                                            .font(.caption.weight(.semibold))
-                                        }
-                                    default:
-                                        ProgressView()
-                                            .frame(width: 220, height: 220)
+                    .padding(.vertical, 24)
+                } else if let payment = donation?.payment {
+                    VStack(spacing: 12) {
+                        #if canImport(UIKit)
+                        if let data = qrPngData, let uiImg = UIImage(data: data) {
+                            Image(uiImage: uiImg)
+                                .resizable()
+                                .interpolation(.none)
+                                .scaledToFit()
+                                .frame(width: 230, height: 230)
+                                .padding(8)
+                                .background(Color.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 14))
+                        } else if qrLoadFailed {
+                            VStack(spacing: 8) {
+                                Text(model.tr("Không thể tải ảnh QR từ máy chủ.", "QR unavailable — use bank details below."))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                Button(model.tr("Thử tải lại QR", "Retry QR")) {
+                                    if let d = donation {
+                                        Task { await fetchQrBytes(for: d) }
                                     }
                                 }
-                                .id("\(payment.qrImageUrl)-\(qrReloadToken)")
-                                Spacer()
+                                .font(.caption.weight(.semibold))
                             }
-                            .padding(.vertical, 6)
+                        } else {
+                            ProgressView()
+                                .frame(width: 230, height: 230)
                         }
-                        LabeledContent("Bank", value: payment.bank)
-                        Button {
-                            copyToClipboard(payment.account, label: "Account copied")
-                        } label: {
-                            LabeledContent("Account", value: payment.account)
-                        }
-                        if let holder = payment.accountHolder, !holder.isEmpty {
-                            LabeledContent("Account Holder", value: holder)
-                        }
-                        Button {
-                            copyToClipboard(payment.memo, label: "Transfer memo copied")
-                        } label: {
-                            LabeledContent("Transfer Memo", value: payment.memo)
-                        }
-                        Text("Transfer any amount you choose and keep the transfer memo unchanged so the server can verify it automatically.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else if donation.donation.status == "pending" {
-                        Text("Payment details are not configured on the backend right now. Please try again later.")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    }
-                }
-            }
+                        #endif
 
-            if donation?.donation.status != "pending" || donation?.payment == nil {
-                Section("Create Optional Request") {
-                    TextField("Donor name (optional)", text: $donorName)
-                        .disabled(anonymous)
-                    TextField("Message (optional)", text: $message)
-                    Toggle("Donate anonymously", isOn: $anonymous)
-                    Button {
-                        Task {
-                            isBusy = true
-                            errorMessage = ""
-                            confirmedAmount = nil
-                            do {
-                                let created = try await model.client.createDonation(
-                                    amountVnd: nil,
-                                    donorName: donorName,
-                                    message: message,
-                                    anonymous: anonymous
+                        // Download QR directly below QR image
+                        Button {
+                            saveQrToPhotos()
+                        } label: {
+                            Label(
+                                model.tr("Tải mã QR", "Download QR"),
+                                systemImage: "arrow.down.to.line"
+                            )
+                            .frame(maxWidth: .infinity)
+                            .fontWeight(.semibold)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(qrPngData == nil)
+
+                        if let shareFileURL {
+                            ShareLink(item: shareFileURL) {
+                                Label(
+                                    model.tr("Chia sẻ / Lưu tệp PNG", "Share / Save PNG File"),
+                                    systemImage: "square.and.arrow.up"
                                 )
-                                donation = created
-                                saveStoredId(created.donation.id)
-                                await loadSummary()
-                            } catch {
-                                errorMessage = error.localizedDescription
+                                .frame(maxWidth: .infinity)
                             }
-                            isBusy = false
+                            .buttonStyle(.bordered)
                         }
-                    } label: {
-                        HStack {
-                            Spacer()
-                            Text(isBusy ? "Creating..." : "Create Support Request")
-                                .fontWeight(.semibold)
-                            Spacer()
+
+                        Button {
+                            Task { await ensureSession(refresh: true) }
+                        } label: {
+                            Label(
+                                model.tr("Làm mới mã QR", "Refresh QR"),
+                                systemImage: "arrow.clockwise"
+                            )
+                            .font(.caption.weight(.medium))
                         }
+                        .disabled(isBusy)
                     }
-                    .disabled(isBusy)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+
+                    LabeledContent(model.tr("Ngân hàng", "Bank"), value: payment.bank)
+                    Button {
+                        copyToClipboard(payment.account, label: model.tr("Đã sao chép số tài khoản", "Account copied"))
+                    } label: {
+                        LabeledContent(model.tr("Tài khoản", "Account"), value: payment.account)
+                    }
+                    if let holder = payment.accountHolder, !holder.isEmpty {
+                        LabeledContent(model.tr("Chủ tài khoản", "Account Holder"), value: holder)
+                    }
+                    Button {
+                        copyToClipboard(payment.memo, label: model.tr("Đã sao chép nội dung chuyển khoản", "Transfer memo copied"))
+                    } label: {
+                        LabeledContent(model.tr("Nội dung", "Transfer Memo"), value: payment.memo)
+                    }
+                    Text(model.tr(
+                        "Nhập số tiền bạn muốn ủng hộ trong ứng dụng ngân hàng và giữ nguyên nội dung để DeskFlow tự động xác nhận.",
+                        "Enter any amount in your banking app and keep the transfer memo unchanged so DeskFlow confirms automatically."
+                    ))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                } else if donation != nil {
+                    Text(model.tr(
+                        "Máy chủ chưa cấu hình thông tin thanh toán. Vui lòng thử lại sau.",
+                        "Payment details are not configured on the backend right now. Please try again later."
+                    ))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
                 }
+            } header: {
+                Text(model.tr("Mã VietQR ủng hộ", "Support VietQR"))
             }
 
-            if let copiedLabel {
+            if let feedbackLabel {
                 Section {
-                    Text(copiedLabel)
+                    Text(feedbackLabel)
                         .font(.caption)
                         .foregroundStyle(.green)
                 }
@@ -1140,11 +1364,11 @@ private struct DonationSupportView: View {
                 }
             }
 
-            Section("Verified Community Support") {
+            Section(model.tr("Cộng đồng đã xác nhận", "Verified Community Support")) {
                 if isLoadingSummary {
                     HStack(spacing: 8) {
                         ProgressView()
-                        Text("Loading verified totals…")
+                        Text(model.tr("Đang tải tổng ủng hộ…", "Loading verified totals…"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -1154,26 +1378,29 @@ private struct DonationSupportView: View {
                             .font(.caption)
                             .foregroundStyle(.orange)
                         Spacer()
-                        Button("Retry") {
+                        Button(model.tr("Thử lại", "Retry")) {
                             Task { await loadSummary() }
                         }
                         .font(.caption.weight(.semibold))
                     }
                 } else if let stats {
-                    LabeledContent("Confirmed Total", value: formatVnd(stats.completedAmountVnd))
-                    LabeledContent("Confirmed Donations", value: "\(stats.completedCount)")
+                    LabeledContent(model.tr("Tổng đã xác nhận", "Confirmed Total"), value: formatVnd(stats.completedAmountVnd))
+                    LabeledContent(model.tr("Số giao dịch", "Confirmed Donations"), value: "\(stats.completedCount)")
                 } else {
-                    Text("Verified totals are currently unavailable.")
+                    Text(model.tr("Tạm thời chưa tải được thống kê.", "Verified totals are currently unavailable."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
 
             if !history.isEmpty {
-                Section("History on This iPhone") {
+                Section(model.tr("Lịch sử trên iPhone này", "History on This iPhone")) {
                     ForEach(history) { item in
                         HStack {
-                            Text(item.amountVnd.map { formatVnd($0) } ?? item.paymentCode)
+                            let shown = (item.totalConfirmedVnd ?? 0) > 0
+                                ? formatVnd(item.totalConfirmedVnd!)
+                                : (item.amountVnd.map { formatVnd($0) } ?? item.paymentCode)
+                            Text("\(item.paymentCode) · \(shown)")
                                 .font(.subheadline)
                             Spacer()
                             Text(item.status.capitalized)
@@ -1184,35 +1411,20 @@ private struct DonationSupportView: View {
                 }
             }
         }
-        .navigationTitle("Support DeskFlow")
-        .task {
-            await loadSummary()
+        .navigationTitle(model.tr("Ủng hộ DeskFlow", "Support DeskFlow"))
+        .onChange(of: model.latestDonationConfirmation) { newConf in
+            if let conf = newConf {
+                confirmedAmount = conf.amountVnd
+                Task { await loadSummary(silent: true) }
+            }
         }
-        .task(id: donation?.donation.id) {
-            guard let session = donation?.donation, session.status == "pending" else { return }
-            repeat {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                guard !Task.isCancelled else { return }
-                do {
-                    let updated = try await model.client.getDonation(id: session.id)
-                    if updated.donation.id == session.id {
-                        errorMessage = ""
-                        donation = updated
-                        if updated.donation.status == "completed",
-                           let amt = updated.donation.amountVnd, amt > 0 {
-                            confirmedAmount = amt
-                        }
-                        if updated.donation.status != "pending" {
-                            await loadSummary()
-                            return
-                        }
-                    }
-                } catch {
-                    errorMessage = "Connection lost. Retrying..."
-                }
-            } while Date().timeIntervalSince1970 < Double(session.expiresAt)
-            if donation?.donation.status == "pending" {
-                errorMessage = "Confirmation timed out."
+        .task {
+            await ensureSession(refresh: false)
+            await loadSummary(silent: false)
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard !Task.isCancelled else { break }
+                await loadSummary(silent: true)
             }
         }
     }

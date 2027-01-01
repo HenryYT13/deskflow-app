@@ -126,7 +126,7 @@ public sealed class DeskFlowApiClient
         string fullUrl = $"{baseUrl}{path}";
         var req = new HttpRequestMessage(method, fullUrl);
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        req.Headers.UserAgent.ParseAdd("DeskFlow-Windows-WinUI3/4.0.5");
+        req.Headers.UserAgent.ParseAdd("DeskFlow-Windows-WinUI3/4.0.6");
 
         bool hasAuth = authenticated && !string.IsNullOrWhiteSpace(Settings.DeviceToken);
         if (hasAuth)
@@ -165,17 +165,147 @@ public sealed class DeskFlowApiClient
 
     // Donation calls are backend-only. This client neither contacts providers nor
     // derives payment state from UI actions or QR display.
-    public async Task<(bool Ok, DonationResponseDto? Data, string Message)> CreateDonationAsync(string? donorName, string? message, bool anonymous)
+    public string ResolveApiUrl(string pathOrUrl)
+    {
+        if (string.IsNullOrWhiteSpace(pathOrUrl)) return string.Empty;
+        if (pathOrUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            pathOrUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            return pathOrUrl;
+        var baseUrl = (Settings.ApiUrl ?? "https://df.api.thetechdude.io.vn").TrimEnd('/');
+        var cleanPath = pathOrUrl.StartsWith('/') ? pathOrUrl : "/" + pathOrUrl;
+        return baseUrl + cleanPath;
+    }
+
+    public Task<(bool Ok, DonationResponseDto? Data, string Message)> CreateDonationAsync(string? donorName, string? message, bool anonymous)
+        => CreateOrReuseDonationAsync(clientId: null, reuseActive: false, refresh: true, sessionToken: null, donorName: donorName, message: message, anonymous: anonymous);
+
+    public async Task<(bool Ok, DonationResponseDto? Data, string Message)> CreateOrReuseDonationAsync(
+        string? clientId,
+        bool reuseActive = true,
+        bool refresh = false,
+        string? sessionToken = null,
+        string? donorName = null,
+        string? message = null,
+        bool anonymous = false)
     {
         try
         {
-            using var req = CreateRequest(HttpMethod.Post, "/api/donations", new { donor_name = donorName, message, anonymous }, authenticated: false);
+            var payload = new Dictionary<string, object?>
+            {
+                ["platform"] = "windows",
+                ["reuse_active"] = reuseActive,
+                ["refresh"] = refresh,
+                ["anonymous"] = anonymous,
+            };
+            if (!string.IsNullOrWhiteSpace(clientId)) payload["client_id"] = clientId;
+            if (!string.IsNullOrWhiteSpace(sessionToken)) payload["session_token"] = sessionToken;
+            if (!string.IsNullOrWhiteSpace(donorName)) payload["donor_name"] = donorName;
+            if (!string.IsNullOrWhiteSpace(message)) payload["message"] = message;
+            using var req = CreateRequest(HttpMethod.Post, "/api/donations", payload, authenticated: false);
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);
             var body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode) return (false, null, ExtractErrorInfo(body, (int)resp.StatusCode).ErrorMessage);
             return (true, JsonSerializer.Deserialize<DonationResponseDto>(body, JsonOpts), string.Empty);
         }
         catch (Exception ex) { return (false, null, ex.Message); }
+    }
+
+    public async Task<(bool Ok, DonationConfirmationsResponseDto? Data, string Message)> GetDonationConfirmationsAsync(
+        string sessionToken,
+        string? afterConfirmationId = null)
+    {
+        try
+        {
+            var path = "/api/donations/confirmations";
+            if (!string.IsNullOrWhiteSpace(afterConfirmationId))
+                path += $"?after_confirmation_id={Uri.EscapeDataString(afterConfirmationId)}";
+            using var req = CreateRequest(HttpMethod.Get, path, authenticated: false);
+            req.Headers.TryAddWithoutValidation("X-Donation-Session-Token", sessionToken);
+            using var resp = await _http.SendAsync(req).ConfigureAwait(false);
+            var body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return (false, null, ExtractErrorInfo(body, (int)resp.StatusCode).ErrorMessage);
+            return (true, JsonSerializer.Deserialize<DonationConfirmationsResponseDto>(body, JsonOpts), string.Empty);
+        }
+        catch (Exception ex) { return (false, null, ex.Message); }
+    }
+
+    public async Task<byte[]?> DownloadDonationQrBytesAsync(string pathOrUrl)
+    {
+        try
+        {
+            var url = ResolveApiUrl(pathOrUrl);
+            if (string.IsNullOrWhiteSpace(url)) return null;
+            using var resp = await _http.GetAsync(url).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return null;
+            var bytes = await resp.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+            return bytes.Length > 0 ? bytes : null;
+        }
+        catch { return null; }
+    }
+
+    private static string DonationCacheDir
+        => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskFlow");
+
+    private static string DonationCacheJsonPath
+        => System.IO.Path.Combine(DonationCacheDir, "donation_session.json");
+
+    private static string DonationQrCachePath
+        => System.IO.Path.Combine(DonationCacheDir, "donation_qr_cache.png");
+
+    public static DonationLocalCacheDto LoadDonationCache()
+    {
+        try
+        {
+            if (System.IO.File.Exists(DonationCacheJsonPath))
+            {
+                var raw = System.IO.File.ReadAllText(DonationCacheJsonPath);
+                var parsed = JsonSerializer.Deserialize<DonationLocalCacheDto>(raw, JsonOpts);
+                if (parsed != null)
+                {
+                    if (string.IsNullOrWhiteSpace(parsed.ClientId))
+                        parsed.ClientId = "win_" + Guid.NewGuid().ToString("N")[..20];
+                    return parsed;
+                }
+            }
+        }
+        catch {}
+        var created = new DonationLocalCacheDto { ClientId = "win_" + Guid.NewGuid().ToString("N")[..20] };
+        SaveDonationCache(created);
+        return created;
+    }
+
+    public static void SaveDonationCache(DonationLocalCacheDto cache)
+    {
+        try
+        {
+            System.IO.Directory.CreateDirectory(DonationCacheDir);
+            System.IO.File.WriteAllText(DonationCacheJsonPath, JsonSerializer.Serialize(cache, JsonOpts));
+        }
+        catch {}
+    }
+
+    public static void SaveCachedDonationQrPng(byte[] bytes)
+    {
+        try
+        {
+            System.IO.Directory.CreateDirectory(DonationCacheDir);
+            System.IO.File.WriteAllBytes(DonationQrCachePath, bytes);
+        }
+        catch {}
+    }
+
+    public static byte[]? LoadCachedDonationQrPng()
+    {
+        try
+        {
+            if (System.IO.File.Exists(DonationQrCachePath))
+            {
+                var bytes = System.IO.File.ReadAllBytes(DonationQrCachePath);
+                return bytes.Length > 0 ? bytes : null;
+            }
+        }
+        catch {}
+        return null;
     }
 
     public async Task<(bool Ok, DonationResponseDto? Data, string Message)> GetDonationAsync(string donationId)
@@ -234,7 +364,7 @@ public sealed class DeskFlowApiClient
                     code = clean,
                     device_name = Settings.DeviceName,
                     platform = "windows",
-                    client_version = "4.0.5"
+                    client_version = "4.0.6"
                 },
                 authenticated: false);
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);

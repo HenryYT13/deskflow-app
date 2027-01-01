@@ -43,7 +43,7 @@ final class DeskFlowIOSCoreTests: XCTestCase {
             XCTAssertEqual(object["pairing_code"], "ABCD1234")
             XCTAssertEqual(object["device_name"], "Test iPhone")
             XCTAssertEqual(object["platform"], "ios")
-            XCTAssertEqual(object["client_version"], "4.0.5")
+            XCTAssertEqual(object["client_version"], "4.0.6")
             XCTAssertEqual(object["code"], "ABCD1234")
             return (200, Data(#"{"success":true,"device_token":"token-123","device_id":"device-123","device_name":"Test iPhone","scopes":["focus","control"],"expires_at":"2030-01-01T00:00:00Z","paired_at":"2026-12-31T00:00:00Z"}"#.utf8))
         }
@@ -233,6 +233,26 @@ final class DeskFlowIOSCoreTests: XCTestCase {
                   "statistics": { "completed_count": 3, "completed_amount_vnd": 150000 }
                 }
                 """.utf8))
+            case ("GET", "/api/donations/confirmations"):
+                XCTAssertEqual(request.value(forHTTPHeaderField: "X-Donation-Session-Token"), "tok_ios_secret")
+                return (200, Data("""
+                {
+                  "success": true,
+                  "confirmations": [
+                    {
+                      "id": "cnf_ios_1",
+                      "donation_id": "don_ios_1",
+                      "payment_code": "DFD7K9M2X4P",
+                      "amount_vnd": 20000,
+                      "confirmed_at": 1700000010,
+                      "seq": 1
+                    }
+                  ],
+                  "statistics": { "completed_count": 3, "completed_amount_vnd": 150000 }
+                }
+                """.utf8))
+            case ("GET", "/api/donations/don_ios_1/payment-qr"):
+                return (200, Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
             default:
                 XCTFail("Unexpected donation route: \(request.httpMethod ?? "") \(path)")
                 return (404, Data())
@@ -264,6 +284,13 @@ final class DeskFlowIOSCoreTests: XCTestCase {
         let stats = try await client.getDonationStatistics()
         XCTAssertEqual(stats.completedCount, 3)
         XCTAssertEqual(stats.completedAmountVnd, 150000)
+
+        let confs = try await client.getDonationConfirmations(sessionToken: "tok_ios_secret")
+        XCTAssertEqual(confs.confirmations.count, 1)
+        XCTAssertEqual(confs.confirmations[0].amountVnd, 20000)
+
+        let qrBytes = try await client.downloadDonationQR(pathOrURL: "/api/donations/don_ios_1/payment-qr")
+        XCTAssertEqual(Array(qrBytes.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
     }
 
     @MainActor
@@ -345,18 +372,28 @@ final class DeskFlowIOSCoreTests: XCTestCase {
             .deletingLastPathComponent()
             .appendingPathComponent("DeskFlowIOS/DeskFlowIOSApp.swift")
         let source = try String(contentsOf: appFile, encoding: .utf8)
-        XCTAssertTrue(source.contains("Section(\"Support DeskFlow\")"))
+        XCTAssertTrue(source.contains("Ủng hộ DeskFlow"))
+        XCTAssertTrue(source.contains("Support DeskFlow"))
         XCTAssertTrue(source.contains("settings_donate_section"))
         XCTAssertTrue(source.contains("DonationSupportView()"))
         XCTAssertTrue(source.contains("Completely optional"))
+        XCTAssertTrue(source.contains("Hoàn toàn tự nguyện"))
+        XCTAssertTrue(source.contains("Tải mã QR"))
+        XCTAssertTrue(source.contains("Download QR"))
+        XCTAssertTrue(source.contains("UIImageWriteToSavedPhotosAlbum"))
+        XCTAssertTrue(source.contains("ShareLink"))
+        XCTAssertTrue(source.contains("donation_qr_cache.png"))
+        XCTAssertTrue(source.contains("checkDonationConfirmations"))
+        XCTAssertTrue(source.contains("postDonationConfirmed"))
         XCTAssertTrue(source.contains("CFBundleShortVersionString"))
         XCTAssertFalse(source.contains("Section(\"DeskFlow iOS v4.0.2\")"))
+        XCTAssertFalse(source.contains("Create Support Request"))
+        XCTAssertFalse(source.contains("Donor name (optional)"))
         XCTAssertTrue(source.contains("isLoadingSupport"))
         XCTAssertTrue(source.contains("supportError"))
         XCTAssertTrue(source.contains("isLoadingSummary"))
         XCTAssertTrue(source.contains("summaryError"))
         XCTAssertTrue(source.contains("Retry QR"))
-        XCTAssertTrue(source.contains("Confirmation timed out."))
         XCTAssertFalse(source.contains("102888932897"))
         XCTAssertFalse(source.contains("SEVQR"))
     }

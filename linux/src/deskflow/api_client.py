@@ -90,7 +90,7 @@ class DeskFlowApiClient:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "User-Agent": "DeskFlow-Linux-GTK4/4.0.5",
+            "User-Agent": "DeskFlow-Linux-GTK4/4.0.6",
         }
         token = self.config_store.config.device_token
         if authenticated and token:
@@ -320,7 +320,7 @@ class DeskFlowApiClient:
                 "code": clean_code,
                 "device_name": name,
                 "platform": "linux",
-                "client_version": "4.0.5",
+                "client_version": "4.0.6",
             },
             authenticated=False,
         )
@@ -382,27 +382,106 @@ class DeskFlowApiClient:
 
     # Donation endpoints are intentionally thin backend calls. This client never
     # contacts SePay, VietQR, or a bank and never determines payment success.
+    def resolve_url(self, path_or_url: str) -> str:
+        raw = str(path_or_url or "").strip()
+        if not raw:
+            return ""
+        if raw.startswith("http://") or raw.startswith("https://"):
+            return raw
+        base = self.config_store.config.api_url.rstrip("/")
+        path = raw if raw.startswith("/") else f"/{raw}"
+        return f"{base}{path}"
+
     def create_donation(
         self,
         amount_vnd: Optional[int] = None,
         donor_name: Optional[str] = None,
         message: Optional[str] = None,
         anonymous: bool = False,
+        client_id: Optional[str] = None,
+        reuse_active: bool = True,
+        refresh: bool = False,
+        session_token: Optional[str] = None,
     ) -> ApiResult:
+        payload: Dict[str, Any] = {
+            "amount_vnd": amount_vnd,
+            "donor_name": donor_name,
+            "message": message,
+            "anonymous": anonymous,
+            "platform": "linux",
+            "reuse_active": reuse_active,
+            "refresh": refresh,
+        }
+        if client_id:
+            payload["client_id"] = client_id
+        if session_token:
+            payload["session_token"] = session_token
         return self.request(
             "POST",
             "/api/donations",
-            {
-                "amount_vnd": amount_vnd,
-                "donor_name": donor_name,
-                "message": message,
-                "anonymous": anonymous,
-            },
+            payload,
             authenticated=False,
         )
 
     def get_donation(self, donation_id: str) -> ApiResult:
         return self.request("GET", f"/api/donations/{urllib.parse.quote(donation_id, safe='')}", authenticated=False)
+
+    def get_donation_confirmations(
+        self,
+        session_token: str,
+        after_confirmation_id: str = "",
+    ) -> ApiResult:
+        path = "/api/donations/confirmations"
+        if after_confirmation_id:
+            path += f"?after_confirmation_id={urllib.parse.quote(after_confirmation_id, safe='')}"
+        url = self.resolve_url(path)
+        headers = {
+            "Accept": "application/json",
+            "X-Donation-Session-Token": session_token,
+        }
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        t0 = time.monotonic()
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                data = json.loads(raw) if raw.strip() else {}
+                return ApiResult(
+                    ok=True,
+                    status_code=getattr(resp, "status", 200),
+                    data=data,
+                    latency_ms=(time.monotonic() - t0) * 1000.0,
+                )
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+            code, msg, retry = self._parse_error_payload(exc.code, raw)
+            return ApiResult(
+                ok=False,
+                status_code=exc.code,
+                error_code=code,
+                error_message=msg,
+                retry_after=retry,
+                latency_ms=(time.monotonic() - t0) * 1000.0,
+            )
+        except Exception as exc:
+            return ApiResult(
+                ok=False,
+                status_code=0,
+                error_code="network_error",
+                error_message=str(exc),
+                latency_ms=(time.monotonic() - t0) * 1000.0,
+            )
+
+    def download_donation_qr_bytes(self, path_or_url: str) -> Optional[bytes]:
+        url = self.resolve_url(path_or_url)
+        if not url:
+            return None
+        try:
+            req = urllib.request.Request(url, headers={"Accept": "image/png"}, method="GET")
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = resp.read()
+                return data if data else None
+        except Exception:
+            return None
 
     def get_donation_history(self, donation_ids: List[str]) -> ApiResult:
         return self.request("POST", "/api/donations/history", {"donation_ids": donation_ids[:50]}, authenticated=False)

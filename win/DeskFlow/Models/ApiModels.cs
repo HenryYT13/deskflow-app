@@ -778,6 +778,10 @@ public sealed class DonationDto
     [JsonPropertyName("created_at")] public long CreatedAt { get; set; }
     [JsonPropertyName("expires_at")] public long ExpiresAt { get; set; }
     [JsonPropertyName("completed_at")] public long? CompletedAt { get; set; }
+    [JsonPropertyName("confirmation_count")] public int ConfirmationCount { get; set; }
+    [JsonPropertyName("total_confirmed_vnd")] public long TotalConfirmedVnd { get; set; }
+    [JsonPropertyName("last_confirmed_amount_vnd")] public long? LastConfirmedAmountVnd { get; set; }
+    [JsonPropertyName("last_confirmation_id")] public string? LastConfirmationId { get; set; }
 }
 
 public sealed class DonationPaymentDto
@@ -788,6 +792,7 @@ public sealed class DonationPaymentDto
     [JsonPropertyName("amount_vnd")] public long? AmountVnd { get; set; }
     [JsonPropertyName("memo")] public string Memo { get; set; } = string.Empty;
     [JsonPropertyName("qr_image_url")] public string QrImageUrl { get; set; } = string.Empty;
+    [JsonPropertyName("qr_download_url")] public string? QrDownloadUrl { get; set; }
 }
 
 public sealed class DonationResponseDto
@@ -795,6 +800,34 @@ public sealed class DonationResponseDto
     [JsonPropertyName("success")] public bool Success { get; set; }
     [JsonPropertyName("donation")] public DonationDto? Donation { get; set; }
     [JsonPropertyName("payment")] public DonationPaymentDto? Payment { get; set; }
+    [JsonPropertyName("session_token")] public string? SessionToken { get; set; }
+}
+
+public sealed class DonationConfirmationDto
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = string.Empty;
+    [JsonPropertyName("donation_id")] public string DonationId { get; set; } = string.Empty;
+    [JsonPropertyName("payment_code")] public string PaymentCode { get; set; } = string.Empty;
+    [JsonPropertyName("amount_vnd")] public long AmountVnd { get; set; }
+    [JsonPropertyName("confirmed_at")] public long ConfirmedAt { get; set; }
+    [JsonPropertyName("seq")] public int Seq { get; set; }
+    [JsonPropertyName("gateway_transaction_id")] public string? GatewayTransactionId { get; set; }
+}
+
+public sealed class DonationConfirmationsResponseDto
+{
+    [JsonPropertyName("success")] public bool Success { get; set; }
+    [JsonPropertyName("confirmations")] public List<DonationConfirmationDto> Confirmations { get; set; } = new();
+    [JsonPropertyName("statistics")] public DonationStatisticsDto? Statistics { get; set; }
+}
+
+public sealed class DonationLocalCacheDto
+{
+    public string ClientId { get; set; } = string.Empty;
+    public string SessionToken { get; set; } = string.Empty;
+    public DonationResponseDto? LastResponse { get; set; }
+    public List<string> NotifiedConfirmationIds { get; set; } = new();
+    public string LastConfirmationId { get; set; } = string.Empty;
 }
 
 public sealed class DonationStatisticsDto

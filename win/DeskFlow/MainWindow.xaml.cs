@@ -20,9 +20,16 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherQueueTimer _themeTimer;
     private readonly List<PairedDeviceItemDto> _devicesCache = new();
     private DispatcherQueueTimer? _pairPollTimer;
+    private DispatcherQueueTimer? _donationPollTimer;
+    private DispatcherQueueTimer? _donationStatsTimer;
     private string? _activePairSessionId;
     private string? _activeDonationId;
+    private string? _donationPaymentCode;
     private string? _donationMemo;
+    private byte[]? _donationQrBytes;
+    private bool _donationBusy;
+    private bool _windowsNotificationsRegistered;
+    private DonationLocalCacheDto _donationCache = new();
     private bool _isLoaded;
 
     // ---- Focus Mode hard lock ----
@@ -117,6 +124,34 @@ public sealed partial class MainWindow : Window
         _focusPollTimer.Interval = TimeSpan.FromSeconds(10);
         _focusPollTimer.Tick += async (_, _) => await PollFocusStatusAsync();
         _focusPollTimer.Start();
+
+        _donationCache = DeskFlowApiClient.LoadDonationCache();
+        _donationQrBytes = DeskFlowApiClient.LoadCachedDonationQrPng();
+        try
+        {
+            Microsoft.Windows.AppNotifications.AppNotificationManager.Default.Register();
+            _windowsNotificationsRegistered = true;
+        }
+        catch
+        {
+            _windowsNotificationsRegistered = false;
+        }
+
+        // App-wide donation confirmation monitor (works on any tab & minimized)
+        _donationPollTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _donationPollTimer.Interval = TimeSpan.FromSeconds(5);
+        _donationPollTimer.Tick += async (_, _) => await CheckDonationConfirmationsAsync();
+        _donationPollTimer.Start();
+
+        // 15s community donation statistics sync while Settings or Donation panel is visible
+        _donationStatsTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _donationStatsTimer.Interval = TimeSpan.FromSeconds(15);
+        _donationStatsTimer.Tick += async (_, _) =>
+        {
+            if (SettingsPanel.Visibility == Visibility.Visible || DonationPanel.Visibility == Visibility.Visible)
+                await LoadSupportStatisticsAsync(silent: true);
+        };
+        _donationStatsTimer.Start();
 
         // 1-second periodic telemetry and stats refresh
         var telTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
@@ -386,6 +421,12 @@ public sealed partial class MainWindow : Window
         if (tag == "timetable") _ = LoadTimetableAsync();
         if (tag == "calendar") _ = LoadCalendarAsync();
         if (tag == "spotify") _ = RefreshSpotifyAsync();
+        if (tag == "settings") _ = LoadSupportStatisticsAsync(silent: false);
+        if (tag == "donation")
+        {
+            _ = EnsureDonationSessionAsync(refresh: false);
+            _ = LoadSupportStatisticsAsync(silent: false);
+        }
         if (tag == "alarms") RefreshAlarms();
         if (tag == "tools") { RenderNotesList(); RenderCountdownsList(); }
         if (tag == "focus") BringFocusCardIntoView();
@@ -410,7 +451,8 @@ public sealed partial class MainWindow : Window
     {
         MainNavView.SelectedItem = NavDonationItem;
         ShowPanel("donation");
-        _ = LoadSupportStatisticsAsync();
+        _ = EnsureDonationSessionAsync(refresh: false);
+        _ = LoadSupportStatisticsAsync(silent: false);
     }
 
     private void GateSupportButton_Click(object sender, RoutedEventArgs e)
@@ -420,7 +462,8 @@ public sealed partial class MainWindow : Window
         if (DonationBackToGateButton != null) DonationBackToGateButton.Visibility = Visibility.Visible;
         MainNavView.SelectedItem = NavDonationItem;
         ShowPanel("donation");
-        _ = LoadSupportStatisticsAsync();
+        _ = EnsureDonationSessionAsync(refresh: false);
+        _ = LoadSupportStatisticsAsync(silent: false);
     }
 
     private void DonationBackToGate_Click(object sender, RoutedEventArgs e)
@@ -431,28 +474,34 @@ public sealed partial class MainWindow : Window
 
     private void SupportRetry_Click(object sender, RoutedEventArgs e)
     {
-        _ = LoadSupportStatisticsAsync();
+        _ = LoadSupportStatisticsAsync(silent: false);
     }
 
-    private async Task LoadSupportStatisticsAsync()
+    private async Task LoadSupportStatisticsAsync(bool silent = false)
     {
         bool isVi = Strings.CurrentLanguage == "vi";
-        string loadingText = isVi ? "Đang tải trạng thái ủng hộ từ máy chủ…" : "Loading support status from backend…";
-        if (SupportStatsText != null) SupportStatsText.Text = loadingText;
-        if (DonationSummaryText != null) DonationSummaryText.Text = loadingText;
-        if (SupportRetryButton != null) SupportRetryButton.Visibility = Visibility.Collapsed;
-        if (DonationSummaryRetryButton != null) DonationSummaryRetryButton.Visibility = Visibility.Collapsed;
+        if (!silent)
+        {
+            string loadingText = isVi ? "Đang tải trạng thái ủng hộ từ máy chủ…" : "Loading support status from backend…";
+            if (SupportStatsText != null) SupportStatsText.Text = loadingText;
+            if (DonationSummaryText != null) DonationSummaryText.Text = loadingText;
+            if (SupportRetryButton != null) SupportRetryButton.Visibility = Visibility.Collapsed;
+            if (DonationSummaryRetryButton != null) DonationSummaryRetryButton.Visibility = Visibility.Collapsed;
+        }
 
         var result = await _client.GetDonationStatisticsAsync();
         if (result.Ok && result.Data != null)
         {
+            string formatted = result.Data.CompletedAmountVnd.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("vi-VN"));
             string summary = isVi
-                ? $"Tổng ủng hộ đã xác nhận: {result.Data.CompletedAmountVnd:N0} ₫ ({result.Data.CompletedCount} lượt)"
-                : $"Confirmed community support: {result.Data.CompletedAmountVnd:N0} VND ({result.Data.CompletedCount} confirmed)";
+                ? $"Tổng ủng hộ đã xác nhận: {formatted} ₫ ({result.Data.CompletedCount} lượt)"
+                : $"Confirmed community support: {formatted} VND ({result.Data.CompletedCount} confirmed)";
             if (SupportStatsText != null) SupportStatsText.Text = summary;
             if (DonationSummaryText != null) DonationSummaryText.Text = summary;
+            if (SupportRetryButton != null) SupportRetryButton.Visibility = Visibility.Collapsed;
+            if (DonationSummaryRetryButton != null) DonationSummaryRetryButton.Visibility = Visibility.Collapsed;
         }
-        else
+        else if (!silent)
         {
             string err = string.IsNullOrWhiteSpace(result.Message)
                 ? (isVi ? "Không thể tải trạng thái ủng hộ từ máy chủ." : "Unable to load support status from server.")
@@ -470,8 +519,8 @@ public sealed partial class MainWindow : Window
         if (DonationQrErrorText != null)
         {
             DonationQrErrorText.Text = isVi
-                ? "Không thể tải ảnh QR từ máy chủ — vui lòng dùng thông tin chuyển khoản bên trên."
-                : "Could not load QR image from server — please use the bank transfer details above.";
+                ? "Không thể tải ảnh QR từ máy chủ — vui lòng dùng thông tin chuyển khoản bên dưới."
+                : "Could not load QR image from server — please use the bank transfer details below.";
             DonationQrErrorText.Visibility = Visibility.Visible;
         }
     }
@@ -486,93 +535,216 @@ public sealed partial class MainWindow : Window
         ShowBanner(isVi ? "Đã sao chép nội dung chuyển khoản" : "Copied transfer memo");
     }
 
-    private async void DonationCreate_Click(object sender, RoutedEventArgs e)
+    private void DonationRefresh_Click(object sender, RoutedEventArgs e)
+    {
+        _ = EnsureDonationSessionAsync(refresh: true);
+    }
+
+    private async void DonationDownloadQr_Click(object sender, RoutedEventArgs e)
     {
         bool isVi = Strings.CurrentLanguage == "vi";
-        DonationCreateButton.IsEnabled = false;
-        DonationNotice.IsOpen = false;
+        if (_donationQrBytes == null || _donationQrBytes.Length == 0)
+        {
+            ShowBanner(isVi ? "Chưa có ảnh mã QR PNG để lưu." : "QR PNG image is not ready yet.", isError: true);
+            return;
+        }
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileSavePicker
+            {
+                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.PicturesLibrary,
+                SuggestedFileName = $"deskflow-vietqr-{_donationPaymentCode ?? "support"}",
+            };
+            picker.FileTypeChoices.Add("PNG Image", new List<string> { ".png" });
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+            var file = await picker.PickSaveFileAsync();
+            if (file != null)
+            {
+                await Windows.Storage.FileIO.WriteBytesAsync(file, _donationQrBytes);
+                ShowBanner(isVi ? $"Đã lưu mã QR: {file.Name}" : $"Saved QR PNG: {file.Name}");
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowBanner(isVi ? $"Không thể lưu ảnh QR: {ex.Message}" : $"Could not save QR PNG: {ex.Message}", isError: true);
+        }
+    }
+
+    private async Task EnsureDonationSessionAsync(bool refresh)
+    {
+        if (_donationBusy) return;
+        _donationBusy = true;
+        bool isVi = Strings.CurrentLanguage == "vi";
+        if (DonationRefreshButton != null) DonationRefreshButton.IsEnabled = false;
         if (DonationQrErrorText != null) DonationQrErrorText.Visibility = Visibility.Collapsed;
-        DonationStatusText.Text = isVi ? "Đang tạo yêu cầu ủng hộ qua DeskFlow Backend…" : "Creating support request via DeskFlow Backend…";
-        var result = await _client.CreateDonationAsync(DonationNameBox.Text, DonationMessageBox.Text, DonationAnonymousBox.IsChecked == true);
-        DonationCreateButton.IsEnabled = true;
-        if (!result.Ok || result.Data?.Donation == null)
+
+        // Immediately paint cached session/QR if available
+        if (!refresh && _donationCache.LastResponse?.Donation != null)
+        {
+            RenderDonation(_donationCache.LastResponse);
+            if (_donationQrBytes != null) await RenderQrBytesAsync(_donationQrBytes);
+        }
+        else if (DonationStatusText != null)
+        {
+            DonationStatusText.Text = isVi ? "Đang tải mã VietQR từ máy chủ…" : "Loading VietQR from DeskFlow Backend…";
+        }
+
+        var result = await _client.CreateOrReuseDonationAsync(
+            clientId: _donationCache.ClientId,
+            reuseActive: !refresh,
+            refresh: refresh,
+            sessionToken: string.IsNullOrWhiteSpace(_donationCache.SessionToken) ? null : _donationCache.SessionToken);
+
+        if (result.Ok && result.Data?.Donation != null)
+        {
+            if (!string.IsNullOrWhiteSpace(result.Data.SessionToken))
+                _donationCache.SessionToken = result.Data.SessionToken!;
+            _donationCache.LastResponse = result.Data;
+            DeskFlowApiClient.SaveDonationCache(_donationCache);
+            if (DonationOfflineBadge != null) DonationOfflineBadge.Visibility = Visibility.Collapsed;
+            RenderDonation(result.Data);
+
+            var qrUrl = result.Data.Payment?.QrImageUrl;
+            if (!string.IsNullOrWhiteSpace(qrUrl))
+            {
+                var bytes = await _client.DownloadDonationQrBytesAsync(qrUrl!);
+                if (bytes != null)
+                {
+                    _donationQrBytes = bytes;
+                    DeskFlowApiClient.SaveCachedDonationQrPng(bytes);
+                    await RenderQrBytesAsync(bytes);
+                }
+                else if (_donationQrBytes == null && DonationQrErrorText != null)
+                {
+                    DonationQrErrorText.Text = isVi
+                        ? "Không thể tải ảnh QR từ máy chủ — vui lòng dùng thông tin chuyển khoản bên dưới."
+                        : "Could not load QR image from server — please use the bank transfer details below.";
+                    DonationQrErrorText.Visibility = Visibility.Visible;
+                }
+            }
+        }
+        else if (!refresh && _donationCache.LastResponse?.Payment != null)
+        {
+            if (DonationOfflineBadge != null) DonationOfflineBadge.Visibility = Visibility.Visible;
+            RenderDonation(_donationCache.LastResponse);
+            if (_donationQrBytes != null) await RenderQrBytesAsync(_donationQrBytes);
+        }
+        else if (DonationStatusText != null)
         {
             DonationStatusText.Text = string.IsNullOrWhiteSpace(result.Message)
                 ? (isVi ? "Không thể kết nối DeskFlow Backend." : "Could not reach DeskFlow Backend.")
                 : result.Message;
-            return;
         }
-        _activeDonationId = result.Data.Donation.Id;
-        RenderDonation(result.Data);
-        if (result.Data.Donation.Status == "pending" && result.Data.Payment != null)
-            await PollDonationAsync(result.Data.Donation);
+
+        if (DonationRefreshButton != null) DonationRefreshButton.IsEnabled = true;
+        _donationBusy = false;
     }
 
-    private async Task PollDonationAsync(DonationDto session)
+    private async Task RenderQrBytesAsync(byte[] pngBytes)
     {
-        bool isVi = Strings.CurrentLanguage == "vi";
-        DonationCreateButton.IsEnabled = false;
-        do
+        try
         {
-            await Task.Delay(3000);
-            if (_activeDonationId != session.Id) return;
-            var result = await _client.GetDonationAsync(session.Id);
-            if (_activeDonationId != session.Id) return;
-            if (result.Ok && result.Data?.Donation is { } update && update.Id == session.Id)
+            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            using (var writer = new Windows.Storage.Streams.DataWriter(stream.GetOutputStreamAt(0)))
             {
-                RenderDonation(result.Data);
-                if (update.Status != "pending")
-                {
-                    DonationCreateButton.IsEnabled = true;
-                    if (update.Status == "completed" && update.AmountVnd is > 0)
-                    {
-                        DonationNotice.Message = isVi
-                            ? $"Đã nhận {update.AmountVnd:N0} ₫. Cảm ơn bạn đã ủng hộ DeskFlow!"
-                            : $"Received {update.AmountVnd:N0} VND. Thank you for supporting DeskFlow!";
-                        DonationNotice.IsOpen = true;
-                        _ = LoadSupportStatisticsAsync();
-                        await Task.Delay(5000);
-                        if (_activeDonationId == session.Id) DonationNotice.IsOpen = false;
-                    }
-                    return;
-                }
+                writer.WriteBytes(pngBytes);
+                await writer.StoreAsync();
+                await writer.FlushAsync();
             }
-            else DonationStatusText.Text = isVi ? "Mất kết nối. Đang thử lại…" : "Connection lost. Retrying…";
-        } while (DateTimeOffset.UtcNow.ToUnixTimeSeconds() < session.ExpiresAt);
-        DonationQrImage.Source = null;
-        DonationCopyButton.Visibility = Visibility.Collapsed;
-        DonationStatusText.Text = isVi ? "Đã hết thời gian chờ xác nhận." : "Confirmation timed out.";
-        DonationCreateButton.IsEnabled = true;
+            stream.Seek(0);
+            var bmp = new BitmapImage();
+            await bmp.SetSourceAsync(stream);
+            DonationQrImage.Source = bmp;
+            if (DonationDownloadButton != null) DonationDownloadButton.IsEnabled = true;
+            if (DonationQrErrorText != null) DonationQrErrorText.Visibility = Visibility.Collapsed;
+        }
+        catch {}
+    }
+
+    private async Task CheckDonationConfirmationsAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_donationCache.SessionToken)) return;
+        var res = await _client.GetDonationConfirmationsAsync(
+            _donationCache.SessionToken,
+            string.IsNullOrWhiteSpace(_donationCache.LastConfirmationId) ? null : _donationCache.LastConfirmationId);
+        if (!res.Ok || res.Data?.Confirmations == null || res.Data.Confirmations.Count == 0) return;
+
+        bool isVi = Strings.CurrentLanguage == "vi";
+        foreach (var conf in res.Data.Confirmations)
+        {
+            if (string.IsNullOrWhiteSpace(conf.Id) || _donationCache.NotifiedConfirmationIds.Contains(conf.Id))
+                continue;
+
+            _donationCache.NotifiedConfirmationIds.Add(conf.Id);
+            if (_donationCache.NotifiedConfirmationIds.Count > 100)
+                _donationCache.NotifiedConfirmationIds.RemoveAt(0);
+            _donationCache.LastConfirmationId = conf.Id;
+            DeskFlowApiClient.SaveDonationCache(_donationCache);
+
+            string formatted = conf.AmountVnd.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("vi-VN"));
+            string title = isVi ? "Cảm ơn bạn đã ủng hộ DeskFlow!" : "Thank you for supporting DeskFlow!";
+            string body = isVi
+                ? $"DeskFlow đã nhận được khoản ủng hộ {formatted} ₫."
+                : $"DeskFlow has received your donation of {formatted} VND.";
+
+            // Native Windows Toast notification
+            if (_windowsNotificationsRegistered)
+            {
+                try
+                {
+                    var toast = new Microsoft.Windows.AppNotifications.Builder.AppNotificationBuilder()
+                        .AddText(title)
+                        .AddText(body)
+                        .BuildNotification();
+                    Microsoft.Windows.AppNotifications.AppNotificationManager.Default.Show(toast);
+                }
+                catch {}
+            }
+
+            // In-app fallback notification
+            ShowBanner($"{title} {body}");
+            if (DonationNotice != null)
+            {
+                DonationNotice.Title = title;
+                DonationNotice.Message = body;
+                DonationNotice.IsOpen = true;
+            }
+            _ = LoadSupportStatisticsAsync(silent: true);
+        }
     }
 
     private void RenderDonation(DonationResponseDto data)
     {
         if (data.Donation == null) return;
         bool isVi = Strings.CurrentLanguage == "vi";
+        _activeDonationId = data.Donation.Id;
+        _donationPaymentCode = data.Donation.PaymentCode;
         if (DonationQrErrorText != null) DonationQrErrorText.Visibility = Visibility.Collapsed;
-        DonationStatusText.Text = isVi ? $"Trạng thái: {data.Donation.Status}" : $"Status: {data.Donation.Status}";
-        if (data.Donation.AmountVnd is { } amount)
-            DonationStatusText.Text += isVi ? $"\nSố tiền: {amount:N0} VNĐ" : $"\nAmount: {amount:N0} VND";
+
+        var lines = new List<string>();
         if (data.Payment is { } payment)
         {
-            DonationStatusText.Text += isVi
-                ? $"\n{payment.Bank} · {payment.Account} · {payment.AccountHolder}\nNội dung: {payment.Memo}"
-                : $"\n{payment.Bank} · {payment.Account} · {payment.AccountHolder}\nMemo: {payment.Memo}";
+            lines.Add(isVi
+                ? $"Ngân hàng: {payment.Bank} · Tài khoản: {payment.Account}"
+                : $"Bank: {payment.Bank} · Account: {payment.Account}");
+            if (!string.IsNullOrWhiteSpace(payment.AccountHolder))
+                lines.Add(isVi ? $"Chủ tài khoản: {payment.AccountHolder}" : $"Account holder: {payment.AccountHolder}");
+            lines.Add(isVi ? $"Nội dung: {payment.Memo}" : $"Memo: {payment.Memo}");
+            lines.Add(isVi
+                ? "Nhập số tiền bạn muốn ủng hộ trong ứng dụng ngân hàng và giữ nguyên nội dung để DeskFlow tự động xác nhận."
+                : "Enter any amount in your banking app and keep the memo unchanged so DeskFlow confirms automatically.");
         }
-        else if (data.Donation.Status == "pending")
+        else
         {
-            DonationStatusText.Text += isVi
-                ? "\nThông tin thanh toán chưa được cấu hình trên máy chủ. Vui lòng thử lại sau."
-                : "\nPayment information is not configured on the server. Please retry later.";
+            lines.Add(isVi
+                ? "Thông tin thanh toán chưa được cấu hình trên máy chủ. Vui lòng thử lại sau."
+                : "Payment information is not configured on the server. Please retry later.");
         }
+        DonationStatusText.Text = string.Join("\n", lines);
         _donationMemo = data.Payment?.Memo;
-        DonationCopyButton.Visibility = _donationMemo is null ? Visibility.Collapsed : Visibility.Visible;
-        if (Uri.TryCreate(data.Payment?.QrImageUrl, UriKind.Absolute, out var qr))
-        {
-            if (DonationQrImage.Source is not BitmapImage image || image.UriSource != qr)
-                DonationQrImage.Source = new BitmapImage(qr);
-        }
-        else DonationQrImage.Source = null;
+        DonationCopyButton.Visibility = string.IsNullOrWhiteSpace(_donationMemo) ? Visibility.Collapsed : Visibility.Visible;
+        if (DonationDownloadButton != null) DonationDownloadButton.IsEnabled = _donationQrBytes != null && _donationQrBytes.Length > 0;
     }
 
     private async void GatePairButton_Click(object sender, RoutedEventArgs e)
@@ -2241,14 +2413,15 @@ public sealed partial class MainWindow : Window
         if (DonationSummaryRetryButton != null) DonationSummaryRetryButton.Content = isVi ? "Thử lại" : "Retry";
         if (GateSupportButton != null) GateSupportButton.Content = isVi ? "Ủng hộ DeskFlow (Tùy chọn)" : "Support DeskFlow (Optional)";
         if (DonationHeaderTitle != null) DonationHeaderTitle.Text = isVi ? "Ủng hộ DeskFlow" : "Support DeskFlow";
+        if (DonationRefreshButton != null) DonationRefreshButton.Content = isVi ? "Làm mới mã QR" : "Refresh QR";
         if (DonationBackToGateButton != null) DonationBackToGateButton.Content = isVi ? "Quay lại ghép nối" : "Back to Pairing";
         if (DonationHeaderSubtitle != null) DonationHeaderSubtitle.Text = isVi
-            ? "Hoàn toàn tự nguyện — thanh toán chỉ hoàn tất sau khi DeskFlow Backend xác minh giao dịch."
-            : "Completely optional — payments complete only after DeskFlow Backend verifies the transfer.";
-        if (DonationNameBox != null) DonationNameBox.Header = isVi ? "Tên (không bắt buộc)" : "Name (optional)";
-        if (DonationMessageBox != null) DonationMessageBox.Header = isVi ? "Lời nhắn (không bắt buộc)" : "Message (optional)";
-        if (DonationAnonymousBox != null) DonationAnonymousBox.Content = isVi ? "Ủng hộ ẩn danh" : "Donate anonymously";
-        if (DonationCreateButton != null) DonationCreateButton.Content = isVi ? "Tạo mã QR ủng hộ" : "Create support QR";
+            ? "Quét hoặc tải mã VietQR PNG vào ứng dụng ngân hàng và tự nhập số tiền tùy ý. Hoàn toàn tự nguyện."
+            : "Scan or download this VietQR PNG in your banking app and enter any amount. Completely optional.";
+        if (DonationOfflineBadge != null) DonationOfflineBadge.Text = isVi
+            ? "Chế độ ngoại tuyến — đang hiển thị VietQR đã lưu."
+            : "Offline mode — showing cached VietQR.";
+        if (DonationDownloadButton != null) DonationDownloadButton.Content = isVi ? "Tải mã QR" : "Download QR";
         if (DonationCopyButton != null) DonationCopyButton.Content = isVi ? "Sao chép nội dung" : "Copy memo";
 
         if (HeaderTitleText != null) HeaderTitleText.Text = isVi ? "Trung tâm điều khiển DeskFlow Windows" : "DeskFlow Windows Control Center";

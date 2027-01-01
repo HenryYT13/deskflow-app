@@ -12,7 +12,7 @@ public enum DeskFlowAPIError: Error, Equatable, Sendable {
 }
 
 private let deskFlowDefaultBaseURL = URL(string: "https://df.api.thetechdude.io.vn")!
-private let deskFlowClientVersion = "4.0.5"
+private let deskFlowClientVersion = "4.0.6"
 
 @MainActor
 public final class DeskFlowAPIClient: ObservableObject {
@@ -381,11 +381,25 @@ public final class DeskFlowAPIClient: ObservableObject {
 
     // MARK: - Optional Donations (Server-Authoritative)
 
+    public func resolveAPIURL(_ pathOrURL: String) -> URL? {
+        if pathOrURL.hasPrefix("http://") || pathOrURL.hasPrefix("https://") {
+            return URL(string: pathOrURL)
+        }
+        let clean = pathOrURL.hasPrefix("/") ? pathOrURL : "/\(pathOrURL)"
+        let base = baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return URL(string: base + clean)
+    }
+
     public func createDonation(
         amountVnd: Int? = nil,
         donorName: String? = nil,
         message: String? = nil,
-        anonymous: Bool = false
+        anonymous: Bool = false,
+        clientId: String? = nil,
+        platform: String = "ios",
+        reuseActive: Bool = true,
+        refresh: Bool = false,
+        sessionToken: String? = nil
     ) async throws -> DonationResponse {
         let trimmedName = donorName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedMessage = message?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -393,7 +407,12 @@ public final class DeskFlowAPIClient: ObservableObject {
             amountVnd: amountVnd,
             donorName: (anonymous || trimmedName?.isEmpty == true) ? nil : trimmedName,
             message: trimmedMessage?.isEmpty == true ? nil : trimmedMessage,
-            anonymous: anonymous
+            anonymous: anonymous,
+            clientId: clientId,
+            platform: platform,
+            reuseActive: reuseActive,
+            refresh: refresh,
+            sessionToken: sessionToken
         )
         let request = try makeRequest(path: "/api/donations", method: "POST", body: body, authenticated: false)
         let data = try await perform(request)
@@ -404,6 +423,34 @@ public final class DeskFlowAPIClient: ObservableObject {
         let request = try makeRequest(path: "/api/donations/\(encode(id))", method: "GET", body: Optional<String>.none, authenticated: false)
         let data = try await perform(request)
         return try decode(data)
+    }
+
+    public func getDonationConfirmations(
+        sessionToken: String,
+        afterConfirmationId: String? = nil
+    ) async throws -> DonationConfirmationsResponse {
+        var path = "/api/donations/confirmations"
+        if let after = afterConfirmationId, !after.isEmpty {
+            path += "?after_confirmation_id=\(encode(after))"
+        }
+        var request = try makeRequest(path: path, method: "GET", body: Optional<String>.none, authenticated: false)
+        request.setValue(sessionToken, forHTTPHeaderField: "X-Donation-Session-Token")
+        let data = try await perform(request)
+        return try decode(data)
+    }
+
+    public func downloadDonationQR(pathOrURL: String) async throws -> Data {
+        guard let url = resolveAPIURL(pathOrURL) else {
+            throw DeskFlowAPIError.invalidResponse
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 15
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode), !data.isEmpty else {
+            throw DeskFlowAPIError.invalidResponse
+        }
+        return data
     }
 
     public func getDonationHistory(ids: [String]) async throws -> [DonationRecord] {
@@ -478,7 +525,7 @@ public final class DeskFlowAPIClient: ObservableObject {
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("DeskFlow-iOS-SwiftUI/4.0.5", forHTTPHeaderField: "User-Agent")
+        request.setValue("DeskFlow-iOS-SwiftUI/4.0.6", forHTTPHeaderField: "User-Agent")
         if authenticated, let token = tokenStore.read(), !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -580,10 +627,18 @@ private struct DonationCreateBody: Encodable {
     let donorName: String?
     let message: String?
     let anonymous: Bool
+    let clientId: String?
+    let platform: String?
+    let reuseActive: Bool
+    let refresh: Bool
+    let sessionToken: String?
     enum CodingKeys: String, CodingKey {
         case amountVnd = "amount_vnd"
         case donorName = "donor_name"
-        case message, anonymous
+        case message, anonymous, platform, refresh
+        case clientId = "client_id"
+        case reuseActive = "reuse_active"
+        case sessionToken = "session_token"
     }
 }
 private struct DonationHistoryBody: Encodable {

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import calendar as py_calendar
+import json
+import os
 import threading
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 import gi
@@ -203,6 +206,9 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
         GLib.timeout_add_seconds(15, self._on_theme_timer_tick)
         # Keep the Focus lock in sync when a session ends or is unlocked elsewhere.
         GLib.timeout_add_seconds(15, self._on_focus_poll_tick)
+        # App-wide donation confirmation monitor (5s) + Settings/Donate stats sync (15s)
+        GLib.timeout_add_seconds(5, self._on_donation_confirmations_tick)
+        GLib.timeout_add_seconds(15, self._on_donation_stats_tick)
 
     def _load_css(self) -> None:
         provider = Gtk.CssProvider()
@@ -432,7 +438,9 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
         page_id = getattr(row, "page_id", "dashboard")
         self.content_stack.set_visible_child_name(page_id)
         if page_id in ("settings", "donate"):
-            self._refresh_donation_statistics()
+            self._refresh_donation_statistics(silent=False)
+        if page_id == "donate":
+            self._ensure_donation_session(refresh=False)
 
     def _generate_qr_texture(self, payload: str) -> Optional[Gdk.Texture]:
         try:
@@ -683,7 +691,9 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
                     break
                 idx += 1
         if page_id in ("settings", "donate"):
-            self._refresh_donation_statistics()
+            self._refresh_donation_statistics(silent=False)
+        if page_id == "donate":
+            self._ensure_donation_session(refresh=False)
 
     def _open_donate_from_gate(self) -> None:
         if hasattr(self, "donation_back_to_gate_btn"):
@@ -3485,15 +3495,70 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
         group.add(flow)
         return group
 
+    def _donation_cache_dir(self) -> Path:
+        base = self.config_store.config_path.parent
+        base.mkdir(parents=True, exist_ok=True)
+        return base
+
+    def _donation_cache_json_path(self) -> Path:
+        return self._donation_cache_dir() / "donation_session.json"
+
+    def _donation_qr_cache_path(self) -> Path:
+        return self._donation_cache_dir() / "donation_qr_cache.png"
+
+    def _load_donation_cache(self) -> Dict[str, Any]:
+        path = self._donation_cache_json_path()
+        data: Dict[str, Any] = {}
+        try:
+            if path.exists():
+                parsed = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    data = parsed
+        except Exception:
+            data = {}
+        if not data.get("client_id"):
+            import secrets as _secrets
+            data["client_id"] = f"linux_{_secrets.token_hex(10)}"
+            self._save_donation_cache(data)
+        data.setdefault("notified_ids", [])
+        data.setdefault("last_confirmation_id", "")
+        return data
+
+    def _save_donation_cache(self, data: Dict[str, Any]) -> None:
+        path = self._donation_cache_json_path()
+        try:
+            path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.chmod(path, 0o600)
+        except Exception:
+            pass
+
+    def _save_cached_donation_qr(self, png_bytes: bytes) -> None:
+        path = self._donation_qr_cache_path()
+        try:
+            path.write_bytes(png_bytes)
+            os.chmod(path, 0o600)
+        except Exception:
+            pass
+
+    def _load_cached_donation_qr(self) -> Optional[bytes]:
+        path = self._donation_qr_cache_path()
+        try:
+            if path.exists():
+                raw = path.read_bytes()
+                return raw if raw else None
+        except Exception:
+            pass
+        return None
+
     def _build_donation_page(self) -> Gtk.Widget:
         page = Adw.PreferencesPage()
         is_vi = self.config_store.config.language == "vi"
         group = Adw.PreferencesGroup(
             title="Ủng hộ DeskFlow" if is_vi else "Support DeskFlow",
             description=(
-                "Hoàn toàn tự nguyện — giao dịch chỉ được xác nhận sau khi DeskFlow Backend xác minh."
+                "Quét hoặc tải mã VietQR PNG vào ứng dụng ngân hàng và tự nhập số tiền tùy ý. Hoàn toàn tự nguyện."
                 if is_vi
-                else "Completely optional — payments complete only after DeskFlow Backend verifies them."
+                else "Scan or download this VietQR PNG in your banking app and enter any desired amount. Completely optional."
             ),
         )
         page.add(group)
@@ -3503,39 +3568,54 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
         self.donation_back_to_gate_btn.set_visible(False)
         self.donation_back_to_gate_btn.connect("clicked", lambda *_: self._back_to_gate_from_donate())
         group.add(self.donation_back_to_gate_btn)
-        self.donation_name = Adw.EntryRow(
-            title="Tên người ủng hộ (không bắt buộc)" if is_vi else "Donor name (optional)"
-        )
-        self.donation_message = Adw.EntryRow(
-            title="Lời nhắn (không bắt buộc)" if is_vi else "Message (optional)"
-        )
-        group.add(self.donation_name)
-        group.add(self.donation_message)
-        create = Gtk.Button(label="Tạo mã QR ủng hộ" if is_vi else "Create support QR")
-        create.add_css_class("suggested-action")
-        create.connect("clicked", self._on_create_donation)
-        group.add(create)
-        self.donation_create = create
+
         self._donation_id = ""
+        self._donation_payment_code = ""
         self._donation_qr_url = None
+        self._donation_qr_bytes: Optional[bytes] = self._load_cached_donation_qr()
         self._donation_memo = ""
-        self.donation_status = Gtk.Label(
-            label="Chưa có yêu cầu ủng hộ." if is_vi else "No support request created yet.",
+        self._donation_busy = False
+
+        self.donation_offline_label = Gtk.Label(
+            label="Chế độ ngoại tuyến — đang hiển thị VietQR đã lưu." if is_vi else "Offline mode — showing cached VietQR.",
             xalign=0.0,
             wrap=True,
         )
+        self.donation_offline_label.add_css_class("warning")
+        self.donation_offline_label.set_visible(False)
+        group.add(self.donation_offline_label)
+
         self.donation_qr = Gtk.Picture()
-        self.donation_qr.set_size_request(220, 220)
+        self.donation_qr.set_size_request(240, 240)
         self.donation_qr_error = Gtk.Label(label="", xalign=0.0, wrap=True)
         self.donation_qr_error.add_css_class("warning")
         self.donation_qr_error.set_visible(False)
-        group.add(self.donation_status)
         group.add(self.donation_qr)
         group.add(self.donation_qr_error)
+
+        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.donation_download_btn = Gtk.Button(label="Tải mã QR" if is_vi else "Download QR")
+        self.donation_download_btn.add_css_class("suggested-action")
+        self.donation_download_btn.set_sensitive(bool(self._donation_qr_bytes))
+        self.donation_download_btn.connect("clicked", self._on_download_donation_qr)
+        btn_box.append(self.donation_download_btn)
+
+        self.donation_refresh_btn = Gtk.Button(label="Làm mới mã QR" if is_vi else "Refresh QR")
+        self.donation_refresh_btn.connect("clicked", lambda *_: self._ensure_donation_session(refresh=True))
+        btn_box.append(self.donation_refresh_btn)
+
         self.donation_copy = Gtk.Button(label="Sao chép nội dung" if is_vi else "Copy memo")
         self.donation_copy.set_visible(False)
         self.donation_copy.connect("clicked", lambda button: button.get_clipboard().set(self._donation_memo))
-        group.add(self.donation_copy)
+        btn_box.append(self.donation_copy)
+        group.add(btn_box)
+
+        self.donation_status = Gtk.Label(
+            label="Đang tải mã VietQR từ máy chủ…" if is_vi else "Loading VietQR from server…",
+            xalign=0.0,
+            wrap=True,
+        )
+        group.add(self.donation_status)
 
         stats_group = Adw.PreferencesGroup(
             title="Tổng ủng hộ đã xác nhận" if is_vi else "Verified Community Support",
@@ -3546,23 +3626,94 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
         )
         self.donation_stats_retry = Gtk.Button(label="Thử lại" if is_vi else "Retry", valign=Gtk.Align.CENTER)
         self.donation_stats_retry.set_visible(False)
-        self.donation_stats_retry.connect("clicked", lambda *_: self._refresh_donation_statistics())
+        self.donation_stats_retry.connect("clicked", lambda *_: self._refresh_donation_statistics(silent=False))
         self.donation_stats_row.add_suffix(self.donation_stats_retry)
         stats_group.add(self.donation_stats_row)
         page.add(stats_group)
         return page
 
-    def _refresh_donation_statistics(self) -> None:
+    def _on_donation_stats_tick(self) -> bool:
+        try:
+            visible = self.content_stack.get_visible_child_name()
+            if visible in ("settings", "donate"):
+                self._refresh_donation_statistics(silent=True)
+        except Exception:
+            pass
+        return True
+
+    def _on_donation_confirmations_tick(self) -> bool:
+        cache = self._load_donation_cache()
+        token = str(cache.get("session_token") or "").strip()
+        if not token:
+            return True
+        after_id = str(cache.get("last_confirmation_id") or "").strip()
+
+        def done(result: ApiResult) -> None:
+            if not result.ok or not isinstance(result.data, dict):
+                return
+            confs = result.data.get("confirmations") or []
+            if not confs:
+                return
+            is_vi = self.config_store.config.language == "vi"
+            latest_cache = self._load_donation_cache()
+            notified = list(latest_cache.get("notified_ids") or [])
+            changed = False
+            for conf in confs:
+                cid = str(conf.get("id") or "")
+                if not cid or cid in notified:
+                    continue
+                notified.append(cid)
+                notified = notified[-100:]
+                latest_cache["notified_ids"] = notified
+                latest_cache["last_confirmation_id"] = cid
+                changed = True
+
+                amount = int(conf.get("amount_vnd") or 0)
+                formatted = f"{amount:,}".replace(",", ".")
+                title = "Cảm ơn bạn đã ủng hộ DeskFlow!" if is_vi else "Thank you for supporting DeskFlow!"
+                body = (
+                    f"DeskFlow đã nhận được khoản ủng hộ {formatted} ₫."
+                    if is_vi
+                    else f"DeskFlow has received your donation of {formatted} VND."
+                )
+
+                # Native Linux desktop notification via Gio.Notification
+                try:
+                    app = self.get_application()
+                    if app is not None:
+                        notif = Gio.Notification.new(title)
+                        notif.set_body(body)
+                        app.send_notification(f"deskflow-donation-{cid}", notif)
+                except Exception:
+                    pass
+
+                # In-app Adw.Toast fallback
+                try:
+                    toast = Adw.Toast.new(f"{title} {body}")
+                    toast.set_timeout(6)
+                    self.toast_overlay.add_toast(toast)
+                except Exception:
+                    pass
+                self._refresh_donation_statistics(silent=True)
+
+            if changed:
+                self._save_donation_cache(latest_cache)
+
+        self._run_bg(lambda: self.api_client.get_donation_confirmations(token, after_id), done)
+        return True
+
+    def _refresh_donation_statistics(self, silent: bool = False) -> None:
         is_vi = self.config_store.config.language == "vi"
-        loading = "Đang tải trạng thái ủng hộ từ máy chủ…" if is_vi else "Loading support status from server…"
-        if hasattr(self, "support_stats_row"):
-            self.support_stats_row.set_subtitle(loading)
-        if hasattr(self, "support_stats_retry"):
-            self.support_stats_retry.set_visible(False)
-        if hasattr(self, "donation_stats_row"):
-            self.donation_stats_row.set_subtitle(loading)
-        if hasattr(self, "donation_stats_retry"):
-            self.donation_stats_retry.set_visible(False)
+        if not silent:
+            loading = "Đang tải trạng thái ủng hộ từ máy chủ…" if is_vi else "Loading support status from server…"
+            if hasattr(self, "support_stats_row"):
+                self.support_stats_row.set_subtitle(loading)
+            if hasattr(self, "support_stats_retry"):
+                self.support_stats_retry.set_visible(False)
+            if hasattr(self, "donation_stats_row"):
+                self.donation_stats_row.set_subtitle(loading)
+            if hasattr(self, "donation_stats_retry"):
+                self.donation_stats_retry.set_visible(False)
 
         def done(result: ApiResult) -> None:
             if result.ok and isinstance(result.data, dict) and isinstance(result.data.get("statistics"), dict):
@@ -3577,9 +3728,13 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
                 )
                 if hasattr(self, "support_stats_row"):
                     self.support_stats_row.set_subtitle(summary)
+                if hasattr(self, "support_stats_retry"):
+                    self.support_stats_retry.set_visible(False)
                 if hasattr(self, "donation_stats_row"):
                     self.donation_stats_row.set_subtitle(summary)
-            else:
+                if hasattr(self, "donation_stats_retry"):
+                    self.donation_stats_retry.set_visible(False)
+            elif not silent:
                 err = result.error_message or (
                     "Không thể tải trạng thái ủng hộ từ máy chủ."
                     if is_vi
@@ -3596,87 +3751,120 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
 
         self._run_bg(self.api_client.get_donation_statistics, done)
 
-    def _on_create_donation(self, *_args: Any) -> None:
+    def _ensure_donation_session(self, refresh: bool = False) -> None:
+        if self._donation_busy:
+            return
+        self._donation_busy = True
         is_vi = self.config_store.config.language == "vi"
-        self.donation_create.set_sensitive(False)
-        name = self.donation_name.get_text() or None
-        message = self.donation_message.get_text() or None
-        self.donation_status.set_text(
-            "Đang tạo yêu cầu qua DeskFlow Backend..." if is_vi else "Creating support request via DeskFlow Backend..."
-        )
+        if hasattr(self, "donation_refresh_btn"):
+            self.donation_refresh_btn.set_sensitive(False)
         if hasattr(self, "donation_qr_error"):
             self.donation_qr_error.set_visible(False)
-        def done(result: ApiResult) -> None:
-            if not result.ok or not isinstance(result.data, dict):
-                self.donation_status.set_text(
-                    result.error_message or ("Không thể tạo yêu cầu." if is_vi else "Could not create support request.")
-                )
-                self.donation_create.set_sensitive(True)
-                return
-            session = result.data.get("donation") or {}
-            self._donation_id = str(session.get("id") or "")
-            self._show_donation(result.data)
-            if self._donation_id and session.get("status") == "pending" and result.data.get("payment"):
-                GLib.timeout_add_seconds(3, self._poll_donation, self._donation_id, session["expires_at"])
-            else:
-                self.donation_create.set_sensitive(True)
-        self._run_bg(lambda: self.api_client.create_donation(donor_name=name, message=message), done)
 
-    def _poll_donation(self, donation_id: str, expires_at: int) -> bool:
-        if self._donation_id != donation_id:
+        cache = self._load_donation_cache()
+        if not refresh and isinstance(cache.get("last_response"), dict):
+            self._show_donation(cache["last_response"], fetch_remote_qr=False)
+            if self._donation_qr_bytes:
+                self._apply_donation_qr_bytes(self._donation_qr_bytes)
+
+        client_id = str(cache.get("client_id") or "")
+        session_token = str(cache.get("session_token") or "") or None
+
+        def done(result: ApiResult) -> None:
+            self._donation_busy = False
+            if hasattr(self, "donation_refresh_btn"):
+                self.donation_refresh_btn.set_sensitive(True)
+            if result.ok and isinstance(result.data, dict) and result.data.get("donation"):
+                updated_cache = self._load_donation_cache()
+                if result.data.get("session_token"):
+                    updated_cache["session_token"] = str(result.data["session_token"])
+                updated_cache["last_response"] = result.data
+                self._save_donation_cache(updated_cache)
+                if hasattr(self, "donation_offline_label"):
+                    self.donation_offline_label.set_visible(False)
+                self._show_donation(result.data, fetch_remote_qr=True)
+            elif not refresh and isinstance(cache.get("last_response"), dict):
+                if hasattr(self, "donation_offline_label"):
+                    self.donation_offline_label.set_visible(True)
+                self._show_donation(cache["last_response"], fetch_remote_qr=False)
+                if self._donation_qr_bytes:
+                    self._apply_donation_qr_bytes(self._donation_qr_bytes)
+            else:
+                self.donation_status.set_text(
+                    result.error_message or ("Không thể tải mã QR ủng hộ." if is_vi else "Could not load support QR.")
+                )
+
+        self._run_bg(
+            lambda: self.api_client.create_donation(
+                client_id=client_id,
+                reuse_active=not refresh,
+                refresh=refresh,
+                session_token=session_token,
+            ),
+            done,
+        )
+
+    def _apply_donation_qr_bytes(self, png_bytes: bytes) -> bool:
+        try:
+            texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(png_bytes))
+            self.donation_qr.set_paintable(texture)
+            if hasattr(self, "donation_download_btn"):
+                self.donation_download_btn.set_sensitive(True)
+            if hasattr(self, "donation_qr_error"):
+                self.donation_qr_error.set_visible(False)
+            return True
+        except Exception:
             return False
 
-        def done(result: ApiResult) -> None:
-            if self._donation_id != donation_id:
-                return
-            is_vi = self.config_store.config.language == "vi"
-            if result.ok and isinstance(result.data, dict):
-                session = result.data.get("donation") or {}
-                if session.get("id") == donation_id:
-                    self._show_donation(result.data)
-                    if session.get("status") != "pending":
-                        self.donation_create.set_sensitive(True)
-                        self._refresh_donation_statistics()
-                        amount = session.get("amount_vnd")
-                        if session.get("status") == "completed" and type(amount) is int and amount > 0:
-                            value = f"{amount:,}".replace(",", ".")
-                            toast = Adw.Toast.new(
-                                f"Đã nhận {value} ₫. Cảm ơn bạn đã ủng hộ DeskFlow!"
-                                if is_vi
-                                else f"Received {value} VND. Thank you for supporting DeskFlow!"
-                            )
-                            toast.set_timeout(5)
-                            self.toast_overlay.add_toast(toast)
-                        return
-            else:
-                self.donation_status.set_text("Mất kết nối. Đang thử lại…" if is_vi else "Connection lost. Retrying…")
-            if GLib.get_real_time() // 1_000_000 < expires_at:
-                GLib.timeout_add_seconds(3, self._poll_donation, donation_id, expires_at)
-            else:
-                self._show_donation({"donation": {"status": "expired"}})
-                self.donation_create.set_sensitive(True)
+    def _on_download_donation_qr(self, *_args: Any) -> None:
+        is_vi = self.config_store.config.language == "vi"
+        png_bytes = self._donation_qr_bytes
+        if not png_bytes:
+            return
+        filename = f"deskflow-vietqr-{self._donation_payment_code or 'support'}.png"
+        dialog = Gtk.FileDialog()
+        dialog.set_title("Lưu mã VietQR PNG" if is_vi else "Save VietQR PNG")
+        dialog.set_initial_name(filename)
 
-        self._run_bg(lambda: self.api_client.get_donation(donation_id), done)
-        return False
+        def on_save_finish(dlg: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
+            try:
+                gfile = dlg.save_finish(result)
+                if gfile is None:
+                    return
+                dest_path = gfile.get_path()
+                if dest_path:
+                    Path(dest_path).write_bytes(png_bytes)
+                    toast = Adw.Toast.new(
+                        f"Đã lưu mã QR: {Path(dest_path).name}" if is_vi else f"Saved QR PNG: {Path(dest_path).name}"
+                    )
+                    toast.set_timeout(4)
+                    self.toast_overlay.add_toast(toast)
+            except Exception:
+                pass
 
-    def _show_donation(self, data: Dict[str, Any]) -> None:
+        dialog.save(self, None, on_save_finish)
+
+    def _show_donation(self, data: Dict[str, Any], fetch_remote_qr: bool = True) -> None:
         is_vi = self.config_store.config.language == "vi"
         donation = data.get("donation") or {}
         payment = data.get("payment") or {}
-        status = str(donation.get("status", "unknown"))
-        lines = [f"{'Trạng thái' if is_vi else 'Status'}: {status}"]
-        amount = donation.get("amount_vnd")
-        if amount is not None:
-            lines.append(f"{'Số tiền' if is_vi else 'Amount'}: {amount:,} {'VNĐ' if is_vi else 'VND'}")
-        self._donation_memo = payment.get("memo", "")
+        self._donation_id = str(donation.get("id") or "")
+        self._donation_payment_code = str(donation.get("payment_code") or "")
+        self._donation_memo = str(payment.get("memo") or "")
         self.donation_copy.set_visible(bool(self._donation_memo))
+        lines: List[str] = []
         if payment:
             lines.extend([
-                f"{payment['bank']} · {payment['account']}",
-                payment.get("account_holder") or "",
+                f"{'Ngân hàng' if is_vi else 'Bank'}: {payment.get('bank', '')} · {'Tài khoản' if is_vi else 'Account'}: {payment.get('account', '')}",
+                f"{'Chủ tài khoản' if is_vi else 'Account holder'}: {payment.get('account_holder')}" if payment.get("account_holder") else "",
                 f"{'Nội dung' if is_vi else 'Memo'}: {self._donation_memo}",
+                (
+                    "Nhập số tiền bạn muốn ủng hộ trong ứng dụng ngân hàng và giữ nguyên nội dung để DeskFlow tự động xác nhận."
+                    if is_vi
+                    else "Enter any amount in your banking app and keep the memo unchanged so DeskFlow confirms automatically."
+                ),
             ])
-        elif status == "pending":
+        else:
             lines.append(
                 "Thông tin thanh toán chưa được cấu hình trên máy chủ. Vui lòng thử lại sau."
                 if is_vi
@@ -3685,31 +3873,36 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
         self.donation_status.set_text("\n".join(filter(None, lines)))
         if hasattr(self, "donation_qr_error"):
             self.donation_qr_error.set_visible(False)
+
         url = payment.get("qr_image_url")
-        if self._donation_qr_url == url:
+        if not fetch_remote_qr or not url:
+            return
+        if self._donation_qr_url == url and self._donation_qr_bytes:
+            self._apply_donation_qr_bytes(self._donation_qr_bytes)
             return
         self._donation_qr_url = url
-        self.donation_qr.set_paintable(None)
-        if url:
-            def load_qr() -> Optional[Gdk.Texture]:
-                try:
-                    with urllib.request.urlopen(str(url), timeout=10) as response:
-                        return Gdk.Texture.new_from_bytes(GLib.Bytes.new(response.read()))
-                except Exception:
-                    return None
-            def show_qr(texture: Optional[Gdk.Texture]) -> None:
-                if self._donation_qr_url == url:
-                    self.donation_qr.set_paintable(texture)
-                    if texture is None:
-                        self._donation_qr_url = None
-                        if hasattr(self, "donation_qr_error"):
-                            self.donation_qr_error.set_text(
-                                "Không thể tải ảnh QR từ máy chủ — vui lòng dùng thông tin chuyển khoản bên trên."
-                                if is_vi
-                                else "Could not load QR image from server — please use the transfer details above."
-                            )
-                            self.donation_qr_error.set_visible(True)
-            self._run_bg(load_qr, show_qr)
+
+        def load_qr() -> Optional[bytes]:
+            return self.api_client.download_donation_qr_bytes(str(url))
+
+        def show_qr(raw_bytes: Optional[bytes]) -> None:
+            if self._donation_qr_url != url:
+                return
+            if raw_bytes:
+                self._donation_qr_bytes = raw_bytes
+                self._save_cached_donation_qr(raw_bytes)
+                if self._apply_donation_qr_bytes(raw_bytes):
+                    return
+            if not self._donation_qr_bytes and hasattr(self, "donation_qr_error"):
+                self._donation_qr_url = None
+                self.donation_qr_error.set_text(
+                    "Không thể tải ảnh QR từ máy chủ — vui lòng dùng thông tin chuyển khoản bên dưới."
+                    if is_vi
+                    else "Could not load QR image from server — please use the transfer details below."
+                )
+                self.donation_qr_error.set_visible(True)
+
+        self._run_bg(load_qr, show_qr)
 
     def _build_settings_page(self) -> Gtk.Widget:
         page = Adw.PreferencesPage()

@@ -105,43 +105,60 @@
         "error"
       ]
     },
-    "deskflow/donation/config": {
+    "deskflow/donation/stats": {
       "direction": "backend_to_esp32",
       "retained": true,
+      "scope": "global_anonymous_aggregate",
+      "fields": [
+        "completed_count",
+        "completed_amount_vnd"
+      ]
+    },
+    "deskflow/station/<station_id>/donation/session": {
+      "direction": "backend_to_esp32",
+      "retained": true,
+      "scope": "private_per_station_acl",
       "fields": [
         "configured",
+        "station_id",
+        "donation_id",
+        "payment_code",
         "bank",
         "reference",
-        "station_code",
         "qr_size",
         "qr_bits",
         "completed_count",
         "completed_amount_vnd"
       ]
     },
-    "deskflow/donation/stats": {
-      "direction": "backend_to_esp32",
-      "retained": true,
-      "fields": [
-        "completed_count",
-        "completed_amount_vnd"
-      ]
-    },
-    "deskflow/donation/confirmed": {
+    "deskflow/station/<station_id>/donation/confirmed": {
       "direction": "backend_to_esp32",
       "retained": false,
+      "scope": "private_per_station_acl",
       "fields": [
+        "confirmation_id",
+        "donation_id",
+        "payment_code",
+        "station_id",
         "amount_vnd",
         "completed_count",
         "completed_amount_vnd",
         "timestamp"
       ]
     },
-    "deskflow/donation/request": {
+    "deskflow/station/<station_id>/donation/request": {
       "direction": "esp32_to_backend",
+      "scope": "private_per_station_acl",
       "fields": [
-        "action"
+        "action",
+        "station_id",
+        "last_confirmation_id"
       ]
+    },
+    "deskflow/donation/config": {
+      "direction": "backend_to_esp32",
+      "deprecated": true,
+      "note": "Replaced in v4.0.6 by station-scoped deskflow/station/<station_id>/donation/session with unique random references."
     }
   }
 }

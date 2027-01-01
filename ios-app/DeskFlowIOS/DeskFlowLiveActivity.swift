@@ -46,6 +46,22 @@ final class DeskFlowNotificationManager: ObservableObject {
     func cancelFocusNotifications() {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [focusCompleteId])
     }
+
+    func postDonationConfirmed(confirmationId: String, title: String, body: String) async {
+        await refreshStatus()
+        guard authorizationStatus == .authorized || authorizationStatus == .provisional else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+
+        let request = UNNotificationRequest(
+            identifier: "io.vn.thetechdude.deskflow.donation.\(confirmationId)",
+            content: content,
+            trigger: nil
+        )
+        try? await UNUserNotificationCenter.current().add(request)
+    }
 }
 
 #if canImport(ActivityKit)

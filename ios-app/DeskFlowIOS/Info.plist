@@ -22,6 +22,8 @@
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
     <string>DeskFlow uses the local network to discover your DeskFlow station and route AirPlay audio.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>DeskFlow saves the VietQR PNG image to your Photos library so you can import it into your banking app.</string>
     <key>UILaunchScreen</key>
     <dict/>
 </dict>

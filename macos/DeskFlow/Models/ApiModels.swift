@@ -29,7 +29,22 @@ public struct DonationDto: Codable, Identifiable {
     public let createdAt: Int64
     public let expiresAt: Int64
     public let completedAt: Int64?
-    enum CodingKeys: String, CodingKey { case id, anonymous, status; case paymentCode = "payment_code"; case amountVnd = "amount_vnd"; case createdAt = "created_at"; case expiresAt = "expires_at"; case completedAt = "completed_at" }
+    public let confirmationCount: Int?
+    public let totalConfirmedVnd: Int?
+    public let lastConfirmedAmountVnd: Int?
+    public let lastConfirmationId: String?
+    enum CodingKeys: String, CodingKey {
+        case id, anonymous, status
+        case paymentCode = "payment_code"
+        case amountVnd = "amount_vnd"
+        case createdAt = "created_at"
+        case expiresAt = "expires_at"
+        case completedAt = "completed_at"
+        case confirmationCount = "confirmation_count"
+        case totalConfirmedVnd = "total_confirmed_vnd"
+        case lastConfirmedAmountVnd = "last_confirmed_amount_vnd"
+        case lastConfirmationId = "last_confirmation_id"
+    }
 }
 
 public struct DonationPaymentDto: Codable {
@@ -39,13 +54,49 @@ public struct DonationPaymentDto: Codable {
     public let amountVnd: Int?
     public let memo: String
     public let qrImageUrl: String
-    enum CodingKeys: String, CodingKey { case bank, account, memo; case accountHolder = "account_holder"; case amountVnd = "amount_vnd"; case qrImageUrl = "qr_image_url" }
+    public let qrDownloadUrl: String?
+    enum CodingKeys: String, CodingKey {
+        case bank, account, memo
+        case accountHolder = "account_holder"
+        case amountVnd = "amount_vnd"
+        case qrImageUrl = "qr_image_url"
+        case qrDownloadUrl = "qr_download_url"
+    }
 }
 
 public struct DonationResponseDto: Codable {
     public let success: Bool
     public let donation: DonationDto
     public let payment: DonationPaymentDto?
+    public let sessionToken: String?
+    enum CodingKeys: String, CodingKey {
+        case success, donation, payment
+        case sessionToken = "session_token"
+    }
+}
+
+public struct DonationConfirmationDto: Codable, Identifiable, Equatable {
+    public let id: String
+    public let donationId: String
+    public let paymentCode: String
+    public let amountVnd: Int
+    public let confirmedAt: Int64
+    public let seq: Int?
+    public let gatewayTransactionId: String?
+    enum CodingKeys: String, CodingKey {
+        case id, seq
+        case donationId = "donation_id"
+        case paymentCode = "payment_code"
+        case amountVnd = "amount_vnd"
+        case confirmedAt = "confirmed_at"
+        case gatewayTransactionId = "gateway_transaction_id"
+    }
+}
+
+public struct DonationConfirmationsResponseDto: Codable {
+    public let success: Bool
+    public let confirmations: [DonationConfirmationDto]
+    public let statistics: DonationStatisticsDto?
 }
 
 public struct DonationStatisticsDto: Codable {

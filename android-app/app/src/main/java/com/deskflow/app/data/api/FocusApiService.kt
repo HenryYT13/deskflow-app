@@ -25,6 +25,15 @@ interface FocusApiService {
     @GET("api/donations/statistics")
     suspend fun getDonationStatistics(): Response<DonationStatisticsResponse>
 
+    @GET("api/donations/confirmations")
+    suspend fun getDonationConfirmations(
+        @Header("X-Donation-Session-Token") sessionToken: String,
+        @Query("after_confirmation_id") afterConfirmationId: String? = null
+    ): Response<DonationConfirmationsResponse>
+
+    @GET
+    suspend fun downloadBinary(@Url url: String): Response<okhttp3.ResponseBody>
+
     @POST("api/app/control/system/restart")
     suspend fun restartBackendService(): Response<ActionSuccessResponse>
 

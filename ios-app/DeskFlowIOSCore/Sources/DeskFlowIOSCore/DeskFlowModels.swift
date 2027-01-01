@@ -423,6 +423,10 @@ public struct DonationRecord: Codable, Identifiable, Equatable, Sendable {
     public let createdAt: Int
     public let expiresAt: Int
     public let completedAt: Int?
+    public let confirmationCount: Int?
+    public let totalConfirmedVnd: Int?
+    public let lastConfirmedAmountVnd: Int?
+    public let lastConfirmationId: String?
 
     public init(
         id: String,
@@ -432,7 +436,11 @@ public struct DonationRecord: Codable, Identifiable, Equatable, Sendable {
         status: String,
         createdAt: Int,
         expiresAt: Int,
-        completedAt: Int? = nil
+        completedAt: Int? = nil,
+        confirmationCount: Int? = nil,
+        totalConfirmedVnd: Int? = nil,
+        lastConfirmedAmountVnd: Int? = nil,
+        lastConfirmationId: String? = nil
     ) {
         self.id = id
         self.paymentCode = paymentCode
@@ -442,6 +450,10 @@ public struct DonationRecord: Codable, Identifiable, Equatable, Sendable {
         self.createdAt = createdAt
         self.expiresAt = expiresAt
         self.completedAt = completedAt
+        self.confirmationCount = confirmationCount
+        self.totalConfirmedVnd = totalConfirmedVnd
+        self.lastConfirmedAmountVnd = lastConfirmedAmountVnd
+        self.lastConfirmationId = lastConfirmationId
     }
 
     enum CodingKeys: String, CodingKey {
@@ -451,6 +463,10 @@ public struct DonationRecord: Codable, Identifiable, Equatable, Sendable {
         case createdAt = "created_at"
         case expiresAt = "expires_at"
         case completedAt = "completed_at"
+        case confirmationCount = "confirmation_count"
+        case totalConfirmedVnd = "total_confirmed_vnd"
+        case lastConfirmedAmountVnd = "last_confirmed_amount_vnd"
+        case lastConfirmationId = "last_confirmation_id"
     }
 }
 
@@ -461,6 +477,7 @@ public struct DonationPayment: Codable, Equatable, Sendable {
     public let amountVnd: Int?
     public let memo: String
     public let qrImageUrl: String
+    public let qrDownloadUrl: String?
 
     public init(
         bank: String,
@@ -468,7 +485,8 @@ public struct DonationPayment: Codable, Equatable, Sendable {
         accountHolder: String? = nil,
         amountVnd: Int? = nil,
         memo: String,
-        qrImageUrl: String
+        qrImageUrl: String,
+        qrDownloadUrl: String? = nil
     ) {
         self.bank = bank
         self.account = account
@@ -476,6 +494,7 @@ public struct DonationPayment: Codable, Equatable, Sendable {
         self.amountVnd = amountVnd
         self.memo = memo
         self.qrImageUrl = qrImageUrl
+        self.qrDownloadUrl = qrDownloadUrl
     }
 
     enum CodingKeys: String, CodingKey {
@@ -483,6 +502,7 @@ public struct DonationPayment: Codable, Equatable, Sendable {
         case accountHolder = "account_holder"
         case amountVnd = "amount_vnd"
         case qrImageUrl = "qr_image_url"
+        case qrDownloadUrl = "qr_download_url"
     }
 }
 
@@ -490,6 +510,37 @@ public struct DonationResponse: Codable, Equatable, Sendable {
     public let success: Bool?
     public let donation: DonationRecord
     public let payment: DonationPayment?
+    public let sessionToken: String?
+
+    enum CodingKeys: String, CodingKey {
+        case success, donation, payment
+        case sessionToken = "session_token"
+    }
+}
+
+public struct DonationConfirmation: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let donationId: String
+    public let paymentCode: String
+    public let amountVnd: Int
+    public let confirmedAt: Int
+    public let seq: Int?
+    public let gatewayTransactionId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, seq
+        case donationId = "donation_id"
+        case paymentCode = "payment_code"
+        case amountVnd = "amount_vnd"
+        case confirmedAt = "confirmed_at"
+        case gatewayTransactionId = "gateway_transaction_id"
+    }
+}
+
+public struct DonationConfirmationsResponse: Codable, Equatable, Sendable {
+    public let success: Bool?
+    public let confirmations: [DonationConfirmation]
+    public let statistics: DonationStatistics?
 }
 
 public struct DonationHistoryResponse: Codable, Equatable, Sendable {

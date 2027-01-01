@@ -5,8 +5,11 @@ import com.deskflow.app.data.local.ActivityStore
 import com.deskflow.app.data.local.SecurePreferences
 import com.deskflow.app.data.model.*
 import com.deskflow.app.domain.model.*
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -71,6 +74,20 @@ class FocusRepository(
     private val _settings = MutableStateFlow<StationSettingsDto?>(null)
     val settings: StateFlow<StationSettingsDto?> = _settings.asStateFlow()
 
+    private val _donationConfirmations = MutableSharedFlow<DonationConfirmationDto>(extraBufferCapacity = 16)
+    val donationConfirmations: SharedFlow<DonationConfirmationDto> = _donationConfirmations.asSharedFlow()
+
+    fun emitDonationConfirmation(confirmation: DonationConfirmationDto) {
+        _donationConfirmations.tryEmit(confirmation)
+    }
+
+    fun resolveApiUrl(pathOrUrl: String): String {
+        if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) return pathOrUrl
+        val base = securePreferences.apiUrl.trimEnd('/')
+        val clean = if (pathOrUrl.startsWith("/")) pathOrUrl else "/$pathOrUrl"
+        return "$base$clean"
+    }
+
     private fun updateFocusState(newState: FocusState) {
         _focusState.value = newState
         securePreferences.lastKnownFocusActive = newState.isActive
@@ -80,11 +97,60 @@ class FocusRepository(
         this.apiService = newService
     }
 
-    suspend fun createDonation(amountVnd: Int?, donorName: String?, message: String?, anonymous: Boolean): ApiResult<DonationResponse> = try {
-        val response = apiService.createDonation(DonationCreateRequest(amountVnd, donorName, message, anonymous))
+    suspend fun createDonation(
+        amountVnd: Int? = null,
+        donorName: String? = null,
+        message: String? = null,
+        anonymous: Boolean = false,
+        clientId: String? = null,
+        reuseActive: Boolean = true,
+        refresh: Boolean = false,
+        sessionToken: String? = null
+    ): ApiResult<DonationResponse> = try {
+        val response = apiService.createDonation(
+            DonationCreateRequest(
+                amountVnd = amountVnd,
+                donorName = donorName,
+                message = message,
+                anonymous = anonymous,
+                clientId = clientId,
+                platform = "android",
+                reuseActive = reuseActive,
+                refresh = refresh,
+                sessionToken = sessionToken
+            )
+        )
         if (response.isSuccessful && response.body() != null) ApiResult.Success(response.body()!!) else parseError(response)
     } catch (e: Exception) {
         ApiResult.Error(code = "network_error", message = e.message ?: "Network unreachable", statusCode = 0)
+    }
+
+    suspend fun getDonationConfirmations(
+        sessionToken: String,
+        afterConfirmationId: String? = null
+    ): ApiResult<DonationConfirmationsResponse> = try {
+        val response = apiService.getDonationConfirmations(
+            sessionToken = sessionToken,
+            afterConfirmationId = afterConfirmationId?.takeIf { it.isNotBlank() }
+        )
+        if (response.isSuccessful && response.body() != null) {
+            ApiResult.Success(response.body()!!)
+        } else {
+            ApiResult.Error(
+                code = "http_${response.code()}",
+                message = "HTTP ${response.code()}",
+                statusCode = response.code()
+            )
+        }
+    } catch (e: Exception) {
+        ApiResult.Error(code = "network_error", message = e.message ?: "Network unreachable", statusCode = 0)
+    }
+
+    suspend fun downloadDonationQrBytes(pathOrUrl: String): ByteArray? = try {
+        val response = apiService.downloadBinary(resolveApiUrl(pathOrUrl))
+        if (response.isSuccessful) response.body()?.bytes()?.takeIf { it.isNotEmpty() } else null
+    } catch (_: Exception) {
+        null
     }
 
     suspend fun getDonation(id: String): ApiResult<DonationResponse> = try {
