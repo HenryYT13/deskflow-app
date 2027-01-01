@@ -3948,6 +3948,44 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
         self.support_group.add(self.support_stats_row)
         page.add(self.support_group)
 
+        # ESP32 Wireless OTA Firmware Update group
+        self.ota_group = Adw.PreferencesGroup(
+            title="Cập nhật Firmware ESP32 không dây (OTA)" if is_vi else "ESP32 Wireless Firmware Update (OTA)",
+            description=(
+                "Tự động phát hiện biến thể phần cứng, xác thực chữ ký ECDSA P-256 & SHA-256 và giữ nguyên Wi-Fi/NVS."
+                if is_vi
+                else "Automatically detects hardware variant, verifies ECDSA P-256 & SHA-256, and preserves Wi-Fi/NVS."
+            ),
+        )
+        self.ota_info_row = Adw.ActionRow(
+            title="Trạng thái Firmware ESP32" if is_vi else "ESP32 Firmware Status",
+            subtitle="Nhấn Kiểm tra để tải thông tin phiên bản." if is_vi else "Click Check to inspect installed and available versions.",
+        )
+        self.ota_check_btn = Gtk.Button(
+            label="Kiểm tra bản mới" if is_vi else "Check Updates",
+            valign=Gtk.Align.CENTER,
+        )
+        self.ota_check_btn.connect("clicked", lambda *_: self._on_ota_check_clicked())
+        self.ota_install_btn = Gtk.Button(
+            label="Cài đặt OTA" if is_vi else "Install OTA",
+            valign=Gtk.Align.CENTER,
+        )
+        self.ota_install_btn.add_css_class("suggested-action")
+        self.ota_install_btn.set_sensitive(False)
+        self.ota_install_btn.connect("clicked", lambda *_: self._on_ota_install_clicked())
+        self.ota_info_row.add_suffix(self.ota_check_btn)
+        self.ota_info_row.add_suffix(self.ota_install_btn)
+        self.ota_group.add(self.ota_info_row)
+
+        self.ota_progress_row = Adw.ActionRow(
+            title="Tiến trình & Ghi chú phát hành" if is_vi else "Progress & Release Notes",
+            subtitle="Chưa có tiến trình OTA." if is_vi else "No active OTA transfer.",
+        )
+        self.ota_group.add(self.ota_progress_row)
+        page.add(self.ota_group)
+        self._ota_status_cache: Dict[str, Any] = {}
+        self._refresh_ota_status()
+
         # Theme & Scheduled Dark Mode group
         theme_group = Adw.PreferencesGroup(
             title="Appearance &amp; Scheduled Dark Mode",
@@ -4179,6 +4217,10 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
             )
         if hasattr(self, "support_donate_btn"):
             self.support_donate_btn.set_label("Mở trang Ủng hộ & QR" if is_vi else "Open Support & QR")
+        if hasattr(self, "ota_group"):
+            self.ota_group.set_title("Cập nhật Firmware ESP32 không dây (OTA)" if is_vi else "ESP32 Wireless Firmware Update (OTA)")
+            self.ota_check_btn.set_label("Kiểm tra bản mới" if is_vi else "Check Updates")
+            self.ota_install_btn.set_label("Cài đặt OTA" if is_vi else "Install OTA")
         sidebar = getattr(self, "sidebar_list", None)
         if sidebar is not None:
             index = 0
@@ -4537,3 +4579,113 @@ class DeskFlowMainWindow(Adw.ApplicationWindow):
                     lambda: self.api_client.set_selected_display_device(target_id),
                     lambda r: self.show_toast("Current display device updated!" if r.ok else r.error_message)
                 )
+
+    # --- ESP32 Wireless OTA Firmware Update ---
+    def _apply_ota_status_ui(self, data: Dict[str, Any]) -> None:
+        self._ota_status_cache = data or {}
+        if not hasattr(self, "ota_info_row"):
+            return
+        is_vi = self.config_store.config.language == "vi"
+        installed = str(data.get("station_fw_version") or "--")
+        avail = str(data.get("latest_version") or data.get("version") or "--")
+        hw = data.get("detected_hardware") or {}
+        variant = str(hw.get("firmware_variant") or data.get("firmware_variant") or "--")
+        signed_tag = " • ECDSA" if data.get("has_signed_manifest") else ""
+        self.ota_info_row.set_subtitle(
+            f"Đã cài: v{installed} | Mới nhất: v{avail}{signed_tag} | Biến thể: {variant}"
+            if is_vi
+            else f"Installed: v{installed} | Available: v{avail}{signed_tag} | Variant: {variant}"
+        )
+        can_install = bool(data.get("has_firmware")) and data.get("cached_binary_compatible") is not False
+        self.ota_install_btn.set_sensitive(can_install)
+
+        prog = data.get("station_progress")
+        stage = data.get("station_progress_stage")
+        pct = data.get("station_progress_percent")
+        detail = data.get("station_progress_detail") or prog
+        err = data.get("compatibility_error")
+        notes = str(data.get("release_notes") or "").strip()
+        if err:
+            self.ota_progress_row.set_subtitle(str(err))
+        elif prog:
+            pct_s = f" ({pct}%)" if isinstance(pct, int) else ""
+            self.ota_progress_row.set_subtitle(f"{stage or 'OTA'}{pct_s}: {detail}")
+        elif notes:
+            self.ota_progress_row.set_subtitle(notes[:180].replace("\n", " "))
+        else:
+            self.ota_progress_row.set_subtitle("Sẵn sàng cập nhật không dây." if is_vi else "Ready for wireless OTA.")
+
+    def _refresh_ota_status(self) -> None:
+        if not self.config_store.config.device_token:
+            return
+
+        def _done(res: ApiResult) -> None:
+            if res.ok and isinstance(res.data, dict):
+                payload = res.data.get("data") if isinstance(res.data.get("data"), dict) else res.data
+                self._apply_ota_status_ui(payload)
+
+        self._run_bg(lambda: self.api_client.get_ota_status(), _done)
+
+    def _on_ota_check_clicked(self) -> None:
+        is_vi = self.config_store.config.language == "vi"
+        self.ota_check_btn.set_sensitive(False)
+
+        def _done(res: ApiResult) -> None:
+            self.ota_check_btn.set_sensitive(True)
+            if res.ok and isinstance(res.data, dict):
+                latest = res.data.get("latest_version") or ""
+                avail = bool(res.data.get("update_available"))
+                self.show_toast(
+                    (f"Có bản mới v{latest} sẵn sàng cài OTA!" if is_vi else f"Update v{latest} ready for OTA!")
+                    if avail
+                    else (f"ESP32 đang ở bản mới nhất (v{latest})." if is_vi else f"ESP32 is up to date (v{latest}).")
+                )
+                self._refresh_ota_status()
+            else:
+                self.show_toast(res.error_message or "OTA check failed")
+
+        self._run_bg(lambda: self.api_client.check_ota_update(auto_pull=True, auto_flash=False), _done)
+
+    def _on_ota_install_clicked(self) -> None:
+        is_vi = self.config_store.config.language == "vi"
+        ver = str(self._ota_status_cache.get("latest_version") or self._ota_status_cache.get("version") or "")
+        dialog = Adw.MessageDialog.new(
+            self,
+            "Xác nhận cập nhật OTA không dây" if is_vi else "Confirm Wireless OTA Update",
+            (
+                f"Cập nhật không dây ESP32 lên v{ver}? Toàn bộ Wi-Fi và cấu hình NVS sẽ được giữ nguyên."
+                if is_vi
+                else f"Install v{ver} wirelessly onto ESP32? All Wi-Fi credentials and NVS settings will be preserved."
+            ),
+        )
+        dialog.add_response("cancel", "Hủy" if is_vi else "Cancel")
+        dialog.add_response("install", "Cài đặt ngay" if is_vi else "Install Now")
+        dialog.set_response_appearance("install", Adw.ResponseAppearance.SUGGESTED)
+
+        def _on_resp(_d: Adw.MessageDialog, response: str) -> None:
+            if response != "install":
+                return
+            self.ota_install_btn.set_sensitive(False)
+
+            def _flashed(res: ApiResult) -> None:
+                if res.ok:
+                    self.show_toast("Đã gửi lệnh cập nhật OTA không dây!" if is_vi else "Wireless OTA update dispatched!")
+                    self._ota_poll_remaining = 40
+                    GLib.timeout_add(1500, self._poll_ota_progress_tick)
+                else:
+                    self.ota_install_btn.set_sensitive(True)
+                    self.show_toast(res.error_message or "OTA flash failed")
+
+            self._run_bg(lambda: self.api_client.flash_ota_firmware(), _flashed)
+
+        dialog.connect("response", _on_resp)
+        dialog.present()
+
+    def _poll_ota_progress_tick(self) -> bool:
+        rem = getattr(self, "_ota_poll_remaining", 0)
+        if rem <= 0:
+            return False
+        self._ota_poll_remaining = rem - 1
+        self._refresh_ota_status()
+        stage = self._ota_status_cache.get("station_progress_stage")
+        return stage not in ("rebooting", "failed")

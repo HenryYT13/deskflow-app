@@ -23,8 +23,8 @@ constexpr uint8_t kDeskFlowOtaRootPubKeyV1[91] = {
 constexpr const char* kDeskFlowOtaRootKeyIdV1 =
     "ead333f444e465a87beb43dc930d4e0c24354e77459a91216078605849726f7d";
 
-// Monotonic baseline security counter for DeskFlow v4.0.3.
-constexpr uint32_t kDeskFlowOtaBaselineSecurityVersion = 3;
+// Monotonic baseline security counter for DeskFlow v4.0.7 (strictly > v4.0.6 floor 3).
+constexpr uint32_t kDeskFlowOtaBaselineSecurityVersion = 4;
 
 constexpr Key kDeskFlowOtaTrustedKeys[] = {
     {kDeskFlowOtaRootKeyIdV1, kDeskFlowOtaRootPubKeyV1, sizeof(kDeskFlowOtaRootPubKeyV1), false},

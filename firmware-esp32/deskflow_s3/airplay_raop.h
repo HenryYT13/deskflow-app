@@ -94,11 +94,19 @@ typedef struct {
   df_raop_pcm_cb_t pcm_cb;
 } df_raop_config_t;
 
+typedef struct {
+  uint32_t lock_timeouts;
+  uint32_t rtsp_stack_hwm_bytes;
+  uint32_t rtp_stack_hwm_bytes;
+  uint32_t dacp_stack_hwm_bytes;
+} df_raop_runtime_diag_t;
+
 df_raop_ctx_t *df_raop_start(const df_raop_config_t *cfg);
 void df_raop_stop(df_raop_ctx_t *ctx);
 void df_raop_update_network(df_raop_ctx_t *ctx, uint32_t local_ipv4, const uint8_t mac[6]);
 void df_raop_disconnect_session(df_raop_ctx_t *ctx);
 bool df_raop_get_stats(const df_raop_ctx_t *ctx, df_raop_stats_t *out_stats);
+bool df_raop_get_runtime_diag(const df_raop_ctx_t *ctx, df_raop_runtime_diag_t *out_diag);
 bool df_raop_is_mdns_registered(const df_raop_ctx_t *ctx);
 
 // Non-blocking DACP remote playback control

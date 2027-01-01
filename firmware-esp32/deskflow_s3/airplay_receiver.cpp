@@ -34,12 +34,18 @@ AirPlayReceiver::~AirPlayReceiver() {
   end();
 }
 
-void AirPlayReceiver::lock() const {
+bool AirPlayReceiver::lock(uint32_t timeoutMs) const {
 #if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
   if (_mutex != nullptr) {
-    xSemaphoreTake(_mutex, portMAX_DELAY);
+    if (xSemaphoreTake(_mutex, pdMS_TO_TICKS(timeoutMs)) != pdTRUE) {
+      ++_lockTimeouts;
+      return false;
+    }
   }
+#else
+  (void)timeoutMs;
 #endif
+  return true;
 }
 
 void AirPlayReceiver::unlock() const {
@@ -71,20 +77,21 @@ bool AirPlayReceiver::begin(AudioManager& audio,
   }
 #endif
 
-  lock();
-  _state = AirPlaySnapshot{};
-  _state.safeMaxVolumePct = _safeMaxVolPct;
-  _state.volumePct = _volumePct;
+  if (lock()) {
+    _state = AirPlaySnapshot{};
+    _state.safeMaxVolumePct = _safeMaxVolPct;
+    _state.volumePct = _volumePct;
 #if defined(DESKFLOW_ENABLE_AIRPLAY) && DESKFLOW_ENABLE_AIRPLAY
-  _state.enabled = true;
-  _state.state = AirPlayState::Idle;
-  _initialized = true;
+    _state.enabled = true;
+    _state.state = AirPlayState::Idle;
+    _initialized = true;
 #else
-  _state.enabled = false;
-  _state.state = AirPlayState::Disabled;
-  _initialized = false;
+    _state.enabled = false;
+    _state.state = AirPlayState::Disabled;
+    _initialized = false;
 #endif
-  unlock();
+    unlock();
+  }
 
   return _initialized;
 }
@@ -100,12 +107,13 @@ void AirPlayReceiver::end() {
   if (_audio != nullptr) {
     _audio->releaseSource(AudioSource::AirPlay);
   }
-  lock();
-  _state.serviceRunning = false;
-  _state.mdnsRegistered = false;
-  _state.state = _state.enabled ? AirPlayState::Idle : AirPlayState::Disabled;
-  _uiDirty = true;
-  unlock();
+  if (lock()) {
+    _state.serviceRunning = false;
+    _state.mdnsRegistered = false;
+    _state.state = _state.enabled ? AirPlayState::Idle : AirPlayState::Disabled;
+    _uiDirty = true;
+    unlock();
+  }
   _initialized = false;
 #if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
   if (_mutex != nullptr) {
@@ -132,11 +140,12 @@ void AirPlayReceiver::onWifiConnected(uint32_t localIpv4NetOrder, const uint8_t 
   } else {
     df_raop_update_network(_raop, localIpv4NetOrder, mac);
   }
-  lock();
-  _state.serviceRunning = (_raop != nullptr);
-  _state.mdnsRegistered = df_raop_is_mdns_registered(_raop);
-  _uiDirty = true;
-  unlock();
+  if (lock()) {
+    _state.serviceRunning = (_raop != nullptr);
+    _state.mdnsRegistered = df_raop_is_mdns_registered(_raop);
+    _uiDirty = true;
+    unlock();
+  }
 #else
   (void)localIpv4NetOrder;
   (void)mac;
@@ -148,10 +157,11 @@ void AirPlayReceiver::onWifiDisconnected() {
   if (_raop != nullptr) {
     df_raop_disconnect_session(_raop);
   }
-  lock();
-  _state.mdnsRegistered = false;
-  _uiDirty = true;
-  unlock();
+  if (lock()) {
+    _state.mdnsRegistered = false;
+    _uiDirty = true;
+    unlock();
+  }
 #endif
 }
 
@@ -163,13 +173,15 @@ void AirPlayReceiver::update() {
     _lastDiagMs = now;
     df_raop_stats_t rstats;
     if (df_raop_get_stats(_raop, &rstats)) {
-      lock();
-      _state.packetsReceived = rstats.packets_received;
-      _state.packetsResent = rstats.packets_resent;
-      _state.packetsDropped = rstats.packets_dropped;
-      _state.rtpBufferedFrames = rstats.rtp_buffered_frames;
-      const AirPlayState st = _state.state;
-      unlock();
+      AirPlayState st = AirPlayState::Idle;
+      if (lock()) {
+        _state.packetsReceived = rstats.packets_received;
+        _state.packetsResent = rstats.packets_resent;
+        _state.packetsDropped = rstats.packets_dropped;
+        _state.rtpBufferedFrames = rstats.rtp_buffered_frames;
+        st = _state.state;
+        unlock();
+      }
 
       if (st == AirPlayState::Playing || st == AirPlayState::Buffering) {
         const AudioDiagnostics ad = _audio ? _audio->diagnostics() : AudioDiagnostics{};
@@ -195,14 +207,14 @@ void AirPlayReceiver::update() {
 }
 
 bool AirPlayReceiver::isRunning() const {
-  lock();
+  if (!lock()) return false;
   bool r = _state.serviceRunning;
   unlock();
   return r;
 }
 
 bool AirPlayReceiver::isSessionActive() const {
-  lock();
+  if (!lock()) return false;
   bool a = (_state.state == AirPlayState::Connected ||
             _state.state == AirPlayState::Buffering ||
             _state.state == AirPlayState::Playing ||
@@ -212,14 +224,14 @@ bool AirPlayReceiver::isSessionActive() const {
 }
 
 bool AirPlayReceiver::isPlaying() const {
-  lock();
+  if (!lock()) return false;
   bool p = (_state.state == AirPlayState::Playing);
   unlock();
   return p;
 }
 
 bool AirPlayReceiver::consumeUiDirty() {
-  lock();
+  if (!lock()) return false;
   bool d = _uiDirty;
   _uiDirty = false;
   unlock();
@@ -227,7 +239,7 @@ bool AirPlayReceiver::consumeUiDirty() {
 }
 
 void AirPlayReceiver::adjustVolumeDelta(int deltaPct) {
-  lock();
+  if (!lock()) return;
   int next = static_cast<int>(_volumePct) + deltaPct;
   if (next < 0) next = 0;
   if (next > _safeMaxVolPct) next = _safeMaxVolPct;
@@ -271,9 +283,12 @@ void AirPlayReceiver::disconnectSession() {
 }
 
 AirPlaySnapshot AirPlayReceiver::snapshot() const {
-  lock();
-  AirPlaySnapshot copy = _state;
-  unlock();
+  AirPlaySnapshot copy;
+  if (lock()) {
+    copy = _state;
+    unlock();
+  }
+  copy.lockTimeouts = _lockTimeouts;
 #if defined(ESP32) && defined(DESKFLOW_ENABLE_AIRPLAY) && DESKFLOW_ENABLE_AIRPLAY && !defined(DESKFLOW_HOST_TEST)
   if (_raop != nullptr) {
     df_raop_dacp_status_t ds;
@@ -284,6 +299,13 @@ AirPlaySnapshot AirPlayReceiver::snapshot() const {
       copy.dacpCmdSent = ds.cmds_sent;
       copy.dacpCmdOk = ds.cmds_ok;
       copy.dacpCmdFail = ds.cmds_failed;
+    }
+    df_raop_runtime_diag_t rd;
+    if (df_raop_get_runtime_diag(_raop, &rd)) {
+      copy.lockTimeouts += rd.lock_timeouts;
+      copy.rtspStackHighWaterBytes = rd.rtsp_stack_hwm_bytes;
+      copy.rtpStackHighWaterBytes = rd.rtp_stack_hwm_bytes;
+      copy.dacpStackHighWaterBytes = rd.dacp_stack_hwm_bytes;
     }
   }
 #endif
@@ -313,22 +335,23 @@ void AirPlayReceiver::onRaopPcm(void* userCtx, const int16_t* stereoPcm, size_t 
 bool AirPlayReceiver::handleRaopEvent(const df_raop_event_t* evt) {
   switch (evt->type) {
     case DF_RAOP_EVT_CONNECTED: {
-      lock();
-      _state.state = AirPlayState::Connected;
-      _state.hasMetadata = false;
-      _state.title[0] = '\0';
-      _state.artist[0] = '\0';
-      _state.album[0] = '\0';
-      _state.progressPct = 0;
-      _state.positionSec = 0;
-      _state.durationSec = 0;
-      if (evt->client_ip) {
-        strncpy(_state.clientIp, evt->client_ip, sizeof(_state.clientIp) - 1);
-        _state.clientIp[sizeof(_state.clientIp) - 1] = '\0';
+      if (lock()) {
+        _state.state = AirPlayState::Connected;
+        _state.hasMetadata = false;
+        _state.title[0] = '\0';
+        _state.artist[0] = '\0';
+        _state.album[0] = '\0';
+        _state.progressPct = 0;
+        _state.positionSec = 0;
+        _state.durationSec = 0;
+        if (evt->client_ip) {
+          strncpy(_state.clientIp, evt->client_ip, sizeof(_state.clientIp) - 1);
+          _state.clientIp[sizeof(_state.clientIp) - 1] = '\0';
+        }
+        _state.sessionsTotal++;
+        _uiDirty = true;
+        unlock();
       }
-      _state.sessionsTotal++;
-      _uiDirty = true;
-      unlock();
       return true;
     }
 
@@ -356,14 +379,15 @@ bool AirPlayReceiver::handleRaopEvent(const df_raop_event_t* evt) {
         *evt->jitter_buf_bytes_out = DESKFLOW_AIRPLAY_JITTER_BUF_BYTES;
       }
 
-      lock();
-      _state.state = AirPlayState::Buffering;
-      if (evt->codec_name) {
-        strncpy(_state.codec, evt->codec_name, sizeof(_state.codec) - 1);
-        _state.codec[sizeof(_state.codec) - 1] = '\0';
+      if (lock()) {
+        _state.state = AirPlayState::Buffering;
+        if (evt->codec_name) {
+          strncpy(_state.codec, evt->codec_name, sizeof(_state.codec) - 1);
+          _state.codec[sizeof(_state.codec) - 1] = '\0';
+        }
+        _uiDirty = true;
+        unlock();
       }
-      _uiDirty = true;
-      unlock();
       return true;
     }
 
@@ -371,10 +395,11 @@ bool AirPlayReceiver::handleRaopEvent(const df_raop_event_t* evt) {
       if (_audio != nullptr) {
         _audio->setStreamPaused(AudioSource::AirPlay, false);
       }
-      lock();
-      _state.state = AirPlayState::Playing;
-      _uiDirty = true;
-      unlock();
+      if (lock()) {
+        _state.state = AirPlayState::Playing;
+        _uiDirty = true;
+        unlock();
+      }
       return true;
     }
 
@@ -382,12 +407,13 @@ bool AirPlayReceiver::handleRaopEvent(const df_raop_event_t* evt) {
       if (_audio != nullptr) {
         _audio->setStreamPaused(AudioSource::AirPlay, true);
       }
-      lock();
-      if (_state.state == AirPlayState::Playing || _state.state == AirPlayState::Buffering) {
-        _state.state = AirPlayState::Paused;
+      if (lock()) {
+        if (_state.state == AirPlayState::Playing || _state.state == AirPlayState::Buffering) {
+          _state.state = AirPlayState::Paused;
+        }
+        _uiDirty = true;
+        unlock();
       }
-      _uiDirty = true;
-      unlock();
       return true;
     }
 
@@ -396,28 +422,30 @@ bool AirPlayReceiver::handleRaopEvent(const df_raop_event_t* evt) {
         _audio->releaseSource(AudioSource::AirPlay);
       }
       releaseJitterBuffer();
-      lock();
-      _state.state = AirPlayState::Idle;
-      _state.hasMetadata = false;
-      _state.title[0] = '\0';
-      _state.artist[0] = '\0';
-      _state.album[0] = '\0';
-      _state.clientIp[0] = '\0';
-      _state.progressPct = 0;
-      _state.positionSec = 0;
-      _state.durationSec = 0;
-      _uiDirty = true;
-      unlock();
+      if (lock()) {
+        _state.state = AirPlayState::Idle;
+        _state.hasMetadata = false;
+        _state.title[0] = '\0';
+        _state.artist[0] = '\0';
+        _state.album[0] = '\0';
+        _state.clientIp[0] = '\0';
+        _state.progressPct = 0;
+        _state.positionSec = 0;
+        _state.durationSec = 0;
+        _uiDirty = true;
+        unlock();
+      }
       return true;
     }
 
     case DF_RAOP_EVT_VOLUME: {
       const uint8_t mapped = mapAirPlayDbToSafePercent(evt->volume_db, _safeMaxVolPct);
-      lock();
-      _volumePct = mapped;
-      _state.volumePct = mapped;
-      _uiDirty = true;
-      unlock();
+      if (lock()) {
+        _volumePct = mapped;
+        _state.volumePct = mapped;
+        _uiDirty = true;
+        unlock();
+      }
       if (_audio != nullptr && _audio->isSourceActive(AudioSource::AirPlay)) {
         _audio->setVolumePercent(mapped);
       }
@@ -425,35 +453,37 @@ bool AirPlayReceiver::handleRaopEvent(const df_raop_event_t* evt) {
     }
 
     case DF_RAOP_EVT_METADATA: {
-      lock();
-      if (evt->meta.has_title) {
-        strncpy(_state.title, evt->meta.title, sizeof(_state.title) - 1);
-        _state.title[sizeof(_state.title) - 1] = '\0';
+      if (lock()) {
+        if (evt->meta.has_title) {
+          strncpy(_state.title, evt->meta.title, sizeof(_state.title) - 1);
+          _state.title[sizeof(_state.title) - 1] = '\0';
+        }
+        if (evt->meta.has_artist) {
+          strncpy(_state.artist, evt->meta.artist, sizeof(_state.artist) - 1);
+          _state.artist[sizeof(_state.artist) - 1] = '\0';
+        }
+        if (evt->meta.has_album) {
+          strncpy(_state.album, evt->meta.album, sizeof(_state.album) - 1);
+          _state.album[sizeof(_state.album) - 1] = '\0';
+        }
+        _state.hasMetadata = (_state.title[0] != '\0' || _state.artist[0] != '\0');
+        _uiDirty = true;
+        unlock();
       }
-      if (evt->meta.has_artist) {
-        strncpy(_state.artist, evt->meta.artist, sizeof(_state.artist) - 1);
-        _state.artist[sizeof(_state.artist) - 1] = '\0';
-      }
-      if (evt->meta.has_album) {
-        strncpy(_state.album, evt->meta.album, sizeof(_state.album) - 1);
-        _state.album[sizeof(_state.album) - 1] = '\0';
-      }
-      _state.hasMetadata = (_state.title[0] != '\0' || _state.artist[0] != '\0');
-      _uiDirty = true;
-      unlock();
       return true;
     }
 
     case DF_RAOP_EVT_PROGRESS: {
-      lock();
-      _state.positionSec = evt->position_sec;
-      _state.durationSec = evt->duration_sec;
-      if (evt->duration_sec > 0) {
-        uint32_t pct = (evt->position_sec * 100U) / evt->duration_sec;
-        _state.progressPct = (pct > 100U) ? 100U : static_cast<uint8_t>(pct);
+      if (lock()) {
+        _state.positionSec = evt->position_sec;
+        _state.durationSec = evt->duration_sec;
+        if (evt->duration_sec > 0) {
+          uint32_t pct = (evt->position_sec * 100U) / evt->duration_sec;
+          _state.progressPct = (pct > 100U) ? 100U : static_cast<uint8_t>(pct);
+        }
+        _uiDirty = true;
+        unlock();
       }
-      _uiDirty = true;
-      unlock();
       return true;
     }
 

@@ -495,6 +495,27 @@ public final class DeskFlowAPIClient: ObservableObject {
         return resp.statistics
     }
 
+    public func getOtaStatus() async throws -> OtaStatus {
+        let request = try makeRequest(path: "/api/app/control/ota/status", method: "GET", body: Optional<String>.none, authenticated: true)
+        let data = try await perform(request)
+        let resp: OtaStatusResponse = try decode(data)
+        guard let status = resp.data else { throw DeskFlowAPIError.invalidResponse }
+        return status
+    }
+
+    public func checkOtaUpdate(autoPull: Bool = true, autoFlash: Bool = false, force: Bool = false, variant: String? = nil) async throws -> OtaCheckUpdateResponse {
+        let body = OtaCheckUpdateRequest(autoPull: autoPull, autoFlash: autoFlash, force: force, variant: variant)
+        let request = try makeRequest(path: "/api/app/control/ota/check-update", method: "POST", body: body, authenticated: true)
+        let data = try await perform(request)
+        return try decode(data)
+    }
+
+    public func flashOta(variant: String? = nil) async throws -> OtaFlashResponse {
+        let request = try makeRequest(path: "/api/app/control/ota/flash", method: "POST", body: OtaFlashRequest(variant: variant), authenticated: true)
+        let data = try await perform(request)
+        return try decode(data)
+    }
+
     private func decode<T: Decodable>(_ data: Data) throws -> T {
         do { return try jsonDecoder.decode(T.self, from: data) }
         catch { throw DeskFlowAPIError.invalidResponse }

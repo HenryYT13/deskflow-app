@@ -43,9 +43,11 @@
 #include "sd_audio_player.h"
 #include "airplay_receiver.h"
 #include "speaker_tone.h"
+#include "s3_runtime_diag.h"
 #include <driver/gpio.h>
 #include <esp_sntp.h>
 #include <esp_system.h>
+#include <esp_heap_caps.h>
 
 // Network status indicator levels (declared early for Arduino .ino auto-prototypes)
 enum class NetworkIndicatorState : uint8_t {
@@ -277,6 +279,79 @@ bool calForceRedraw = true;
 
 Preferences prefs;
 
+// Runtime diagnostics, bounded loop phase watchdog, and zero-churn log ring
+deskflow::diag::LoopDiagTracker loopDiag;
+deskflow::diag::LogRingBuffer<4096> serverLogRing;
+int bootResetReason = 0;
+uint32_t mqttReconnectCount = 0;
+uint32_t nvsWritesPerformed = 0;
+uint32_t nvsWritesSkipped = 0;
+
+#if defined(ARDUINOJSON_VERSION_MAJOR) && (ARDUINOJSON_VERSION_MAJOR >= 7)
+struct S3PsramJsonV7Allocator : ArduinoJson::Allocator {
+  void* allocate(size_t size) override {
+    return MemoryManager::allocatePSRAM(size, true, "json_psram");
+  }
+  void deallocate(void* ptr) override {
+    MemoryManager::free(ptr);
+  }
+  void* reallocate(void* ptr, size_t newSize) override {
+    return MemoryManager::reallocate(ptr, newSize, AllocPolicy::PreferPsram, "json_psram");
+  }
+};
+static S3PsramJsonV7Allocator s3PsramJsonAllocator;
+#endif
+
+static inline bool nvsPutBoolIfChanged(const char* key, bool val) {
+  if (prefs.isKey(key) && prefs.getBool(key, !val) == val) {
+    ++nvsWritesSkipped;
+    return false;
+  }
+  prefs.putBool(key, val);
+  ++nvsWritesPerformed;
+  return true;
+}
+
+static inline bool nvsPutIntIfChanged(const char* key, int32_t val) {
+  if (prefs.isKey(key) && prefs.getInt(key, val ^ 1) == val) {
+    ++nvsWritesSkipped;
+    return false;
+  }
+  prefs.putInt(key, val);
+  ++nvsWritesPerformed;
+  return true;
+}
+
+static inline bool nvsPutUIntIfChanged(const char* key, uint32_t val) {
+  if (prefs.isKey(key) && prefs.getUInt(key, val ^ 1U) == val) {
+    ++nvsWritesSkipped;
+    return false;
+  }
+  prefs.putUInt(key, val);
+  ++nvsWritesPerformed;
+  return true;
+}
+
+static inline bool nvsPutULong64IfChanged(const char* key, uint64_t val) {
+  if (prefs.isKey(key) && prefs.getULong64(key, val ^ 1ULL) == val) {
+    ++nvsWritesSkipped;
+    return false;
+  }
+  prefs.putULong64(key, val);
+  ++nvsWritesPerformed;
+  return true;
+}
+
+static inline bool nvsPutStringIfChanged(const char* key, const String& val) {
+  if (prefs.isKey(key) && prefs.getString(key, "") == val) {
+    ++nvsWritesSkipped;
+    return false;
+  }
+  prefs.putString(key, val);
+  ++nvsWritesPerformed;
+  return true;
+}
+
 // The portal password is never logged or served by the web interface.
 String apPassword;
 bool apStorageReady = false;
@@ -393,7 +468,11 @@ void startWifiRecoveryScan() {
 void completeWifiScan(int networkCount) {
   if (!wifiScanInProgress && networkCount < 0) return;
 
+#if defined(ARDUINOJSON_VERSION_MAJOR) && (ARDUINOJSON_VERSION_MAJOR >= 7)
+  JsonDocument doc(&s3PsramJsonAllocator);
+#else
   DynamicJsonDocument doc(8192);
+#endif
   deserializeJson(doc, wifiListJson);
   JsonArray savedArr = doc.as<JsonArray>();
   String bestSSID = "";
@@ -601,6 +680,7 @@ bool isWakeupCheckActive = false;
 unsigned long wakeupCheckDeadlineMs = 0;
 bool pendingOtaRequest = false;
 unsigned long otaErrorUntil = 0;
+String otaLastErrorDetail = "";
 String customBootTitle = "DeskFlow Station";
 String customBootSub = "v" DESKFLOW_FW_VERSION;
 String customBootBmp = ""; // 16x16 1-bit bitmap encoded as 64 hex chars (or 32x32 as 256 hex chars)
@@ -811,7 +891,7 @@ void updateLedEffects() {
   strip.show();
 }
 
-String serverLogs = "[SYSTEM] DeskFlow Station Ready.\n";
+// Fixed ring buffer serverLogRing replaces dynamic String serverLogs to prevent SRAM fragmentation.
 bool screenNeedUpdate = true;
 String lastRenderedView = "";
 
@@ -1018,6 +1098,57 @@ void printCenteredText(String text, int y, int size, uint16_t color) {
   printCenteredText(text, y, size, color, themeBg);
 }
 
+// Draws text horizontally centered on 240px ST7789, dynamically scaling down from
+// vnFont12 -> compact 6x8 ASCII -> 2 balanced lines so long references NEVER clip or truncate.
+void drawCenteredFitText(const String& text, int y, uint16_t color, uint16_t bg, int* outNextY = nullptr) {
+  if (!tft) return;
+  const int maxW = 228;
+  int vnW = vnTextWidth(vnFont12, text.c_str());
+  if (vnW <= maxW) {
+    int x = max(0, (240 - vnW) / 2);
+    int yAdj = max(0, y - 5);
+    vnDrawText(tft, vnFont12, x, yAdj, text.c_str(), color, bg);
+    if (outNextY) *outNextY = y + 15;
+    return;
+  }
+  if (!hasNonAscii(text)) {
+    int asciiW = (int)text.length() * 6;
+    if (asciiW <= 234) {
+      int x = max(0, (240 - asciiW) / 2);
+      tft->setTextSize(1);
+      tft->setTextColor(color, bg);
+      tft->setCursor(x, y);
+      tft->print(text);
+      if (outNextY) *outNextY = y + 12;
+      return;
+    }
+    // Split into 2 balanced centered lines without truncating a single character
+    int len = (int)text.length();
+    int mid = len / 2;
+    int splitAt = -1;
+    for (int d = 0; d <= len / 3; ++d) {
+      if (mid + d < len && text.charAt(mid + d) == ' ') { splitAt = mid + d; break; }
+      if (mid - d > 0 && text.charAt(mid - d) == ' ') { splitAt = mid - d; break; }
+    }
+    String line1 = (splitAt > 0) ? text.substring(0, splitAt) : text.substring(0, mid);
+    String line2 = (splitAt > 0) ? text.substring(splitAt + 1) : text.substring(mid);
+    line1.trim();
+    line2.trim();
+    tft->setTextSize(1);
+    tft->setTextColor(color, bg);
+    tft->setCursor(max(0, (240 - (int)line1.length() * 6) / 2), y);
+    tft->print(line1);
+    tft->setCursor(max(0, (240 - (int)line2.length() * 6) / 2), y + 10);
+    tft->print(line2);
+    if (outNextY) *outNextY = y + 22;
+    return;
+  }
+  // Fallback for long non-ASCII text: center vnFont12 cleanly within bounds
+  int x = max(0, (240 - vnW) / 2);
+  vnDrawText(tft, vnFont12, x, max(0, y - 5), text.c_str(), color, bg);
+  if (outNextY) *outNextY = y + 15;
+}
+
 void printBigWrappedCenteredText(String text, int centerY, int size, uint16_t color, int maxCharsPerLine, int lineSpacing, uint16_t bg) {
   if (!tft) return;
   text.trim();
@@ -1140,12 +1271,17 @@ void drawWeatherWebIcon(int cx, int cy) {
 
 void addLog(String tag, String msg) {
   unsigned long s = millis() / 1000;
-  char buf[16];
-  sprintf(buf, "[%02d:%02d] ", (int)(s / 60), (int)(s % 60));
-  String line = String(buf) + "[" + tag + "] " + msg + "\n";
-  serverLogs += line;
-  if (serverLogs.length() > 4500) serverLogs = serverLogs.substring(2000);
-  Serial.print(line);
+  char prefix[32];
+  snprintf(prefix, sizeof(prefix), "[%02d:%02d] [", (int)(s / 60), (int)(s % 60));
+  serverLogRing.appendStr(prefix);
+  serverLogRing.appendStr(tag.c_str());
+  serverLogRing.appendStr("] ");
+  serverLogRing.appendStr(msg.c_str());
+  serverLogRing.appendStr("\n");
+  Serial.print(prefix);
+  Serial.print(tag);
+  Serial.print("] ");
+  Serial.println(msg);
 }
 
 void initBuzzer() {
@@ -2853,6 +2989,66 @@ void drawWakeupCheckView(bool viewChanged) {
   printCenteredText(String(rem) + "s", 190, 2, COL_CYAN, COL_CARD);
 }
 
+static void drawOtaProgressScreen(const char* title, const char* subtitle, int pct, uint16_t accentCol) {
+  if (!tft) return;
+  tft->fillScreen(COL_BG);
+  tft->fillRoundRect(10, 12, 220, 34, 8, COL_CARD);
+  tft->drawRoundRect(10, 12, 220, 34, 8, accentCol);
+  printCenteredText(tr("CẬP NHẬT OTA", "WIRELESS OTA"), 22, 1, accentCol, COL_CARD);
+  printCenteredText(title, 96, 1, COL_WHITE, COL_BG);
+  if (subtitle && subtitle[0]) {
+    drawCenteredFitText(String(subtitle), 124, COL_MUTED, COL_BG);
+  }
+  if (pct >= 0) {
+    int clamped = constrain(pct, 0, 100);
+    drawProgressBarSmooth(24, 166, 192, 16, clamped, accentCol);
+    char pctBuf[16];
+    snprintf(pctBuf, sizeof(pctBuf), "%d%%", clamped);
+    printCenteredText(pctBuf, 194, 2, COL_WHITE, COL_BG);
+  }
+  printCenteredText(tr("Không tắt nguồn thiết bị", "Do not power off device"), 268, 1, COL_AMBER, COL_BG);
+  if (s3Display.isDoubleBuffered() && tft == s3Display.renderTarget()) {
+    s3Display.present(false);
+  }
+}
+
+static void publishOtaProgressMqtt(const char* status, const char* stage, int percent, const char* detail) {
+  if (!mqtt.connected()) return;
+  char payload[224];
+  snprintf(payload, sizeof(payload),
+           "{\"action\":\"ota_progress\",\"status\":\"%s\",\"stage\":\"%s\",\"percent\":%d,\"detail\":\"%s\"}",
+           status ? status : "",
+           stage ? stage : "",
+           percent,
+           detail ? detail : "");
+  mqtt.publish("deskflow/status_update", payload);
+  mqtt.loop();
+}
+
+static void onOtaStageProgress(deskflow::ota::Stage stage, uint8_t percent, void*) {
+  const char* stageStr = deskflow::ota::stageName(stage);
+  if (stage == deskflow::ota::Stage::checking) {
+    drawOtaProgressScreen(tr("Đang kiểm tra bản cập nhật...", "Checking for updates..."),
+                          tr("Xác thực manifest ECDSA", "Verifying ECDSA manifest"), -1, COL_CYAN);
+    publishOtaProgressMqtt("verifying_manifest", stageStr, 0, "checking_manifest");
+  } else if (stage == deskflow::ota::Stage::downloading) {
+    char sub[48];
+    snprintf(sub, sizeof(sub), "%s %u%%", tr("Đang tải firmware", "Downloading firmware"), (unsigned)percent);
+    drawOtaProgressScreen(tr("Đang tải bản cập nhật...", "Downloading update..."), sub, (int)percent, COL_CYAN);
+    char stBuf[32];
+    snprintf(stBuf, sizeof(stBuf), "downloading:%u%%", (unsigned)percent);
+    publishOtaProgressMqtt(stBuf, stageStr, (int)percent, sub);
+  } else if (stage == deskflow::ota::Stage::verifying) {
+    drawOtaProgressScreen(tr("Đang kiểm tra toàn vẹn...", "Verifying firmware..."),
+                          "SHA-256 & image header", 100, COL_AMBER);
+    publishOtaProgressMqtt("verifying_sha256", stageStr, 100, "verifying_sha256");
+  } else if (stage == deskflow::ota::Stage::installing) {
+    drawOtaProgressScreen(tr("Đang cài đặt vào phân vùng mới...", "Installing to OTA slot..."),
+                          tr("Giữ nguyên dữ liệu & Wi-Fi", "Preserving settings & Wi-Fi"), 100, COL_GREEN);
+    publishOtaProgressMqtt("installing", stageStr, 100, "activating_slot");
+  }
+}
+
 void performOtaUpdate(const String& url, const String& ver) {
   // Never trust MQTT-supplied URLs or versions; verify ECDSA P-256 signed manifest
   // from fixed HTTPS origin against the provisioned device trust store.
@@ -2861,30 +3057,52 @@ void performOtaUpdate(const String& url, const String& ver) {
   const char* variant = (DESKFLOW_ENABLE_EXTERNAL_SPEAKER || DESKFLOW_ENABLE_AIRPLAY)
                             ? "esp32s3-speaker-airplay"
                             : "esp32s3-standard";
-  if (mqtt.connected()) {
-    mqtt.publish("deskflow/status_update", "{\"action\":\"ota_progress\",\"status\":\"verifying_manifest\"}");
+
+  if (WiFi.status() != WL_CONNECTED) {
+    otaLastErrorDetail = "failed:wifi_offline";
+    addLog("OTA", "Blocked OTA: Wi-Fi disconnected");
+    drawOtaProgressScreen(tr("Cập nhật thất bại", "Update failed"), otaLastErrorDetail.c_str(), -1, 0xF800);
+    otaErrorUntil = millis() + 5000UL;
+    lastMenuSignature = "";
+    screenNeedUpdate = true;
+    return;
   }
+
+  // Stop competing audio / AirPlay / alarms cleanly before erasing/writing SPI flash
+  stopMorsePlayback();
+  melodyStop();
+  alarmTuneStop();
+  isAlarmActive = false;
+#if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  airplayReceiver.disconnectSession();
+  sdAudioPlayer.stop();
+  audioManager.stopAllAudio();
+#endif
+
+  drawOtaProgressScreen(tr("Đang kiểm tra bản cập nhật...", "Checking for updates..."), variant, -1, COL_CYAN);
+  publishOtaProgressMqtt("verifying_manifest", "checking", 0, variant);
+
   const char* statusCode = "failed:verification_unavailable";
   const deskflow::ota::Result res = deskflow::ota::executeSignedHttpsOta(
       deskflow::ota::Target::s3,
       variant,
       DESKFLOW_FW_VERSION,
       deskflow::ota::kDeskFlowOtaBaselineSecurityVersion,
-      statusCode);
+      statusCode,
+      &onOtaStageProgress,
+      nullptr);
   addLog("OTA", String("Signed OTA result: ") + statusCode);
-  if (mqtt.connected()) {
-    String payload = String("{\"action\":\"ota_progress\",\"status\":\"") + statusCode + "\"}";
-    mqtt.publish("deskflow/status_update", payload.c_str());
-  }
   if (res == deskflow::ota::Result::ok) {
-    if (mqtt.connected()) {
-      mqtt.publish("deskflow/status_update", "{\"action\":\"ota_progress\",\"status\":\"rebooting\"}");
-      mqtt.loop();
-    }
-    delay(250);
+    drawOtaProgressScreen(tr("Cập nhật thành công!", "Update successful!"),
+                          tr("Đang khởi động lại...", "Restarting..."), 100, COL_GREEN);
+    publishOtaProgressMqtt("rebooting", "rebooting", 100, "applied");
+    delay(450);
     ESP.restart();
     return;
   }
+  otaLastErrorDetail = String(statusCode);
+  publishOtaProgressMqtt(statusCode, "failed", 0, statusCode);
+  drawOtaProgressScreen(tr("Cập nhật thất bại", "Update failed"), statusCode, -1, 0xF800);
   otaErrorUntil = millis() + 5000UL;
   lastMenuSignature = "";
   screenNeedUpdate = true;
@@ -2916,10 +3134,9 @@ void drawPhysicalScreen() {
   if (!tft) return;
 
   if (otaErrorUntil && (long)(otaErrorUntil - millis()) > 0 && !isAlarmActive) {
-    tft->fillScreen(COL_BG);
-    printCenteredText("OTA BLOCKED", 120, 2, 0xF800, COL_BG);
-    printCenteredText("Verification unavailable", 155, 1, COL_WHITE, COL_BG);
-    if (s3Display.isDoubleBuffered() && tft == s3Display.renderTarget()) s3Display.present(true);
+    drawOtaProgressScreen(tr("Cập nhật thất bại", "Update failed"),
+                          otaLastErrorDetail.length() > 0 ? otaLastErrorDetail.c_str() : "failed:unknown",
+                          -1, 0xF800);
     return;
   }
 
@@ -3556,15 +3773,15 @@ void loadDonateCache() {
 }
 
 void saveDonateCache() {
-  prefs.putBool("don_cfg", donateConfigured);
-  prefs.putString("don_id", donateSessionId);
-  prefs.putString("don_code", donatePaymentCode);
-  prefs.putInt("don_sz", donateQrSize);
-  prefs.putString("don_bits", donateQrBits);
-  prefs.putString("don_ref", donateReference);
-  prefs.putString("don_bank", donateBank);
-  prefs.putInt("don_cnt", donateConfirmedCount);
-  prefs.putULong64("don_amt", donateConfirmedAmount);
+  nvsPutBoolIfChanged("don_cfg", donateConfigured);
+  nvsPutStringIfChanged("don_id", donateSessionId);
+  nvsPutStringIfChanged("don_code", donatePaymentCode);
+  nvsPutIntIfChanged("don_sz", donateQrSize);
+  nvsPutStringIfChanged("don_bits", donateQrBits);
+  nvsPutStringIfChanged("don_ref", donateReference);
+  nvsPutStringIfChanged("don_bank", donateBank);
+  nvsPutIntIfChanged("don_cnt", donateConfirmedCount);
+  nvsPutULong64IfChanged("don_amt", donateConfirmedAmount);
 }
 
 void drawDonateThanksOverlay() {
@@ -3601,16 +3818,16 @@ void drawDonateView(bool viewChanged) {
     drawUtf8Text(176, 28, "CACHE", 1, COL_AMBER, COL_BG, 56);
   }
 
-  int cardBottomY = 236;
+  int cardBottomY = 224;
   if (donateConfigured && donateQrSize >= 21 && donateQrBits.length() > 0) {
     // Exact integer module scale with guaranteed >= 4-module pure white quiet zone
-    int cell = max(2, min(5, 224 / (donateQrSize + 8)));
+    // Sized <= 184px so bank name, full transfer reference, instructions and stats fit cleanly above footer (y=296)
+    int cell = max(2, min(5, 184 / (donateQrSize + 8)));
     int quietPx = 4 * cell;
     int qrPx = donateQrSize * cell;
     int cardW = qrPx + quietPx * 2;
     int cardX = (240 - cardW) / 2;
-    int cardY = 44;
-    if (cardW > 196) cardY = 42;
+    int cardY = 42;
     cardBottomY = cardY + cardW;
 
     // Pure white quiet zone + high-contrast pure black modules
@@ -3630,39 +3847,45 @@ void drawDonateView(bool viewChanged) {
       }
     }
   } else {
-    tft->fillRoundRect(16, 54, 208, 164, 10, COL_CARD);
-    tft->drawRoundRect(16, 54, 208, 164, 10, COL_BORDER);
-    printCenteredText(tr("Chưa có mã VietQR", "VietQR Unavailable"), 116, 1, COL_AMBER, COL_CARD);
-    printCenteredText(tr("Kết nối Wi-Fi để đồng bộ", "Connect Wi-Fi to sync"), 138, 1, COL_MUTED, COL_CARD);
-    cardBottomY = 224;
+    tft->fillRoundRect(16, 52, 208, 156, 10, COL_CARD);
+    tft->drawRoundRect(16, 52, 208, 156, 10, COL_BORDER);
+    printCenteredText(tr("Chưa có mã VietQR", "VietQR Unavailable"), 112, 1, COL_AMBER, COL_CARD);
+    printCenteredText(tr("Kết nối Wi-Fi để đồng bộ", "Connect Wi-Fi to sync"), 134, 1, COL_MUTED, COL_CARD);
+    cardBottomY = 212;
   }
 
-  // Bank, transfer reference & verified community totals
-  int infoY = min(246, cardBottomY + 6);
-  if (donateBank.length() > 0 || donateReference.length() > 0) {
-    String refLine = donateBank;
-    if (donateReference.length() > 0) {
-      if (refLine.length() > 0) refLine += " • ";
-      refLine += donateReference;
-    }
-    printCenteredText(refLine, infoY, 1, COL_WHITE, COL_BG);
-    infoY += 16;
+  // Dedicated centered lines: (1) Bank name, (2) Full transfer reference (never truncated),
+  // (3) Donation instruction, (4) Community confirmed statistics.
+  int infoY = min(230, cardBottomY + 6);
+  if (donateBank.length() > 0) {
+    drawCenteredFitText(donateBank, infoY, COL_WHITE, COL_BG, &infoY);
   }
-  printCenteredText(tr("Quét VietQR • Nhập số tiền tùy ý", "Scan VietQR • Enter any amount"), infoY, 1, COL_CYAN, COL_BG);
-  infoY += 16;
+  if (donateReference.length() > 0) {
+    drawCenteredFitText(donateReference, infoY, COL_AMBER, COL_BG, &infoY);
+  }
+  drawCenteredFitText(tr("Quét VietQR • Nhập số tiền tùy ý", "Scan VietQR • Enter any amount"), infoY, COL_CYAN, COL_BG, &infoY);
 
   String statsLine = String(tr("Đã nhận: ", "Confirmed: ")) + formatVndDots(donateConfirmedAmount) +
                      (stationEnglish ? " VND (" : " đ (") + String(donateConfirmedCount) + ")";
-  printCenteredText(statsLine, min(302, infoY), 1, COL_GREEN, COL_BG);
+  drawCenteredFitText(statsLine, min(282, infoY), COL_GREEN, COL_BG);
 }
 
 void saveNetworkToArray(String ssid, String pass) {
+#if defined(ARDUINOJSON_VERSION_MAJOR) && (ARDUINOJSON_VERSION_MAJOR >= 7)
+  JsonDocument oldDoc(&s3PsramJsonAllocator);
+  deserializeJson(oldDoc, wifiListJson);
+  JsonArray oldArr = oldDoc.as<JsonArray>();
+
+  // Place most recently configured network at index 0 so boot tries it first.
+  JsonDocument newDoc(&s3PsramJsonAllocator);
+#else
   DynamicJsonDocument oldDoc(8192);
   deserializeJson(oldDoc, wifiListJson);
   JsonArray oldArr = oldDoc.as<JsonArray>();
 
   // Place most recently configured network at index 0 so boot tries it first.
   DynamicJsonDocument newDoc(8192);
+#endif
   JsonArray newArr = newDoc.to<JsonArray>();
   JsonObject first = newArr.createNestedObject();
   first["ssid"] = ssid;
@@ -3679,12 +3902,16 @@ void saveNetworkToArray(String ssid, String pass) {
   String newJson;
   serializeJson(newDoc, newJson);
   wifiListJson = newJson;
-  prefs.putString("wifi_array", wifiListJson);
+  nvsPutStringIfChanged("wifi_array", wifiListJson);
   addLog("WIFI", "Da luu mang [" + ssid + "] vao NVS (tong=" + String(newArr.size()) + ").");
 }
 
 void removeNetworkFromArray(String ssid) {
+#if defined(ARDUINOJSON_VERSION_MAJOR) && (ARDUINOJSON_VERSION_MAJOR >= 7)
+  JsonDocument doc(&s3PsramJsonAllocator);
+#else
   DynamicJsonDocument doc(8192);
+#endif
   deserializeJson(doc, wifiListJson);
   JsonArray arr = doc.as<JsonArray>();
 
@@ -3698,7 +3925,7 @@ void removeNetworkFromArray(String ssid) {
   String newJson;
   serializeJson(doc, newJson);
   wifiListJson = newJson;
-  prefs.putString("wifi_array", wifiListJson);
+  nvsPutStringIfChanged("wifi_array", wifiListJson);
   addLog("WIFI", "Da xoa mang [" + ssid + "].");
 }
 
@@ -3706,7 +3933,11 @@ void autoConnectMultiWiFi() {
   // Never scan synchronously from setup() or loop(). Start with the first
   // persisted credential; the recovery state machine can scan asynchronously
   // after this bounded connection attempt fails.
+#if defined(ARDUINOJSON_VERSION_MAJOR) && (ARDUINOJSON_VERSION_MAJOR >= 7)
+  JsonDocument doc(&s3PsramJsonAllocator);
+#else
   DynamicJsonDocument doc(8192);
+#endif
   deserializeJson(doc, wifiListJson);
   JsonArray savedArr = doc.as<JsonArray>();
   if (savedArr.size() == 0) {
@@ -3725,20 +3956,6 @@ void autoConnectMultiWiFi() {
   wifiNextRetryAt = millis() + 8000UL;
 }
 
-#if defined(ARDUINOJSON_VERSION_MAJOR) && (ARDUINOJSON_VERSION_MAJOR >= 7)
-struct S3PsramJsonV7Allocator : ArduinoJson::Allocator {
-  void* allocate(size_t size) override {
-    return MemoryManager::allocatePSRAM(size, true, "mqtt_json");
-  }
-  void deallocate(void* ptr) override {
-    MemoryManager::free(ptr);
-  }
-  void* reallocate(void* ptr, size_t newSize) override {
-    return MemoryManager::reallocate(ptr, newSize, AllocPolicy::PreferPsram, "mqtt_json");
-  }
-};
-#endif
-
 void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   String topicStr = String(topic);
 
@@ -3749,8 +3966,7 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   }
 
 #if defined(ARDUINOJSON_VERSION_MAJOR) && (ARDUINOJSON_VERSION_MAJOR >= 7)
-  static S3PsramJsonV7Allocator mqttJsonAllocator;
-  JsonDocument doc(&mqttJsonAllocator);
+  JsonDocument doc(&s3PsramJsonAllocator);
 #else
   BasicJsonDocument<PsramJsonAllocator> doc(32768);
 #endif
@@ -3872,8 +4088,8 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   else if (topicStr == "deskflow/donation/stats") {
     donateConfirmedCount = doc["completed_count"] | donateConfirmedCount;
     donateConfirmedAmount = (uint64_t)(doc["completed_amount_vnd"] | (unsigned long long)donateConfirmedAmount);
-    prefs.putInt("don_cnt", donateConfirmedCount);
-    prefs.putULong64("don_amt", donateConfirmedAmount);
+    nvsPutIntIfChanged("don_cnt", donateConfirmedCount);
+    nvsPutULong64IfChanged("don_amt", donateConfirmedAmount);
     lastDonateSig = "";
     if (srvStats.activeView == "donate") screenNeedUpdate = true;
   }
@@ -3883,13 +4099,13 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     if (amt > 0 && (confId.length() == 0 || confId != donateLastConfId)) {
       if (confId.length() > 0) {
         donateLastConfId = confId;
-        prefs.putString("don_lcid", donateLastConfId);
+        nvsPutStringIfChanged("don_lcid", donateLastConfId);
       }
       donateLastConfirmedAmount = amt;
       donateConfirmedCount = doc["completed_count"] | (donateConfirmedCount + 1);
       donateConfirmedAmount = (uint64_t)(doc["completed_amount_vnd"] | (unsigned long long)(donateConfirmedAmount + amt));
-      prefs.putInt("don_cnt", donateConfirmedCount);
-      prefs.putULong64("don_amt", donateConfirmedAmount);
+      nvsPutIntIfChanged("don_cnt", donateConfirmedCount);
+      nvsPutULong64IfChanged("don_amt", donateConfirmedAmount);
       donateThanksUntil = millis() + 8000UL;
       lastDonateSig = "";
       screenNeedUpdate = true;
@@ -3933,8 +4149,8 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       if (doc.containsKey("note")) {
         srvStats.stickyNote = doc["note"].as<String>();
         srvStats.stickyNoteId = doc["note_id"] | (doc["id"] | "");
-        prefs.putString("stk_note", srvStats.stickyNote);
-        prefs.putString("stk_id", srvStats.stickyNoteId);
+        nvsPutStringIfChanged("stk_note", srvStats.stickyNote);
+        nvsPutStringIfChanged("stk_id", srvStats.stickyNoteId);
         screenNeedUpdate = true;
         addLog("NOTE", "Sticky note updated: " + srvStats.stickyNote);
       }
@@ -3942,8 +4158,8 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     else if (topicStr == "deskflow/display" && action == "clear_sticky_note") {
       srvStats.stickyNote = "";
       srvStats.stickyNoteId = "";
-      prefs.putString("stk_note", "");
-      prefs.putString("stk_id", "");
+      nvsPutStringIfChanged("stk_note", "");
+      nvsPutStringIfChanged("stk_id", "");
       for (int i = 0; i < stationNotesCount; i++) {
         stationNotes[i].isPinned = false;
       }
@@ -3955,10 +4171,10 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       srvStats.countdownDays = doc["days_left"] | 0;
       srvStats.hasCountdown = (srvStats.countdownName.length() > 0);
       srvStats.countdownId = doc["countdown_id"] | (doc["id"] | "");
-      prefs.putString("cd_name", srvStats.countdownName);
-      prefs.putInt("cd_days", srvStats.countdownDays);
-      prefs.putBool("cd_has", srvStats.hasCountdown);
-      prefs.putString("cd_id", srvStats.countdownId);
+      nvsPutStringIfChanged("cd_name", srvStats.countdownName);
+      nvsPutIntIfChanged("cd_days", srvStats.countdownDays);
+      nvsPutBoolIfChanged("cd_has", srvStats.hasCountdown);
+      nvsPutStringIfChanged("cd_id", srvStats.countdownId);
       screenNeedUpdate = true;
       addLog("COUNTDOWN", "Countdown set: " + srvStats.countdownName + " (" + String(srvStats.countdownDays) + " days)");
     }
@@ -3969,9 +4185,9 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       darkModeSetting = mode;
       darkModeStart = start;
       darkModeEnd = end;
-      prefs.putString("dk_mode", darkModeSetting);
-      prefs.putString("dk_start", darkModeStart);
-      prefs.putString("dk_end", darkModeEnd);
+      nvsPutStringIfChanged("dk_mode", darkModeSetting);
+      nvsPutStringIfChanged("dk_start", darkModeStart);
+      nvsPutStringIfChanged("dk_end", darkModeEnd);
       updateThemePalette();
       screenNeedUpdate = true;
       addLog("THEME", "Dark mode config updated: " + mode + " (" + start + " -> " + end + ")");
@@ -3987,38 +4203,38 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
 
       if (doc.containsKey("led_brightness")) {
         ledBrightness = doc["led_brightness"] | 100;
-        prefs.putInt("led_bright", ledBrightness);
+        nvsPutIntIfChanged("led_bright", ledBrightness);
         if (ledState) {
           updateLampLed();
         }
       }
       if (doc.containsKey("buzzer_enabled")) {
         buzzerEnabled = doc["buzzer_enabled"] | true;
-        prefs.putBool("buzz_en", buzzerEnabled);
+        nvsPutBoolIfChanged("buzz_en", buzzerEnabled);
 #if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
         if (!buzzerEnabled) stopSpeakerClip("Speaker test stopped by mute");
 #endif
       }
       if (doc.containsKey("buzzer_duration")) {
         buzzerDurationSetting = doc["buzzer_duration"] | 40;
-        prefs.putUInt("buzz_dur", buzzerDurationSetting);
+        nvsPutUIntIfChanged("buzz_dur", buzzerDurationSetting);
       }
       if (doc.containsKey("darkmode_mode")) {
         darkModeSetting = doc["darkmode_mode"] | "off";
-        prefs.putString("dk_mode", darkModeSetting);
+        nvsPutStringIfChanged("dk_mode", darkModeSetting);
       }
       if (doc.containsKey("darkmode_start")) {
         darkModeStart = doc["darkmode_start"] | "22:00";
-        prefs.putString("dk_start", darkModeStart);
+        nvsPutStringIfChanged("dk_start", darkModeStart);
       }
       if (doc.containsKey("darkmode_end")) {
         darkModeEnd = doc["darkmode_end"] | "06:00";
-        prefs.putString("dk_end", darkModeEnd);
+        nvsPutStringIfChanged("dk_end", darkModeEnd);
       }
 
       if (incomingVer > 0) {
         appliedHardwareConfigVersion = incomingVer;
-        prefs.putInt("hw_ver", appliedHardwareConfigVersion);
+        nvsPutIntIfChanged("hw_ver", appliedHardwareConfigVersion);
       }
       updateThemePalette();
       screenNeedUpdate = true;
@@ -4041,8 +4257,8 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
         if (stationNotes[i].isPinned) {
           srvStats.stickyNote = stationNotes[i].content;
           srvStats.stickyNoteId = stationNotes[i].id;
-          prefs.putString("stk_note", srvStats.stickyNote);
-          prefs.putString("stk_id", srvStats.stickyNoteId);
+          nvsPutStringIfChanged("stk_note", srvStats.stickyNote);
+          nvsPutStringIfChanged("stk_id", srvStats.stickyNoteId);
           foundPinnedNote = true;
           break;
         }
@@ -4050,8 +4266,8 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       if (!foundPinnedNote) {
         srvStats.stickyNote = "";
         srvStats.stickyNoteId = "";
-        prefs.putString("stk_note", "");
-        prefs.putString("stk_id", "");
+        nvsPutStringIfChanged("stk_note", "");
+        nvsPutStringIfChanged("stk_id", "");
       }
       screenNeedUpdate = true;
       addLog("NOTES", "Synced " + String(stationNotesCount) + " notes.");
@@ -4076,10 +4292,10 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
           srvStats.countdownDays = stationCountdowns[i].daysLeft;
           srvStats.hasCountdown = !stationCountdowns[i].isExpired;
           srvStats.countdownId = stationCountdowns[i].id;
-          prefs.putString("cd_name", srvStats.countdownName);
-          prefs.putInt("cd_days", srvStats.countdownDays);
-          prefs.putBool("cd_has", srvStats.hasCountdown);
-          prefs.putString("cd_id", srvStats.countdownId);
+          nvsPutStringIfChanged("cd_name", srvStats.countdownName);
+          nvsPutIntIfChanged("cd_days", srvStats.countdownDays);
+          nvsPutBoolIfChanged("cd_has", srvStats.hasCountdown);
+          nvsPutStringIfChanged("cd_id", srvStats.countdownId);
           foundPinnedCd = true;
           break;
         }
@@ -4089,10 +4305,10 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
         srvStats.hasCountdown = false;
         srvStats.countdownDays = -1;
         srvStats.countdownId = "";
-        prefs.putString("cd_name", "");
-        prefs.putInt("cd_days", -1);
-        prefs.putBool("cd_has", false);
-        prefs.putString("cd_id", "");
+        nvsPutStringIfChanged("cd_name", "");
+        nvsPutIntIfChanged("cd_days", -1);
+        nvsPutBoolIfChanged("cd_has", false);
+        nvsPutStringIfChanged("cd_id", "");
       }
       screenNeedUpdate = true;
       addLog("COUNTDOWN", "Synced " + String(stationCountdownsCount) + " countdowns.");
@@ -4707,8 +4923,8 @@ void reconnectMqtt() {
       return;
     }
 
-    espClient.setTimeout(3);
-    mqtt.setSocketTimeout(3);
+    espClient.setTimeout(2);
+    mqtt.setSocketTimeout(2);
     mqtt.setServer(mqttBroker.c_str(), mqttPort);
     String clientId = "DeskFlow-Station-" + String((uint32_t)ESP.getEfuseMac(), HEX);
     addLog("MQTT", "Connecting TLS to " + mqttBroker + ":" + String(mqttPort));
@@ -4718,6 +4934,7 @@ void reconnectMqtt() {
         : mqtt.connect(clientId.c_str());
 
     if (ok) {
+      ++mqttReconnectCount;
       mqttRetryAttempt = 0;
       mqttNextRetryAt = millis() + NETWORK_RETRY_BASE_MS;
       srvStats.internet = true;
@@ -5431,7 +5648,11 @@ void handleConnectWifi() {
 }
 
 void handleGetSavedWifi() {
+#if defined(ARDUINOJSON_VERSION_MAJOR) && (ARDUINOJSON_VERSION_MAJOR >= 7)
+  JsonDocument doc(&s3PsramJsonAllocator);
+#else
   DynamicJsonDocument doc(8192);
+#endif
   deserializeJson(doc, wifiListJson);
   JsonArray arr = doc.as<JsonArray>();
   String json = "[";
@@ -5569,8 +5790,13 @@ void handleApiStatus() {
 void handleApiMemory() {
   MemoryStats st = MemoryManager::getStats();
   S3DisplayFlushStats disp = s3Display.stats();
-  DynamicJsonDocument doc(1024);
+#if defined(ARDUINOJSON_VERSION_MAJOR) && (ARDUINOJSON_VERSION_MAJOR >= 7)
+  JsonDocument doc(&s3PsramJsonAllocator);
+#else
+  DynamicJsonDocument doc(2048);
+#endif
   doc["target"] = "esp32-s3";
+  doc["fw_version"] = DESKFLOW_FW_VERSION;
   doc["psram_available"] = MemoryManager::isPSRAMAvailable();
   doc["external_ram_available"] = MemoryManager::isExternalRAMAvailable();
   doc["double_buffered"] = s3Display.isDoubleBuffered();
@@ -5578,12 +5804,14 @@ void handleApiMemory() {
   JsonObject internal = doc.createNestedObject("internal_sram");
   internal["total"] = (unsigned long)st.internalSram.totalBytes;
   internal["free"] = (unsigned long)st.internalSram.freeBytes;
+  internal["min_free"] = (unsigned long)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   internal["largest_block"] = (unsigned long)st.internalSram.largestFreeBlock;
   internal["frag_pct"] = st.internalSram.fragmentationPct;
 
   JsonObject psram = doc.createNestedObject("onboard_psram");
   psram["total"] = (unsigned long)st.onboardPsram.totalBytes;
   psram["free"] = (unsigned long)st.onboardPsram.freeBytes;
+  psram["min_free"] = (unsigned long)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
   psram["largest_block"] = (unsigned long)st.onboardPsram.largestFreeBlock;
   psram["frag_pct"] = st.onboardPsram.fragmentationPct;
 
@@ -5597,6 +5825,8 @@ void handleApiMemory() {
   doc["disp_flushes"] = disp.totalFlushes;
   doc["disp_skipped"] = disp.skippedCleanFlushes;
   doc["disp_last_ms"] = disp.lastFlushMs;
+  doc["disp_max_ms"] = disp.maxFlushMs;
+  doc["spi_lock_timeouts"] = disp.spiLockTimeouts + sdCardDriver.spiLockTimeouts();
   doc["sd_state"] = storageManager.statusLabel();
   const AudioDiagnostics ad = audioManager.diagnostics();
   doc["audio_state"] = AudioManager::powerStateName(ad.powerState);
@@ -5608,6 +5838,9 @@ void handleApiMemory() {
   doc["audio_ring_overruns"] = ad.ringOverruns;
   doc["audio_ring_underruns"] = ad.ringUnderruns;
   doc["audio_dma_underruns"] = ad.dmaUnderruns;
+  doc["audio_lock_timeouts"] = ad.lockTimeouts;
+  doc["audio_stop_timeouts"] = ad.stopTaskTimeouts;
+  doc["audio_stack_hwm_bytes"] = ad.outputTaskStackHighWaterBytes;
   doc["audio_task"] = ad.outputTaskRunning;
 
   const AirPlaySnapshot ap = airplayReceiver.snapshot();
@@ -5634,6 +5867,30 @@ void handleApiMemory() {
   apObj["dacp_sent"] = ap.dacpCmdSent;
   apObj["dacp_ok"] = ap.dacpCmdOk;
   apObj["dacp_fail"] = ap.dacpCmdFail;
+  apObj["lock_timeouts"] = ap.lockTimeouts;
+  apObj["rtsp_stack_hwm_bytes"] = ap.rtspStackHighWaterBytes;
+  apObj["rtp_stack_hwm_bytes"] = ap.rtpStackHighWaterBytes;
+  apObj["dacp_stack_hwm_bytes"] = ap.dacpStackHighWaterBytes;
+
+  JsonObject rt = doc.createNestedObject("runtime");
+  rt["uptime_s"] = (unsigned long)(millis() / 1000UL);
+  rt["reset_reason"] = deskflow::diag::resetReasonName(bootResetReason);
+  rt["reset_reason_code"] = bootResetReason;
+  rt["loop_count"] = loopDiag.loopCount;
+  rt["loop_last_ms"] = loopDiag.lastLoopMs;
+  rt["loop_max_ms"] = loopDiag.maxLoopMs;
+  rt["slow_loops"] = loopDiag.slowLoopCount;
+  rt["worst_phase"] = deskflow::diag::loopPhaseName(loopDiag.worstPhase);
+  rt["worst_phase_ms"] = loopDiag.worstPhaseMs;
+  rt["last_slow_phase"] = deskflow::diag::loopPhaseName(loopDiag.lastSlowPhase);
+  rt["last_slow_ms"] = loopDiag.lastSlowMs;
+  rt["loop_stack_hwm_bytes"] = (unsigned long)(uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
+  rt["nvs_writes"] = nvsWritesPerformed;
+  rt["nvs_skipped"] = nvsWritesSkipped;
+  rt["wifi_connected"] = (WiFi.status() == WL_CONNECTED);
+  rt["wifi_rssi"] = WiFi.RSSI();
+  rt["mqtt_connected"] = mqtt.connected();
+  rt["mqtt_reconnects"] = mqttReconnectCount;
 
   String out;
   serializeJson(doc, out);
@@ -5696,8 +5953,21 @@ void handleApiAction() {
   }
 }
 
-void handleApiLogs() { server.send(200, "text/plain; charset=utf-8", serverLogs); }
-void handleClearLogs() { serverLogs = "[SYSTEM] Log cleared.\n"; server.send(200, "text/plain", "OK"); }
+void handleApiLogs() {
+  char* buf = static_cast<char*>(MemoryManager::allocatePSRAM(4100, true, "api_logs"));
+  if (!buf) {
+    server.send(503, "text/plain; charset=utf-8", "[SYSTEM] Logs temporarily unavailable.\n");
+    return;
+  }
+  serverLogRing.copyOut(buf, 4100);
+  server.send(200, "text/plain; charset=utf-8", buf);
+  MemoryManager::free(buf);
+}
+void handleClearLogs() {
+  serverLogRing.clear();
+  serverLogRing.appendStr("[SYSTEM] Log cleared.\n");
+  server.send(200, "text/plain", "OK");
+}
 
 // ================= XỬ LÝ 3 NÚT BẤM VẬT LÝ TRÊN MẶT TRẠM =================
 extern String lastMenuSignature;
@@ -5720,7 +5990,8 @@ void triggerPairCodeRequestFromMenu() {
   if (WiFi.status() == WL_CONNECTED) {
     WiFiClientSecure client;
     HTTPClient http;
-    http.setTimeout(6000);
+    client.setTimeout(3);
+    http.setTimeout(3500);
     if (deskflow::station::beginHttps(http, client, deskflow::station::HttpsRoute::pairCode)) {
       int code = http.GET();
       addLog("HTTPS", "Pair-code response HTTP " + String(code));
@@ -5754,6 +6025,13 @@ void triggerPairCodeRequestFromMenu() {
 }
 
 void triggerSelfOtaFromMenu() {
+  const char* variant = (DESKFLOW_ENABLE_EXTERNAL_SPEAKER || DESKFLOW_ENABLE_AIRPLAY)
+                            ? "esp32s3-speaker-airplay"
+                            : "esp32s3-standard";
+  if (WiFi.status() == WL_CONNECTED) {
+    drawOtaProgressScreen(tr("Đang kiểm tra bản mới...", "Checking GitHub release..."), variant, -1, COL_CYAN);
+    deskflow::ota::requestBackendOtaRefresh(variant);
+  }
   performOtaUpdate("", "");
 }
 
@@ -6456,7 +6734,18 @@ void setup() {
   esp_register_shutdown_handler(muteSpeakerBeforeRestart);
 #endif
   Serial.begin(115200);
+#if defined(ARDUINO_USB_MODE) && ARDUINO_USB_MODE && defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
+  // Critical fix: prevent ESP32-S3 USB HWCDC::write() from stalling loopTask for
+  // 2000ms (20 x 100ms default) per Serial.print() when USB is plugged in without a reader.
+  Serial.setTxTimeoutMs(0);
+#endif
   delay(100);
+
+  bootResetReason = static_cast<int>(esp_reset_reason());
+  serverLogRing.clear();
+  serverLogRing.appendStr("[SYSTEM] DeskFlow Station Ready.\n");
+  addLog("BOOT", String("fw=v") + DESKFLOW_FW_VERSION + " reset_reason=" +
+                 deskflow::diag::resetReasonName(bootResetReason) + " (" + String(bootResetReason) + ")");
 
   MemoryManager::begin();
   spiBusMutex = xSemaphoreCreateMutex();
@@ -6657,7 +6946,7 @@ void setup() {
 
   mqtt.setServer(mqttBroker.c_str(), mqttPort);
   mqtt.setCallback(onMqttMessage);
-  mqtt.setSocketTimeout(5);
+  mqtt.setSocketTimeout(2);
   mqtt.setBufferSize(16384);
 
   server.on("/", handleRoot);
@@ -6717,6 +7006,8 @@ void setup() {
 }
 
 void loop() {
+  loopDiag.beginLoop(millis());
+  loopDiag.enterPhase(deskflow::diag::LoopPhase::PortalAp, millis());
   updateProvisioningAp();
   if (otaErrorUntil && (long)(millis() - otaErrorUntil) >= 0) {
     otaErrorUntil = 0;
@@ -6731,13 +7022,18 @@ void loop() {
     lastMenuSignature = "";
     menuForceFullRedraw = true;
   }
+  loopDiag.enterPhase(deskflow::diag::LoopPhase::HttpServer, millis());
   server.handleClient();
+  loopDiag.enterPhase(deskflow::diag::LoopPhase::Buttons, millis());
   handleHardwareButtons();
+  loopDiag.enterPhase(deskflow::diag::LoopPhase::Storage, millis());
   storageManager.update();
 #if DESKFLOW_ENABLE_EXTERNAL_SPEAKER
+  loopDiag.enterPhase(deskflow::diag::LoopPhase::Audio, millis());
   updateSpeakerClip();
   sdAudioPlayer.update();
   audioManager.update();
+  loopDiag.enterPhase(deskflow::diag::LoopPhase::AirPlay, millis());
   airplayReceiver.update();
   if (airplayReceiver.consumeUiDirty()) {
     screenNeedUpdate = true;
@@ -6775,6 +7071,7 @@ void loop() {
   }
 #endif
 
+  loopDiag.enterPhase(deskflow::diag::LoopPhase::AlarmMorse, millis());
   // 1. Math Alarm: dedicated "DeskFlow Alert" tune + red LED strobe until solved
   if (isAlarmActive) {
     if (!alarmTuneIsPlaying()) {
@@ -6829,6 +7126,7 @@ void loop() {
     }
   }
 
+  loopDiag.enterPhase(deskflow::diag::LoopPhase::Led, millis());
   if (ledBlinkMode) {
     if (millis() - lastLedBlinkTime >= LED_BLINK_INTERVAL) {
       lastLedBlinkTime = millis();
@@ -6906,6 +7204,7 @@ void loop() {
     screenNeedUpdate = true;
   }
 
+  loopDiag.enterPhase(deskflow::diag::LoopPhase::Display, millis());
   if (inSettingsMenu || inViewMenu) {
     screenNeedUpdate = false;
     String menuSignature = String(inSettingsMenu ? "S" : "V") + "|" +
@@ -6934,6 +7233,7 @@ void loop() {
     drawPhysicalScreen();
   }
 
+  loopDiag.enterPhase(deskflow::diag::LoopPhase::WifiMqtt, millis());
   static bool wasConnected = false;
 
   if (WiFi.status() == WL_CONNECTED) {
@@ -6945,7 +7245,11 @@ void loop() {
       // Promote active SSID to index 0 so subsequent boots connect immediately
       String curSsid = WiFi.SSID();
       if (curSsid.length() > 0 && wifiListJson.length() > 5) {
+#if defined(ARDUINOJSON_VERSION_MAJOR) && (ARDUINOJSON_VERSION_MAJOR >= 7)
+        JsonDocument doc(&s3PsramJsonAllocator);
+#else
         DynamicJsonDocument doc(8192);
+#endif
         deserializeJson(doc, wifiListJson);
         JsonArray arr = doc.as<JsonArray>();
         if (arr.size() > 1 && arr[0]["ssid"].as<String>() != curSsid) {
@@ -6993,13 +7297,49 @@ void loop() {
   }
   processWifiEvents();
 
+  loopDiag.enterPhase(deskflow::diag::LoopPhase::Watchdog, millis());
   if (millis() - lastNetworkDiag > 30000) {
     lastNetworkDiag = millis();
     NetworkIndicatorState nst = computeNetworkIndicatorState();
+    const uint32_t winMaxMs = loopDiag.consumeWindowMaxMs();
+    const MemoryStats ms = MemoryManager::getStats();
+    const S3DisplayFlushStats ds = s3Display.stats();
+    const AudioDiagnostics ad = audioManager.diagnostics();
+    const AirPlaySnapshot ap = airplayReceiver.snapshot();
+    const unsigned long loopStk = (unsigned long)(uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t));
+    const unsigned long minIntHeap = (unsigned long)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    const unsigned long minPsram = (unsigned long)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
     Serial.printf("[NET] wifi=%d ip=%s mqtt=%d state=%s rssi=%d heap=%lu min_heap=%lu\n",
                   WiFi.status(), WiFi.localIP().toString().c_str(), mqtt.connected() ? 1 : 0,
                   networkIndicatorStateName(nst), WiFi.RSSI(),
                   (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap());
+    Serial.printf("[HB] up=%lus rst=%s loop_win=%lums loop_max=%lums slow=%lu worst=%s(%lums) "
+                  "sram=%lu(min=%lu,blk=%lu) psram=%lu(min=%lu) stk(loop=%lu,aud=%lu,rtsp=%lu,rtp=%lu,dacp=%lu) "
+                  "lto(aud=%lu,spi=%lu,ap=%lu,stop=%lu) nvs_skip=%lu disp_max=%lums mqtt_rc=%lu\n",
+                  (unsigned long)(millis() / 1000UL),
+                  deskflow::diag::resetReasonName(bootResetReason),
+                  (unsigned long)winMaxMs,
+                  (unsigned long)loopDiag.maxLoopMs,
+                  (unsigned long)loopDiag.slowLoopCount,
+                  deskflow::diag::loopPhaseName(loopDiag.worstPhase),
+                  (unsigned long)loopDiag.worstPhaseMs,
+                  (unsigned long)ms.internalSram.freeBytes,
+                  minIntHeap,
+                  (unsigned long)ms.internalSram.largestFreeBlock,
+                  (unsigned long)ms.onboardPsram.freeBytes,
+                  minPsram,
+                  loopStk,
+                  (unsigned long)ad.outputTaskStackHighWaterBytes,
+                  (unsigned long)ap.rtspStackHighWaterBytes,
+                  (unsigned long)ap.rtpStackHighWaterBytes,
+                  (unsigned long)ap.dacpStackHighWaterBytes,
+                  (unsigned long)ad.lockTimeouts,
+                  (unsigned long)(ds.spiLockTimeouts + sdCardDriver.spiLockTimeouts()),
+                  (unsigned long)ap.lockTimeouts,
+                  (unsigned long)ad.stopTaskTimeouts,
+                  (unsigned long)nvsWritesSkipped,
+                  (unsigned long)ds.maxFlushMs,
+                  (unsigned long)mqttReconnectCount);
   }
 
   if (millis() - lastWatchdogCheck > 15000) {
@@ -7026,9 +7366,9 @@ void loop() {
     if (deskflow::ota::parseVersion(DESKFLOW_FW_VERSION, runningVer)) {
       deskflow::ota::NvsVersionState::seedIfMissing({runningVer, deskflow::ota::kDeskFlowOtaBaselineSecurityVersion});
     }
-    if (!deskflow::ota::confirmBoot(hwTft != nullptr)) {
+    if (!deskflow::ota::confirmBoot(hwTft != nullptr && apStorageReady)) {
       addLog("OTA", "Boot confirmation failed");
     }
   }
-
+  loopDiag.endLoop(millis());
 }

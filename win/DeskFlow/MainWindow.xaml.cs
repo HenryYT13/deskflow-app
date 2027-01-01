@@ -417,6 +417,7 @@ public sealed partial class MainWindow : Window
         SettingsPanel.Visibility = (tag == "settings") ? Visibility.Visible : Visibility.Collapsed;
         DonationPanel.Visibility = (tag == "donation") ? Visibility.Visible : Visibility.Collapsed;
 
+        if (tag == "settings") _ = RefreshOtaStatusAsync();
         if (tag == "system" || tag == "dashboard") _ = RefreshAllDataAsync();
         if (tag == "timetable") _ = LoadTimetableAsync();
         if (tag == "calendar") _ = LoadCalendarAsync();
@@ -2780,5 +2781,139 @@ public sealed partial class MainWindow : Window
         }
         var (ok, msg) = await _client.SetEsp32ThemeAsync(mode, _client.Settings.DarkModeStart, _client.Settings.DarkModeEnd);
         ShowBanner(ok ? (Strings.CurrentLanguage == "vi" ? "Đã lưu cài đặt giao diện màn hình ESP32!" : "Saved ESP32 display theme!") : msg, !ok);
+    }
+
+    private OtaStatusDto? _lastOtaStatus;
+
+    private void UpdateOtaCardUi(OtaStatusDto? st)
+    {
+        _lastOtaStatus = st;
+        if (OtaVersionSummaryText == null) return;
+        bool isVi = Strings.CurrentLanguage == "vi";
+        if (st == null)
+        {
+            OtaVersionSummaryText.Text = isVi ? "Chưa tải được trạng thái OTA ESP32." : "Unable to load ESP32 OTA status.";
+            if (OtaInstallButton != null) OtaInstallButton.IsEnabled = false;
+            return;
+        }
+        string installed = string.IsNullOrEmpty(st.StationFwVersion) ? "--" : $"v{st.StationFwVersion}";
+        string available = !string.IsNullOrEmpty(st.LatestVersion) ? $"v{st.LatestVersion}" : (!string.IsNullOrEmpty(st.Version) ? $"v{st.Version}" : "--");
+        string variant = st.DetectedHardware?.FirmwareVariant ?? st.FirmwareVariant ?? "--";
+        string signedTag = st.HasSignedManifest ? " • ECDSA" : "";
+        OtaVersionSummaryText.Text = isVi
+            ? $"Đã cài: {installed} | Mới nhất: {available}{signedTag} | Biến thể: {variant}"
+            : $"Installed: {installed} | Available: {available}{signedTag} | Variant: {variant}";
+        if (OtaReleaseNotesText != null)
+        {
+            if (!string.IsNullOrWhiteSpace(st.ReleaseNotes))
+            {
+                OtaReleaseNotesText.Text = st.ReleaseNotes.Length > 280 ? st.ReleaseNotes[..280] + "…" : st.ReleaseNotes;
+                OtaReleaseNotesText.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                OtaReleaseNotesText.Visibility = Visibility.Collapsed;
+            }
+        }
+        if (OtaStatusText != null && OtaProgressBar != null)
+        {
+            if (!string.IsNullOrWhiteSpace(st.CompatibilityError))
+            {
+                OtaStatusText.Text = st.CompatibilityError;
+                OtaStatusText.Visibility = Visibility.Visible;
+                OtaProgressBar.Visibility = Visibility.Collapsed;
+            }
+            else if (!string.IsNullOrWhiteSpace(st.StationProgress))
+            {
+                OtaStatusText.Text = $"{st.StationProgressStage ?? "OTA"}: {st.StationProgressDetail ?? st.StationProgress}";
+                OtaStatusText.Visibility = Visibility.Visible;
+                if (st.StationProgressPercent.HasValue)
+                {
+                    OtaProgressBar.Value = Math.Clamp(st.StationProgressPercent.Value, 0, 100);
+                    OtaProgressBar.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    OtaProgressBar.Visibility = Visibility.Collapsed;
+                }
+            }
+            else
+            {
+                OtaStatusText.Visibility = Visibility.Collapsed;
+                OtaProgressBar.Visibility = Visibility.Collapsed;
+            }
+        }
+        if (OtaInstallButton != null)
+        {
+            OtaInstallButton.IsEnabled = st.HasFirmware && st.CachedBinaryCompatible;
+        }
+    }
+
+    private async Task RefreshOtaStatusAsync()
+    {
+        if (_client == null || !_client.IsPaired) return;
+        var (ok, st, _) = await _client.GetOtaStatusAsync();
+        if (ok) DispatcherQueue.TryEnqueue(() => UpdateOtaCardUi(st));
+    }
+
+    private async void OtaCheckButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_client == null || !_client.IsPaired) return;
+        bool isVi = Strings.CurrentLanguage == "vi";
+        if (OtaCheckButton != null) OtaCheckButton.IsEnabled = false;
+        try
+        {
+            var (ok, data, msg) = await _client.CheckOtaUpdateAsync(autoPull: true, autoFlash: false);
+            await RefreshOtaStatusAsync();
+            if (ok && data != null)
+            {
+                ShowBanner(data.UpdateAvailable
+                    ? (isVi ? $"Có bản mới v{data.LatestVersion} sẵn sàng cài OTA!" : $"Update v{data.LatestVersion} ready for wireless OTA!")
+                    : (isVi ? $"ESP32 đang ở bản mới nhất (v{data.LatestVersion})." : $"ESP32 is up to date (v{data.LatestVersion})."), false);
+            }
+            else
+            {
+                ShowBanner(msg, true);
+            }
+        }
+        finally
+        {
+            if (OtaCheckButton != null) OtaCheckButton.IsEnabled = true;
+        }
+    }
+
+    private async void OtaInstallButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_client == null || !_client.IsPaired) return;
+        bool isVi = Strings.CurrentLanguage == "vi";
+        string ver = _lastOtaStatus?.LatestVersion ?? _lastOtaStatus?.Version ?? "";
+        var dlg = new ContentDialog
+        {
+            Title = isVi ? "Xác nhận cập nhật OTA không dây" : "Confirm Wireless OTA Update",
+            Content = isVi
+                ? $"Cập nhật không dây ESP32 lên v{ver}? Toàn bộ Wi-Fi và cài đặt NVS sẽ được giữ nguyên."
+                : $"Install v{ver} wirelessly onto ESP32? All Wi-Fi credentials and NVS settings will be preserved.",
+            PrimaryButtonText = isVi ? "Cài đặt ngay" : "Install Now",
+            CloseButtonText = isVi ? "Hủy" : "Cancel",
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+
+        if (OtaInstallButton != null) OtaInstallButton.IsEnabled = false;
+        var (ok, msg) = await _client.FlashOtaFirmwareAsync();
+        ShowBanner(ok ? (isVi ? "Đã gửi lệnh cập nhật OTA không dây!" : "Wireless OTA update dispatched!") : msg, !ok);
+        if (ok)
+        {
+            for (int i = 0; i < 40; i++)
+            {
+                await Task.Delay(1500);
+                var (sok, st, _) = await _client.GetOtaStatusAsync();
+                if (sok && st != null)
+                {
+                    DispatcherQueue.TryEnqueue(() => UpdateOtaCardUi(st));
+                    if (st.StationProgressStage == "rebooting" || st.StationProgressStage == "failed") break;
+                }
+            }
+        }
     }
 }

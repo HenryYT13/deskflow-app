@@ -49,6 +49,9 @@ struct AudioDiagnostics {
   uint32_t ringUnderruns = 0;
   uint32_t dmaUnderruns = 0;
   uint32_t framesWritten = 0;
+  uint32_t lockTimeouts = 0;
+  uint32_t stopTaskTimeouts = 0;
+  uint32_t outputTaskStackHighWaterBytes = 0;
   bool speakerEnabled = false;
   bool outputTaskRunning = false;
 };
@@ -132,15 +135,17 @@ class AudioManager {
   static bool isStreamingSource(AudioSource source);
 
  private:
+  static constexpr uint32_t DEFAULT_LOCK_TIMEOUT_MS = 250UL;
+
   void allocateBuffers();
   void releaseBuffers();
   void enterFault();
   size_t drainRingToDma();
   size_t drainToneToDma();
-  void lockState() const;
+  bool lockState(uint32_t timeoutMs = DEFAULT_LOCK_TIMEOUT_MS) const;
   void unlockState() const;
   void startOutputTaskLocked();
-  void stopOutputTask();
+  bool stopOutputTask();
 #if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
   static void outputTaskEntry(void* arg);
   void outputTaskLoop();
@@ -175,6 +180,8 @@ class AudioManager {
   uint32_t _ringOverruns = 0;
   uint32_t _ringUnderruns = 0;
   uint32_t _framesWritten = 0;
+  mutable uint32_t _lockTimeouts = 0;
+  uint32_t _stopTaskTimeouts = 0;
   int16_t* _dmaBounce = nullptr;  // Internal DMA SRAM bounce chunk
 
 #if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)

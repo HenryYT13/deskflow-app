@@ -41,7 +41,7 @@ inline void playSlideTransition() {
 // Analog Clock 60fps smooth sweep
 inline void drawAnalogClockView() {
   struct tm ti;
-  if (!getLocalTime(&ti)) return;
+  if (!getLocalTime(&ti, 5)) return;
   int cx = 120, cy = 155, r = 92;
   tft->fillCircle(cx, cy, r + 4, COL_CARD);
   tft->drawCircle(cx, cy, r + 4, COL_CYAN);
@@ -68,7 +68,7 @@ inline void drawAnalogClockView() {
 // Vietnamese Lunar Calendar + Countdown + Year Progress
 inline void drawLunarYearView() {
   struct tm ti;
-  if (!getLocalTime(&ti)) return;
+  if (!getLocalTime(&ti, 5)) return;
   printCenteredText(tr("LỊCH ÂM & NĂM 2026", "LUNAR & YEAR PROGRESS"), 18, 1, COL_CYAN, COL_BG);
 
   // Approximate Lunar day offset for quick glance + Year progress

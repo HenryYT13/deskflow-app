@@ -814,6 +814,54 @@ public sealed class DonationConfirmationDto
     [JsonPropertyName("gateway_transaction_id")] public string? GatewayTransactionId { get; set; }
 }
 
+public sealed class OtaDetectedHardwareDto
+{
+    [JsonPropertyName("firmware_variant")] public string FirmwareVariant { get; set; } = string.Empty;
+    [JsonPropertyName("target_mcu")] public string TargetMcu { get; set; } = string.Empty;
+    [JsonPropertyName("partition_layout")] public string? PartitionLayout { get; set; }
+}
+
+public sealed class OtaStatusDto
+{
+    [JsonPropertyName("has_firmware")] public bool HasFirmware { get; set; }
+    [JsonPropertyName("version")] public string? Version { get; set; }
+    [JsonPropertyName("latest_version")] public string? LatestVersion { get; set; }
+    [JsonPropertyName("update_available")] public bool UpdateAvailable { get; set; }
+    [JsonPropertyName("release_notes")] public string? ReleaseNotes { get; set; }
+    [JsonPropertyName("release_url")] public string? ReleaseUrl { get; set; }
+    [JsonPropertyName("firmware_variant")] public string? FirmwareVariant { get; set; }
+    [JsonPropertyName("has_signed_manifest")] public bool HasSignedManifest { get; set; }
+    [JsonPropertyName("cached_binary_compatible")] public bool CachedBinaryCompatible { get; set; } = true;
+    [JsonPropertyName("compatibility_error")] public string? CompatibilityError { get; set; }
+    [JsonPropertyName("size_bytes")] public long SizeBytes { get; set; }
+    [JsonPropertyName("station_fw_version")] public string? StationFwVersion { get; set; }
+    [JsonPropertyName("station_online")] public bool StationOnline { get; set; }
+    [JsonPropertyName("station_progress")] public string? StationProgress { get; set; }
+    [JsonPropertyName("station_progress_stage")] public string? StationProgressStage { get; set; }
+    [JsonPropertyName("station_progress_percent")] public int? StationProgressPercent { get; set; }
+    [JsonPropertyName("station_progress_detail")] public string? StationProgressDetail { get; set; }
+    [JsonPropertyName("detected_hardware")] public OtaDetectedHardwareDto? DetectedHardware { get; set; }
+}
+
+public sealed class OtaStatusEnvelopeDto
+{
+    [JsonPropertyName("success")] public bool Success { get; set; }
+    [JsonPropertyName("data")] public OtaStatusDto? Data { get; set; }
+}
+
+public sealed class OtaCheckUpdateResponseDto
+{
+    [JsonPropertyName("success")] public bool Success { get; set; }
+    [JsonPropertyName("latest_version")] public string? LatestVersion { get; set; }
+    [JsonPropertyName("current_esp_version")] public string? CurrentEspVersion { get; set; }
+    [JsonPropertyName("tag_name")] public string? TagName { get; set; }
+    [JsonPropertyName("firmware_variant")] public string? FirmwareVariant { get; set; }
+    [JsonPropertyName("release_notes")] public string? ReleaseNotes { get; set; }
+    [JsonPropertyName("update_available")] public bool UpdateAvailable { get; set; }
+    [JsonPropertyName("pulled")] public bool Pulled { get; set; }
+    [JsonPropertyName("flashed")] public bool Flashed { get; set; }
+}
+
 public sealed class DonationConfirmationsResponseDto
 {
     [JsonPropertyName("success")] public bool Success { get; set; }

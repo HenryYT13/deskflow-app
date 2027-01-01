@@ -622,3 +622,119 @@ public struct DonationStatisticsResponse: Codable, Equatable, Sendable {
     public let success: Bool?
     public let statistics: DonationStatistics
 }
+
+public struct OtaDetectedHardware: Codable, Equatable, Sendable {
+    public let firmwareVariant: String
+    public let targetMcu: String
+    public let partitionLayout: String?
+
+    enum CodingKeys: String, CodingKey {
+        case firmwareVariant = "firmware_variant"
+        case targetMcu = "target_mcu"
+        case partitionLayout = "partition_layout"
+    }
+}
+
+public struct OtaStatus: Codable, Equatable, Sendable {
+    public let hasFirmware: Bool?
+    public let version: String?
+    public let latestVersion: String?
+    public let updateAvailable: Bool?
+    public let releaseNotes: String?
+    public let releaseUrl: String?
+    public let firmwareVariant: String?
+    public let hasSignedManifest: Bool?
+    public let cachedBinaryCompatible: Bool?
+    public let compatibilityError: String?
+    public let sizeBytes: Int?
+    public let stationFwVersion: String?
+    public let stationOnline: Bool?
+    public let stationProgress: String?
+    public let stationProgressStage: String?
+    public let stationProgressPercent: Int?
+    public let stationProgressDetail: String?
+    public let detectedHardware: OtaDetectedHardware?
+
+    enum CodingKeys: String, CodingKey {
+        case version
+        case hasFirmware = "has_firmware"
+        case latestVersion = "latest_version"
+        case updateAvailable = "update_available"
+        case releaseNotes = "release_notes"
+        case releaseUrl = "release_url"
+        case firmwareVariant = "firmware_variant"
+        case hasSignedManifest = "has_signed_manifest"
+        case cachedBinaryCompatible = "cached_binary_compatible"
+        case compatibilityError = "compatibility_error"
+        case sizeBytes = "size_bytes"
+        case stationFwVersion = "station_fw_version"
+        case stationOnline = "station_online"
+        case stationProgress = "station_progress"
+        case stationProgressStage = "station_progress_stage"
+        case stationProgressPercent = "station_progress_percent"
+        case stationProgressDetail = "station_progress_detail"
+        case detectedHardware = "detected_hardware"
+    }
+}
+
+public struct OtaStatusResponse: Codable, Equatable, Sendable {
+    public let success: Bool?
+    public let data: OtaStatus?
+}
+
+public struct OtaCheckUpdateRequest: Codable, Equatable, Sendable {
+    public let autoPull: Bool
+    public let autoFlash: Bool
+    public let force: Bool
+    public let variant: String?
+
+    public init(autoPull: Bool = true, autoFlash: Bool = false, force: Bool = false, variant: String? = nil) {
+        self.autoPull = autoPull
+        self.autoFlash = autoFlash
+        self.force = force
+        self.variant = variant
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case force, variant
+        case autoPull = "auto_pull"
+        case autoFlash = "auto_flash"
+    }
+}
+
+public struct OtaCheckUpdateResponse: Codable, Equatable, Sendable {
+    public let success: Bool?
+    public let latestVersion: String?
+    public let currentEspVersion: String?
+    public let tagName: String?
+    public let firmwareVariant: String?
+    public let releaseNotes: String?
+    public let updateAvailable: Bool?
+    public let pulled: Bool?
+    public let flashed: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case success, pulled, flashed
+        case latestVersion = "latest_version"
+        case currentEspVersion = "current_esp_version"
+        case tagName = "tag_name"
+        case firmwareVariant = "firmware_variant"
+        case releaseNotes = "release_notes"
+        case updateAvailable = "update_available"
+    }
+}
+
+public struct OtaFlashRequest: Codable, Equatable, Sendable {
+    public let variant: String?
+    public init(variant: String? = nil) { self.variant = variant }
+}
+
+public struct OtaFlashResponse: Codable, Equatable, Sendable {
+    public let success: Bool?
+    public let version: String?
+    public let firmwareVariant: String?
+    enum CodingKeys: String, CodingKey {
+        case success, version
+        case firmwareVariant = "firmware_variant"
+    }
+}

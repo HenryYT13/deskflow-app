@@ -202,11 +202,18 @@ bool S3DisplayManager::flushBand(int16_t minX, int16_t yStart, int16_t spanW, in
   }
 
 #if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
-  if (_spiMutex != nullptr) xSemaphoreTake(_spiMutex, portMAX_DELAY);
+  bool locked = false;
+  if (_spiMutex != nullptr) {
+    locked = (xSemaphoreTake(_spiMutex, pdMS_TO_TICKS(250)) == pdTRUE);
+    if (!locked) {
+      ++_stats.spiLockTimeouts;
+      return false;
+    }
+  }
 #endif
   _hwTft->drawRGBBitmap(minX, yStart, _bounceBuf, spanW, spanH);
 #if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
-  if (_spiMutex != nullptr) xSemaphoreGive(_spiMutex);
+  if (locked) xSemaphoreGive(_spiMutex);
 #endif
   return true;
 }
@@ -302,6 +309,9 @@ bool S3DisplayManager::present(bool forceFull) {
   _stats.lastDirtyRows = dirtyRows;
   _stats.lastDirtyPixels = dirtyPixels;
   _stats.lastFlushMs = static_cast<uint32_t>(millis() - startMs);
+  if (_stats.lastFlushMs > _stats.maxFlushMs) {
+    _stats.maxFlushMs = _stats.lastFlushMs;
+  }
 #if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
   static unsigned long lastReportMs = 0;
   if (millis() - lastReportMs >= 30000UL) {

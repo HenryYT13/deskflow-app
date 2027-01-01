@@ -47,6 +47,10 @@ struct AirPlaySnapshot {
   uint32_t dacpCmdSent = 0;
   uint32_t dacpCmdOk = 0;
   uint32_t dacpCmdFail = 0;
+  uint32_t lockTimeouts = 0;
+  uint32_t rtspStackHighWaterBytes = 0;
+  uint32_t rtpStackHighWaterBytes = 0;
+  uint32_t dacpStackHighWaterBytes = 0;
 };
 
 enum class AirPlayRemoteCmd : uint8_t {
@@ -105,7 +109,9 @@ class AirPlayReceiver {
   void releaseJitterBuffer();
 #endif
 
-  void lock() const;
+  static constexpr uint32_t DEFAULT_LOCK_TIMEOUT_MS = 250UL;
+
+  bool lock(uint32_t timeoutMs = DEFAULT_LOCK_TIMEOUT_MS) const;
   void unlock() const;
 
   AudioManager* _audio = nullptr;
@@ -126,6 +132,7 @@ class AirPlayReceiver {
 #if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
   mutable SemaphoreHandle_t _mutex = nullptr;
 #endif
+  mutable uint32_t _lockTimeouts = 0;
 };
 
 #endif  // DESKFLOW_AIRPLAY_RECEIVER_H

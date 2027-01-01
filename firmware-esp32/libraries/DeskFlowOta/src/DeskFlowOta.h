@@ -64,11 +64,18 @@ class VersionState {
   virtual bool commit(const Floor& floor) = 0;
 };
 
+enum class Stage {
+  checking, downloading, verifying, installing, rebooting, failed
+};
+
+using ProgressCallback = void (*)(Stage stage, uint8_t percent, void* ctx);
+
 // Call from a serialized worker only after authenticating the station and
 // verifying its authorization. This layer never handles notification data.
 Result install(std::string_view manifest, Target target, Version running,
                uint32_t now, const Key* keys, size_t keyCount,
-               Download& download, Slot& slot, VersionState& state);
+               Download& download, Slot& slot, VersionState& state,
+               ProgressCallback progress = nullptr, void* progressCtx = nullptr);
 
 bool parseVersion(std::string_view text, Version& output);
 

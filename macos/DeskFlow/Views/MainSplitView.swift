@@ -3354,6 +3354,10 @@ public struct SettingsMacView: View {
     @State private var supportStats: DonationStatisticsDto? = nil
     @State private var isLoadingSupport: Bool = true
     @State private var supportError: String? = nil
+    @State private var otaStatus: OtaStatusDto? = nil
+    @State private var otaBusy: Bool = false
+    @State private var otaMessage: String? = nil
+    @State private var showOtaConfirm: Bool = false
 
     public init(client: DeskFlowApiClient, onOpenDonate: @escaping () -> Void = {}) {
         self.client = client
@@ -3384,6 +3388,24 @@ public struct SettingsMacView: View {
                 : "Unable to load support status from server."
         }
         if !silent { isLoadingSupport = false }
+    }
+
+    private func loadOtaStatus() async {
+        if case .success(let st) = await client.getOtaStatus() {
+            otaStatus = st
+        }
+    }
+
+    private func pollOtaProgress() async {
+        for _ in 0..<45 {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if case .success(let st) = await client.getOtaStatus() {
+                otaStatus = st
+                if st.stationProgressStage == "rebooting" || st.stationProgressStage == "failed" {
+                    break
+                }
+            }
+        }
     }
 
     public var body: some View {
@@ -3443,6 +3465,105 @@ public struct SettingsMacView: View {
                     guard !Task.isCancelled else { break }
                     await loadSupportSummary(silent: true)
                 }
+            }
+
+            // 0b. Wireless ESP32 OTA Firmware Update
+            LiquidGlassCard(isVi ? "Cập nhật Firmware ESP32 không dây (OTA)" : "ESP32 Wireless Firmware Update (OTA)", icon: "arrow.down.circle.fill", iconColor: .cyan) {
+                VStack(alignment: .leading, spacing: 10) {
+                    let installed = otaStatus?.stationFwVersion ?? "--"
+                    let avail = otaStatus?.latestVersion ?? otaStatus?.version ?? "--"
+                    let variant = otaStatus?.detectedHardware?.firmwareVariant ?? otaStatus?.firmwareVariant ?? "--"
+                    let signedTag = (otaStatus?.hasSignedManifest == true) ? " • ECDSA" : ""
+                    Text(
+                        isVi
+                            ? "Đã cài: v\(installed) | Mới nhất: v\(avail)\(signedTag) | Biến thể: \(variant)"
+                            : "Installed: v\(installed) | Available: v\(avail)\(signedTag) | Variant: \(variant)"
+                    )
+                    .font(.caption.monospaced())
+                    .foregroundColor(.primary)
+
+                    if let progress = otaStatus?.stationProgress, !progress.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(otaStatus?.stationProgressStage ?? "OTA"): \(otaStatus?.stationProgressDetail ?? progress)")
+                                .font(.caption.monospaced())
+                                .foregroundColor(.cyan)
+                            if let pct = otaStatus?.stationProgressPercent {
+                                ProgressView(value: Double(max(0, min(100, pct))), total: 100.0)
+                            }
+                        }
+                    }
+
+                    if let notes = otaStatus?.releaseNotes, !notes.isEmpty {
+                        Text(String(notes.prefix(260)))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+
+                    if let err = otaStatus?.compatibilityError, !err.isEmpty {
+                        Text(err).font(.caption).foregroundColor(.red)
+                    }
+                    if let otaMessage, !otaMessage.isEmpty {
+                        Text(otaMessage).font(.caption).foregroundColor(.secondary)
+                    }
+
+                    HStack(spacing: 10) {
+                        Button(isVi ? (otaBusy ? "Đang kiểm tra…" : "Kiểm tra bản mới") : (otaBusy ? "Checking…" : "Check Updates")) {
+                            Task {
+                                otaBusy = true
+                                otaMessage = nil
+                                let res = await client.checkOtaUpdate(autoPull: true, autoFlash: false)
+                                await loadOtaStatus()
+                                switch res {
+                                case .success(let d):
+                                    otaMessage = (d.updateAvailable == true)
+                                        ? (isVi ? "Có bản mới v\(d.latestVersion ?? "") sẵn sàng cài OTA!" : "Update v\(d.latestVersion ?? "") is ready to install!")
+                                        : (isVi ? "ESP32 đang ở bản mới nhất." : "ESP32 is already up to date.")
+                                case .failure(let err):
+                                    otaMessage = err.localizedDescription
+                                }
+                                otaBusy = false
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(otaBusy || !client.isPaired)
+
+                        Button(isVi ? "Cài đặt OTA không dây" : "Install Wireless OTA") {
+                            showOtaConfirm = true
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.cyan)
+                        .disabled(otaBusy || !client.isPaired || otaStatus?.hasFirmware != true || otaStatus?.cachedBinaryCompatible == false)
+                    }
+                }
+            }
+            .task {
+                if client.isPaired {
+                    await loadOtaStatus()
+                }
+            }
+            .alert(isVi ? "Xác nhận cập nhật OTA" : "Confirm Wireless OTA Update", isPresented: $showOtaConfirm) {
+                Button(isVi ? "Hủy" : "Cancel", role: .cancel) {}
+                Button(isVi ? "Cài đặt ngay" : "Install Now") {
+                    Task {
+                        otaBusy = true
+                        let res = await client.flashOtaFirmware()
+                        switch res {
+                        case .success:
+                            otaMessage = isVi ? "Đã gửi lệnh cập nhật OTA không dây tới ESP32!" : "Wireless OTA update command sent to ESP32!"
+                            await loadOtaStatus()
+                            otaBusy = false
+                            await pollOtaProgress()
+                        case .failure(let err):
+                            otaMessage = err.localizedDescription
+                            otaBusy = false
+                        }
+                    }
+                }
+            } message: {
+                let v = otaStatus?.latestVersion ?? otaStatus?.version ?? ""
+                Text(isVi
+                     ? "Nạp không dây bản v\(v) lên ESP32? Toàn bộ Wi-Fi và dữ liệu NVS sẽ được giữ nguyên."
+                     : "Install v\(v) wirelessly onto ESP32? All Wi-Fi credentials and NVS settings will be preserved.")
             }
 
             // 1. Language & Independent ESP32 Dark Mode

@@ -997,6 +997,21 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- Cập nhật Firmware ESP32 không dây (OTA) -->
+                        <Border x:Name="Esp32OtaCard" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16">
+                            <StackPanel Spacing="10">
+                                <TextBlock x:Name="OtaCardTitle" Text="Cập nhật Firmware ESP32 không dây (OTA)" FontWeight="Bold" FontSize="15" />
+                                <TextBlock x:Name="OtaVersionSummaryText" Text="Phiên bản hiện tại: --" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="OtaReleaseNotesText" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                                <ProgressBar x:Name="OtaProgressBar" Minimum="0" Maximum="100" Value="0" Visibility="Collapsed" />
+                                <TextBlock x:Name="OtaStatusText" FontSize="12" Foreground="#38BDF8" TextWrapping="Wrap" Visibility="Collapsed" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="OtaCheckButton" Content="Kiểm tra bản mới" Click="OtaCheckButton_Click" />
+                                    <Button x:Name="OtaInstallButton" Content="Cài đặt OTA không dây" Click="OtaInstallButton_Click" Style="{StaticResource AccentButtonStyle}" IsEnabled="False" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
                         <!-- Ngôn ngữ & Chế độ tối ESP32 độc lập -->
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16">
                             <StackPanel Spacing="14">

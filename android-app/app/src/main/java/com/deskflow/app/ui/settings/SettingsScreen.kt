@@ -616,6 +616,13 @@ fun SettingsScreen(
                 }
             }
 
+            // ================= 0b. WIRELESS ESP32 OTA UPDATE =================
+            com.deskflow.app.ui.control.OtaFirmwareCard(
+                repository = repository,
+                coroutineScope = coroutineScope,
+                onFeedback = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() }
+            )
+
             // ================= 1. NAVIGATION BAR POSITION =================
             Card(
                 modifier = Modifier.fillMaxWidth(),

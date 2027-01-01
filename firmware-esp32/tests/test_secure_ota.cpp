@@ -208,5 +208,28 @@ int main(int argc, char** argv) {
   activationError.slot.rejectActivation = true;
   activationError.expect(Result::activation);
   assert(activationError.state.committed);
+
+  // Verify progress callback reports checking -> downloading (0..100) -> verifying -> installing
+  {
+    auto progFix = fixture();
+    bool sawChecking = false, sawDownload0 = false, sawDownload100 = false, sawVerifying = false, sawInstalling = false;
+    struct Tracker { bool* c; bool* d0; bool* d100; bool* v; bool* i; uint8_t lastPct; };
+    Tracker tr{&sawChecking, &sawDownload0, &sawDownload100, &sawVerifying, &sawInstalling, 0};
+    auto cb = [](Stage st, uint8_t pct, void* ctx) {
+      auto* t = static_cast<Tracker*>(ctx);
+      if (st == Stage::checking) *t->c = true;
+      else if (st == Stage::downloading) {
+        if (pct == 0) *t->d0 = true;
+        if (pct == 100) *t->d100 = true;
+        assert(pct >= t->lastPct);
+        t->lastPct = pct;
+      } else if (st == Stage::verifying) *t->v = true;
+      else if (st == Stage::installing) *t->i = true;
+    };
+    assert(install(progFix.manifest, progFix.target, progFix.running, progFix.now,
+                   progFix.key, progFix.keyCount, progFix.download, progFix.slot, progFix.state, cb, &tr) == Result::ok);
+    assert(sawChecking && sawDownload0 && sawDownload100 && sawVerifying && sawInstalling);
+  }
+
   std::cout << "Secure OTA host checks passed for both targets\n";
 }

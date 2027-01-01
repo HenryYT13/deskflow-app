@@ -55,12 +55,18 @@ bool AudioManager::isStreamingSource(AudioSource source) {
          source == AudioSource::DlnaUpnp;
 }
 
-void AudioManager::lockState() const {
+bool AudioManager::lockState(uint32_t timeoutMs) const {
 #if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
   if (_mutex != nullptr) {
-    xSemaphoreTakeRecursive(_mutex, portMAX_DELAY);
+    if (xSemaphoreTakeRecursive(_mutex, pdMS_TO_TICKS(timeoutMs)) != pdTRUE) {
+      ++_lockTimeouts;
+      return false;
+    }
   }
+#else
+  (void)timeoutMs;
 #endif
+  return true;
 }
 
 void AudioManager::unlockState() const {
@@ -121,7 +127,7 @@ void AudioManager::clearRing() {
 }
 
 size_t AudioManager::ringBufferedSamples() const {
-  lockState();
+  if (!lockState()) return _ringCount;
   const size_t n = _ringCount;
   unlockState();
   return n;
@@ -155,21 +161,25 @@ bool AudioManager::begin(const AudioFormatConfig& cfg) {
 #endif
 }
 
-void AudioManager::stopOutputTask() {
+bool AudioManager::stopOutputTask() {
 #if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
   if (_outputTask != nullptr) {
     _outputTaskStop = true;
-    for (int i = 0; i < 60 && _outputTask != nullptr; ++i) {
+    // Cooperatively wait for df_audio_tx to finish its current bounded I2S write
+    // (STREAM_I2S_WRITE_TIMEOUT_MS = 25ms) and release _mutex cleanly.
+    // Never forcibly vTaskDelete() while the task could still hold _mutex
+    // (which would permanently deadlock loopTask).
+    for (int i = 0; i < 150 && _outputTask != nullptr; ++i) {
       vTaskDelay(pdMS_TO_TICKS(10));
     }
     if (_outputTask != nullptr) {
-      TaskHandle_t handle = _outputTask;
-      _outputTask = nullptr;
-      vTaskDelete(handle);
+      ++_stopTaskTimeouts;
+      return false;
     }
     _outputTaskStop = false;
   }
 #endif
+  return true;
 }
 
 void AudioManager::startOutputTaskLocked() {
@@ -193,11 +203,13 @@ void AudioManager::outputTaskEntry(void* arg) {
   auto* self = static_cast<AudioManager*>(arg);
   if (self != nullptr) {
     self->outputTaskLoop();
-    self->lockState();
+    const bool locked = self->lockState(500);
     if (self->_outputTask == xTaskGetCurrentTaskHandle()) {
       self->_outputTask = nullptr;
     }
-    self->unlockState();
+    if (locked) {
+      self->unlockState();
+    }
   }
   vTaskDelete(nullptr);
 }
@@ -217,7 +229,10 @@ void AudioManager::outputTaskLoop() {
     bool isToneMode = false;
     bool toneShouldShutdown = false;
 
-    lockState();
+    if (!lockState()) {
+      vTaskDelay(pdMS_TO_TICKS(5));
+      continue;
+    }
     const AudioSource src = _activeSource;
     const bool streaming = isStreamingSource(src);
     const bool systemTone = (src == AudioSource::SystemTone);
@@ -335,7 +350,10 @@ void AudioManager::outputTaskLoop() {
     unlockState();
 
     if (toneShouldShutdown) {
-      lockState();
+      if (!lockState()) {
+        vTaskDelay(pdMS_TO_TICKS(5));
+        continue;
+      }
       if (_activeSource == AudioSource::SystemTone && _powerState == AudioPowerState::ShuttingDown &&
           !_toneActive && !_toneStopping && _ringCount == 0) {
         _driver.end();
@@ -378,9 +396,10 @@ void AudioManager::outputTaskLoop() {
       const size_t bytes = count * sizeof(int16_t);
       const size_t written = _driver.writeSamples(_dmaBounce, bytes, STREAM_I2S_WRITE_TIMEOUT_MS);
       if (!_driver.isInitialized()) {
-        lockState();
-        enterFault();
-        unlockState();
+        if (lockState()) {
+          enterFault();
+          unlockState();
+        }
         break;
       }
       if (written > 0) {
@@ -415,20 +434,24 @@ void AudioManager::outputTaskLoop() {
 #endif
 
 void AudioManager::end() {
-  stopOutputTask();
-  lockState();
+  const bool taskStopped = stopOutputTask();
+  const bool locked = lockState(500);
   _driver.ensureAmpPinSafeLow();
   _driver.end();
   releaseBuffers();
   _activeSource = AudioSource::None;
   _streamPaused = false;
   _powerState = AudioPowerState::Disabled;
-  unlockState();
+  if (locked) {
+    unlockState();
+  }
 #if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
-  if (_mutex != nullptr) {
+  if (taskStopped && _mutex != nullptr) {
     vSemaphoreDelete(_mutex);
     _mutex = nullptr;
   }
+#else
+  (void)taskStopped;
 #endif
 }
 
@@ -448,7 +471,7 @@ void AudioManager::update() {
   }
 #endif
 
-  lockState();
+  if (!lockState()) return;
   const unsigned long now = millis();
   if (_powerState == AudioPowerState::WarmingUp && now - _stateEnteredMs >= AMP_WARMUP_MS &&
       (_ringCount != 0 || _toneActive)) {
@@ -515,10 +538,10 @@ bool AudioManager::acquireSource(AudioSource source,
   // Stop any existing output task before reconfiguring I2S.
   if (_activeSource != AudioSource::None && _activeSource != source) {
     if (!allowPreempt) return false;
-    stopOutputTask();
+    if (!stopOutputTask()) return false;
   }
 
-  lockState();
+  if (!lockState()) return false;
   if (!_dmaBounce || !_pcmRing) {
     unlockState();
     return false;
@@ -554,8 +577,8 @@ bool AudioManager::acquireSource(AudioSource source,
 
   if (_driver.isInitialized()) {
     unlockState();
-    stopOutputTask();
-    lockState();
+    if (!stopOutputTask()) return false;
+    if (!lockState()) return false;
     _driver.end();
   }
 
@@ -595,16 +618,16 @@ bool AudioManager::acquireSource(AudioSource source,
 
 void AudioManager::releaseSource(AudioSource source) {
   if (source == AudioSource::None) return;
-  lockState();
+  if (!lockState()) return;
   if (_activeSource != source) {
     unlockState();
     return;
   }
   unlockState();
 
-  stopOutputTask();
+  if (!stopOutputTask()) return;
 
-  lockState();
+  if (!lockState()) return;
   if (_activeSource == source) {
     _driver.end();
     clearRing();
@@ -629,7 +652,7 @@ void AudioManager::releaseSource(AudioSource source) {
 }
 
 void AudioManager::flushStream(AudioSource source) {
-  lockState();
+  if (!lockState()) return;
   if (_activeSource == source) {
     clearRing();
   }
@@ -637,7 +660,7 @@ void AudioManager::flushStream(AudioSource source) {
 }
 
 void AudioManager::setStreamPaused(AudioSource source, bool paused) {
-  lockState();
+  if (!lockState()) return;
   if (_activeSource == source) {
     _streamPaused = paused;
     if (paused) {
@@ -653,7 +676,7 @@ bool AudioManager::requestSpeakerEnable(bool enable) {
   (void)enable;
   return false;
 #else
-  lockState();
+  if (!lockState()) return false;
   if (!enable) {
     if (isStreamingSource(_activeSource)) {
       // Do not tear down an active AirPlay/streaming session from SystemTone stop.
@@ -661,8 +684,8 @@ bool AudioManager::requestSpeakerEnable(bool enable) {
       return false;
     }
     unlockState();
-    stopOutputTask();
-    lockState();
+    if (!stopOutputTask()) return false;
+    if (!lockState()) return false;
     if (isStreamingSource(_activeSource)) {
       unlockState();
       return false;
@@ -719,7 +742,7 @@ bool AudioManager::requestSpeakerEnable(bool enable) {
 }
 
 bool AudioManager::finishPlayback() {
-  lockState();
+  if (!lockState()) return false;
   if (_powerState != AudioPowerState::Ready && _powerState != AudioPowerState::WarmingUp) {
     unlockState();
     return false;
@@ -731,7 +754,7 @@ bool AudioManager::finishPlayback() {
 
 bool AudioManager::setFormat(uint32_t sampleRate, uint8_t bitsPerSample, uint8_t channels) {
 #if DESKFLOW_ENABLE_AUDIO
-  lockState();
+  if (!lockState()) return false;
   if (_driver.isInitialized() || sampleRate < 8000 || sampleRate > 48000 ||
       bitsPerSample != 16 || (channels != 1 && channels != 2)) {
     unlockState();
@@ -760,7 +783,7 @@ void AudioManager::setSafeVolumeCapPercent(uint8_t maxPct) {
 }
 
 void AudioManager::setToneVolumePercent(uint8_t volumePct, uint8_t safeCapPct) {
-  lockState();
+  if (!lockState()) return;
   _toneSafeCapPct = (safeCapPct > 100) ? 100 : safeCapPct;
   _toneVolumePct = (volumePct > 100) ? 100 : volumePct;
   if (!isStreamingSource(_activeSource)) {
@@ -772,7 +795,7 @@ void AudioManager::setToneVolumePercent(uint8_t volumePct, uint8_t safeCapPct) {
 
 void AudioManager::stopAllAudio() {
   stopOutputTask();
-  lockState();
+  const bool locked = lockState(500);
   _toneActive = false;
   _toneStopping = false;
   _toneFrequencyHz = 0;
@@ -789,11 +812,11 @@ void AudioManager::stopAllAudio() {
   if (_powerState != AudioPowerState::Disabled && _powerState != AudioPowerState::Fault && _dmaBounce && _pcmRing) {
     _powerState = AudioPowerState::Idle;
   }
-  unlockState();
+  if (locked) unlockState();
 }
 
 void AudioManager::setMuted(bool muted) {
-  lockState();
+  if (!lockState()) return;
   _muted = muted;
   if (_muted && _driver.isAmplifierEnabled()) {
     _driver.setAmplifierEnabled(false);
@@ -824,7 +847,7 @@ bool AudioManager::startTone(uint16_t frequencyHz, bool preemptStreaming) {
   } else if (_activeSource == AudioSource::SystemTone && _powerState == AudioPowerState::ShuttingDown &&
              _driver.isInitialized() && _format.bitsPerSample == 16 && _format.channels == 1) {
     // Re-arm active I2S channel immediately without tearing down DMA.
-    lockState();
+    if (!lockState()) return false;
     _powerState = AudioPowerState::Ready;
     _finishWhenEmpty = false;
     _toneIdleSinceMs = 0;
@@ -835,13 +858,14 @@ bool AudioManager::startTone(uint16_t frequencyHz, bool preemptStreaming) {
              _format.bitsPerSample != 16 || _format.channels != 1) {
     if (_powerState == AudioPowerState::ShuttingDown || _format.channels != 1 || _format.bitsPerSample != 16) {
       requestSpeakerEnable(false);
-      lockState();
-      _format = _defaultFormat;
-      unlockState();
+      if (lockState()) {
+        _format = _defaultFormat;
+        unlockState();
+      }
     }
     if (!requestSpeakerEnable(true)) return false;
   }
-  lockState();
+  if (!lockState()) return false;
   _toneFrequencyHz = frequencyHz;
   if (!_toneActive) {
     _tonePhase = 0.0f;
@@ -857,7 +881,7 @@ bool AudioManager::startTone(uint16_t frequencyHz, bool preemptStreaming) {
 }
 
 void AudioManager::stopTone() {
-  lockState();
+  if (!lockState()) return;
   if (_toneActive) {
     _toneStopping = true;
   } else {
@@ -927,7 +951,7 @@ size_t AudioManager::submitPcm16(const int16_t* samples, size_t sampleCount) {
 }
 
 size_t AudioManager::enqueueRingPcm16(const int16_t* samples, size_t sampleCount) {
-  lockState();
+  if (!lockState()) return 0;
   if ((_powerState != AudioPowerState::WarmingUp && !isReady()) || _finishWhenEmpty ||
       !_pcmRing || !samples || _format.bitsPerSample != 16 || sampleCount % _format.channels != 0) {
     unlockState();
@@ -953,7 +977,7 @@ size_t AudioManager::enqueueStereoDownmixPcm16(AudioSource source,
                                                const int16_t* stereoSamples,
                                                size_t stereoFrameCount) {
   if (stereoSamples == nullptr || stereoFrameCount == 0) return 0;
-  lockState();
+  if (!lockState()) return 0;
   if (_activeSource != source ||
       (_powerState != AudioPowerState::WarmingUp && _powerState != AudioPowerState::Ready) ||
       !_pcmRing || _format.bitsPerSample != 16) {
@@ -1011,7 +1035,11 @@ size_t AudioManager::drainRingToDma() {
 
 AudioDiagnostics AudioManager::diagnostics() const {
   AudioDiagnostics d;
-  lockState();
+  if (!lockState()) {
+    d.lockTimeouts = _lockTimeouts;
+    d.stopTaskTimeouts = _stopTaskTimeouts;
+    return d;
+  }
   d.activeSource = _activeSource;
   d.powerState = _powerState;
   d.sampleRate = _format.sampleRate;
@@ -1024,9 +1052,15 @@ AudioDiagnostics AudioManager::diagnostics() const {
   d.ringUnderruns = _ringUnderruns;
   d.dmaUnderruns = _driver.dmaUnderrunCount();
   d.framesWritten = _framesWritten;
+  d.lockTimeouts = _lockTimeouts;
+  d.stopTaskTimeouts = _stopTaskTimeouts;
   d.speakerEnabled = _driver.isAmplifierEnabled();
 #if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
   d.outputTaskRunning = (_outputTask != nullptr);
+  if (_outputTask != nullptr) {
+    d.outputTaskStackHighWaterBytes =
+        static_cast<uint32_t>(uxTaskGetStackHighWaterMark(_outputTask)) * sizeof(StackType_t);
+  }
 #else
   d.outputTaskRunning = false;
 #endif

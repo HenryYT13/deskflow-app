@@ -1782,4 +1782,62 @@ public sealed class DeskFlowApiClient
             return (false, "4.0.1", "");
         }
     }
+
+    public async Task<(bool Ok, OtaStatusDto? Status, string Message)> GetOtaStatusAsync()
+    {
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Get, "/api/app/control/ota/status");
+            using var resp = await _http.SendAsync(req).ConfigureAwait(false);
+            var json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return (false, null, json);
+            var env = JsonSerializer.Deserialize<OtaStatusEnvelopeDto>(json, JsonOpts);
+            return (env?.Data != null, env?.Data, env?.Data != null ? "OK" : "Empty OTA status");
+        }
+        catch (Exception ex)
+        {
+            return (false, null, ex.Message);
+        }
+    }
+
+    public async Task<(bool Ok, OtaCheckUpdateResponseDto? Data, string Message)> CheckOtaUpdateAsync(bool autoPull = true, bool autoFlash = false, bool force = false, string? variant = null)
+    {
+        try
+        {
+            var payload = new Dictionary<string, object?>
+            {
+                ["auto_pull"] = autoPull,
+                ["auto_flash"] = autoFlash,
+                ["force"] = force,
+            };
+            if (!string.IsNullOrWhiteSpace(variant)) payload["variant"] = variant;
+            using var req = CreateRequest(HttpMethod.Post, "/api/app/control/ota/check-update", payload);
+            using var resp = await _http.SendAsync(req).ConfigureAwait(false);
+            var json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return (false, null, json);
+            var dto = JsonSerializer.Deserialize<OtaCheckUpdateResponseDto>(json, JsonOpts);
+            return (dto != null && dto.Success, dto, "OK");
+        }
+        catch (Exception ex)
+        {
+            return (false, null, ex.Message);
+        }
+    }
+
+    public async Task<(bool Ok, string Message)> FlashOtaFirmwareAsync(string? variant = null)
+    {
+        try
+        {
+            var payload = new Dictionary<string, object?>();
+            if (!string.IsNullOrWhiteSpace(variant)) payload["variant"] = variant;
+            using var req = CreateRequest(HttpMethod.Post, "/api/app/control/ota/flash", payload);
+            using var resp = await _http.SendAsync(req).ConfigureAwait(false);
+            var json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+            return (resp.IsSuccessStatusCode, resp.IsSuccessStatusCode ? "OTA flash dispatched" : json);
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
 }

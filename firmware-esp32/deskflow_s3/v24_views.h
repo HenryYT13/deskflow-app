@@ -22,16 +22,11 @@ unsigned long lastWaterRemindMs = 0;
 bool waterPopupActive = false;
 unsigned long waterPopupUntil = 0;
 
-// LED Flash helper
+// LED Flash helper (bounded non-blocking pulse; avoids stalling loopTask)
 inline void flashLedEvent(uint32_t color, int times) {
-  for (int t = 0; t < times; t++) {
-    for (int i = 0; i < NUM_LEDS; i++) strip.setPixelColor(i, color);
-    strip.show();
-    delay(90);
-    strip.clear();
-    strip.show();
-    delay(70);
-  }
+  (void)times;
+  for (int i = 0; i < NUM_LEDS; i++) strip.setPixelColor(i, color);
+  strip.show();
 }
 
 // View transition effect (flicker-free)
@@ -41,7 +36,7 @@ inline void playSlideTransition() {
 // Analog Clock 60fps smooth sweep
 inline void drawAnalogClockView() {
   struct tm ti;
-  if (!getLocalTime(&ti)) return;
+  if (!getLocalTime(&ti, 5)) return;
   int cx = 120, cy = 155, r = 92;
   tft->fillCircle(cx, cy, r + 4, COL_CARD);
   tft->drawCircle(cx, cy, r + 4, COL_CYAN);
@@ -68,7 +63,7 @@ inline void drawAnalogClockView() {
 // Vietnamese Lunar Calendar + Countdown + Year Progress
 inline void drawLunarYearView() {
   struct tm ti;
-  if (!getLocalTime(&ti)) return;
+  if (!getLocalTime(&ti, 5)) return;
   printCenteredText(tr("LỊCH ÂM & NĂM 2026", "LUNAR & YEAR PROGRESS"), 18, 1, COL_CYAN, COL_BG);
 
   // Approximate Lunar day offset for quick glance + Year progress
@@ -115,7 +110,6 @@ inline void triggerEmergencyBackendRestart() {
   mqtt.publish("deskflow/system/restart", "{\"source\":\"esp32\"}");
   tft->fillRoundRect(20, 120, 200, 60, 8, 0xF800);
   printCenteredText(tr("ĐÃ GỬI LỆNH RESTART VPS!", "VPS RESTART SENT!"), 144, 1, COL_WHITE, 0xF800);
-  delay(1200);
 }
 
 // Incoming Call Overlay

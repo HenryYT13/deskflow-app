@@ -37,8 +37,13 @@ class NvsVersionState final : public VersionState {
   static bool seedIfMissing(const Floor& baseline);
 };
 
-// Maps an OTA Result to a deterministic status code for MQTT / UI telemetry.
+// Maps an OTA Result or Stage to a deterministic status code for MQTT / UI telemetry.
 const char* resultStatusCode(Result result);
+const char* stageName(Stage stage);
+
+// Requests the fixed DeskFlow backend to check GitHub Releases and stage the
+// signed manifest + binary for `variant` before executeSignedHttpsOta() runs.
+bool requestBackendOtaRefresh(const char* variant);
 
 // Fetches a signed DeskFlow OTA 1 manifest and firmware image exclusively from
 // the fixed DeskFlow HTTPS origin (using the built-in CA bundle and disabling
@@ -49,7 +54,9 @@ Result executeSignedHttpsOta(Target target,
                              const char* variant,
                              const char* runningVersionStr,
                              uint32_t baselineSecurityVersion,
-                             const char*& outStatus);
+                             const char*& outStatus,
+                             ProgressCallback progress = nullptr,
+                             void* progressCtx = nullptr);
 
 // Called once after the first full station loop. The Arduino early-boot hook
 // below this API defers confirmation to that point on rollback-enabled builds.

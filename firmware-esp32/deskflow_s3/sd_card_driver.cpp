@@ -5,10 +5,18 @@
 #include <SD.h>
 #endif
 
-void SdCardDriver::lockSpi() const {
+bool SdCardDriver::lockSpi(uint32_t timeoutMs) const {
 #if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
-  if (_spiMutex != nullptr) xSemaphoreTake(_spiMutex, portMAX_DELAY);
+  if (_spiMutex != nullptr) {
+    if (xSemaphoreTake(_spiMutex, pdMS_TO_TICKS(timeoutMs)) != pdTRUE) {
+      ++_spiLockTimeouts;
+      return false;
+    }
+  }
+#else
+  (void)timeoutMs;
 #endif
+  return true;
 }
 
 void SdCardDriver::unlockSpi() const {
@@ -36,8 +44,11 @@ bool SdCardDriver::begin(SPIClass& spiBus) {
   _info.state = SdCardState::Disabled;
   return false;
 #else
-  lockSpi();
-  pinMode(TFT_CS, OUTPUT);
+  if (!lockSpi()) {
+    _info.state = SdCardState::IoError;
+    _info.lastErrorCode = -2;
+    return false;
+  }
   digitalWrite(TFT_CS, HIGH);
   pinMode(SD_CS_PIN, OUTPUT);
   digitalWrite(SD_CS_PIN, HIGH);
@@ -81,7 +92,11 @@ bool SdCardDriver::begin(SPIClass& spiBus) {
 
 void SdCardDriver::end() {
 #if DESKFLOW_ENABLE_SDCARD
-  lockSpi();
+  if (!lockSpi()) {
+    _info = SdCardInfo{};
+    _info.state = SdCardState::Uninitialized;
+    return;
+  }
   if (_info.state == SdCardState::Mounted) {
     SD.end();
   }
@@ -101,7 +116,7 @@ bool SdCardDriver::exists(const char* path) const {
   return false;
 #else
   if (!isMounted() || path == nullptr || path[0] == '\0') return false;
-  lockSpi();
+  if (!lockSpi()) return false;
   bool res = SD.exists(path);
   unlockSpi();
   return res;
@@ -114,7 +129,7 @@ bool SdCardDriver::mkdir(const char* path) const {
   return false;
 #else
   if (!isMounted() || path == nullptr || path[0] == '\0') return false;
-  lockSpi();
+  if (!lockSpi()) return false;
   bool res = SD.exists(path) ? true : SD.mkdir(path);
   unlockSpi();
   return res;
@@ -129,7 +144,7 @@ size_t SdCardDriver::readFile(const char* path, uint8_t* outBuf, size_t maxBytes
   return 0;
 #else
   if (!isMounted() || path == nullptr || outBuf == nullptr || maxBytes == 0) return 0;
-  lockSpi();
+  if (!lockSpi()) return 0;
   File f = SD.open(path, "r");
   if (!f) {
     unlockSpi();
@@ -148,7 +163,7 @@ bool SdCardDriver::refreshStats(bool includeUsageScan) {
   return false;
 #else
   if (!isMounted()) return false;
-  lockSpi();
+  if (!lockSpi()) return false;
   uint8_t cardType = SD.cardType();
   if (cardType == CARD_NONE) {
     SD.end();

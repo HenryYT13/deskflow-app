@@ -1700,4 +1700,54 @@ public final class DeskFlowApiClient: ObservableObject {
         let html = (obj["html_url"] as? String) ?? ""
         return (!tag.isEmpty && tag != "4.0.1", tag.isEmpty ? "4.0.1" : tag, html)
     }
+
+    // ESP32 Wireless OTA Firmware Management
+    public func getOtaStatus() async -> Result<OtaStatusDto, Error> {
+        do {
+            let req = try buildRequest(path: "/api/app/control/ota/status", method: "GET", body: nil, authenticated: true)
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return .failure(NSError(domain: "DeskFlowOTA", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to load OTA status"]))
+            }
+            let env = try JSONDecoder().decode(OtaStatusEnvelopeDto.self, from: data)
+            guard let dto = env.data else {
+                return .failure(NSError(domain: "DeskFlowOTA", code: 2, userInfo: [NSLocalizedDescriptionKey: "Empty OTA payload"]))
+            }
+            return .success(dto)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    public func checkOtaUpdate(autoPull: Bool = true, autoFlash: Bool = false, force: Bool = false, variant: String? = nil) async -> Result<OtaCheckUpdateResponseDto, Error> {
+        do {
+            var body: [String: Any] = ["auto_pull": autoPull, "auto_flash": autoFlash, "force": force]
+            if let variant, !variant.isEmpty { body["variant"] = variant }
+            let req = try buildRequest(path: "/api/app/control/ota/check-update", method: "POST", body: body, authenticated: true)
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                let msg = String(data: data, encoding: .utf8) ?? "OTA check failed"
+                return .failure(NSError(domain: "DeskFlowOTA", code: 3, userInfo: [NSLocalizedDescriptionKey: msg]))
+            }
+            let dto = try JSONDecoder().decode(OtaCheckUpdateResponseDto.self, from: data)
+            return .success(dto)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    public func flashOtaFirmware(variant: String? = nil) async -> Result<String, Error> {
+        do {
+            let body: [String: Any] = (variant != nil && !variant!.isEmpty) ? ["variant": variant!] : [:]
+            let req = try buildRequest(path: "/api/app/control/ota/flash", method: "POST", body: body, authenticated: true)
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                let msg = String(data: data, encoding: .utf8) ?? "OTA flash failed"
+                return .failure(NSError(domain: "DeskFlowOTA", code: 4, userInfo: [NSLocalizedDescriptionKey: msg]))
+            }
+            return .success("dispatched")
+        } catch {
+            return .failure(error)
+        }
+    }
 }

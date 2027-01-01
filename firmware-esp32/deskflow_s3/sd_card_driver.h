@@ -58,14 +58,16 @@ class SdCardDriver {
   bool mkdir(const char* path) const;
   size_t readFile(const char* path, uint8_t* outBuf, size_t maxBytes) const;
   bool refreshStats(bool includeUsageScan = false);
+  uint32_t spiLockTimeouts() const { return _spiLockTimeouts; }
 
   static const char* stateName(SdCardState state);
 
  private:
-  void lockSpi() const;
+  bool lockSpi(uint32_t timeoutMs = 250UL) const;
   void unlockSpi() const;
 
   SdCardInfo _info;
+  mutable uint32_t _spiLockTimeouts = 0;
 #if defined(ESP32) && !defined(DESKFLOW_HOST_TEST)
   SemaphoreHandle_t _spiMutex = nullptr;
 #endif

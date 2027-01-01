@@ -298,12 +298,50 @@ const char* resultStatusCode(Result result) {
   return "failed:unknown";
 }
 
+const char* stageName(Stage stage) {
+  switch (stage) {
+    case Stage::checking:    return "checking";
+    case Stage::downloading: return "downloading";
+    case Stage::verifying:   return "verifying";
+    case Stage::installing:  return "installing";
+    case Stage::rebooting:   return "rebooting";
+    case Stage::failed:      return "failed";
+  }
+  return "unknown";
+}
+
+bool requestBackendOtaRefresh(const char* variant) {
+#if !CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
+  (void)variant;
+  return false;
+#else
+  if (!isValidVariantToken(variant)) return false;
+  WiFiClientSecure client;
+  client.useBuiltinCACertBundle();
+  client.setHandshakeTimeout(8);
+  client.setTimeout(12);
+  HTTPClient http;
+  http.setConnectTimeout(8000);
+  http.setTimeout(15000);
+  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  const String url = String(fixedOtaOrigin) + "/api/app/station/ota-trigger?variant=" + String(variant);
+  if (!http.begin(client, url)) return false;
+  http.addHeader("Accept", "application/json");
+  const int code = http.POST("");
+  http.end();
+  return code >= 200 && code < 300;
+#endif
+}
+
 Result executeSignedHttpsOta(Target target,
                              const char* variant,
                              const char* runningVersionStr,
                              uint32_t baselineSecurityVersion,
-                             const char*& outStatus) {
+                             const char*& outStatus,
+                             ProgressCallback progress,
+                             void* progressCtx) {
   outStatus = "failed:verification_unavailable";
+  if (progress) progress(Stage::checking, 0, progressCtx);
 #if !CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
   (void)target;
   (void)variant;
@@ -346,7 +384,9 @@ Result executeSignedHttpsOta(Target target,
       kDeskFlowOtaTrustedKeyCount,
       download,
       slot,
-      state);
+      state,
+      progress,
+      progressCtx);
   outStatus = resultStatusCode(res);
   return res;
 #endif

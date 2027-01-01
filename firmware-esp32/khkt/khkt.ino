@@ -544,6 +544,7 @@ bool isWakeupCheckActive = false;
 unsigned long wakeupCheckDeadlineMs = 0;
 bool pendingOtaRequest = false;
 unsigned long otaErrorUntil = 0;
+String otaLastErrorDetail = "";
 String customBootTitle = "DeskFlow Station";
 String customBootSub = "v" DESKFLOW_FW_VERSION;
 String customBootBmp = ""; // 16x16 1-bit bitmap encoded as 64 hex chars (or 32x32 as 256 hex chars)
@@ -955,6 +956,55 @@ void printCenteredText(String text, int y, int size, uint16_t color, uint16_t bg
 
 void printCenteredText(String text, int y, int size, uint16_t color) {
   printCenteredText(text, y, size, color, themeBg);
+}
+
+// Draws text horizontally centered on 240px ST7789, dynamically scaling down from
+// vnFont12 -> compact 6x8 ASCII -> 2 balanced lines so long references NEVER clip or truncate.
+void drawCenteredFitText(const String& text, int y, uint16_t color, uint16_t bg, int* outNextY = nullptr) {
+  if (!tft) return;
+  const int maxW = 228;
+  int vnW = vnTextWidth(vnFont12, text.c_str());
+  if (vnW <= maxW) {
+    int x = max(0, (240 - vnW) / 2);
+    int yAdj = max(0, y - 5);
+    vnDrawText(tft, vnFont12, x, yAdj, text.c_str(), color, bg);
+    if (outNextY) *outNextY = y + 15;
+    return;
+  }
+  if (!hasNonAscii(text)) {
+    int asciiW = (int)text.length() * 6;
+    if (asciiW <= 234) {
+      int x = max(0, (240 - asciiW) / 2);
+      tft->setTextSize(1);
+      tft->setTextColor(color, bg);
+      tft->setCursor(x, y);
+      tft->print(text);
+      if (outNextY) *outNextY = y + 12;
+      return;
+    }
+    int len = (int)text.length();
+    int mid = len / 2;
+    int splitAt = -1;
+    for (int d = 0; d <= len / 3; ++d) {
+      if (mid + d < len && text.charAt(mid + d) == ' ') { splitAt = mid + d; break; }
+      if (mid - d > 0 && text.charAt(mid - d) == ' ') { splitAt = mid - d; break; }
+    }
+    String line1 = (splitAt > 0) ? text.substring(0, splitAt) : text.substring(0, mid);
+    String line2 = (splitAt > 0) ? text.substring(splitAt + 1) : text.substring(mid);
+    line1.trim();
+    line2.trim();
+    tft->setTextSize(1);
+    tft->setTextColor(color, bg);
+    tft->setCursor(max(0, (240 - (int)line1.length() * 6) / 2), y);
+    tft->print(line1);
+    tft->setCursor(max(0, (240 - (int)line2.length() * 6) / 2), y + 10);
+    tft->print(line2);
+    if (outNextY) *outNextY = y + 22;
+    return;
+  }
+  int x = max(0, (240 - vnW) / 2);
+  vnDrawText(tft, vnFont12, x, max(0, y - 5), text.c_str(), color, bg);
+  if (outNextY) *outNextY = y + 15;
 }
 
 void printBigWrappedCenteredText(String text, int centerY, int size, uint16_t color, int maxCharsPerLine, int lineSpacing, uint16_t bg) {
@@ -2612,35 +2662,108 @@ void drawWakeupCheckView(bool viewChanged) {
   printCenteredText(String(rem) + "s", 190, 2, COL_CYAN, COL_CARD);
 }
 
+static void drawOtaProgressScreen(const char* title, const char* subtitle, int pct, uint16_t accentCol) {
+  if (!tft) return;
+  tft->fillScreen(COL_BG);
+  tft->fillRoundRect(10, 12, 220, 34, 8, COL_CARD);
+  tft->drawRoundRect(10, 12, 220, 34, 8, accentCol);
+  printCenteredText(tr("CẬP NHẬT OTA", "WIRELESS OTA"), 22, 1, accentCol, COL_CARD);
+  printCenteredText(title, 96, 1, COL_WHITE, COL_BG);
+  if (subtitle && subtitle[0]) {
+    drawCenteredFitText(String(subtitle), 124, COL_MUTED, COL_BG);
+  }
+  if (pct >= 0) {
+    int clamped = constrain(pct, 0, 100);
+    drawProgressBarSmooth(24, 166, 192, 16, clamped, accentCol);
+    char pctBuf[16];
+    snprintf(pctBuf, sizeof(pctBuf), "%d%%", clamped);
+    printCenteredText(pctBuf, 194, 2, COL_WHITE, COL_BG);
+  }
+  printCenteredText(tr("Không tắt nguồn thiết bị", "Do not power off device"), 268, 1, COL_AMBER, COL_BG);
+}
+
+static void publishOtaProgressMqtt(const char* status, const char* stage, int percent, const char* detail) {
+  if (!mqtt.connected()) return;
+  char payload[224];
+  snprintf(payload, sizeof(payload),
+           "{\"action\":\"ota_progress\",\"status\":\"%s\",\"stage\":\"%s\",\"percent\":%d,\"detail\":\"%s\"}",
+           status ? status : "",
+           stage ? stage : "",
+           percent,
+           detail ? detail : "");
+  mqtt.publish("deskflow/status_update", payload);
+  mqtt.loop();
+}
+
+static void onOtaStageProgress(deskflow::ota::Stage stage, uint8_t percent, void*) {
+  const char* stageStr = deskflow::ota::stageName(stage);
+  if (stage == deskflow::ota::Stage::checking) {
+    drawOtaProgressScreen(tr("Đang kiểm tra bản cập nhật...", "Checking for updates..."),
+                          tr("Xác thực manifest ECDSA", "Verifying ECDSA manifest"), -1, COL_CYAN);
+    publishOtaProgressMqtt("verifying_manifest", stageStr, 0, "checking_manifest");
+  } else if (stage == deskflow::ota::Stage::downloading) {
+    char sub[48];
+    snprintf(sub, sizeof(sub), "%s %u%%", tr("Đang tải firmware", "Downloading firmware"), (unsigned)percent);
+    drawOtaProgressScreen(tr("Đang tải bản cập nhật...", "Downloading update..."), sub, (int)percent, COL_CYAN);
+    char stBuf[32];
+    snprintf(stBuf, sizeof(stBuf), "downloading:%u%%", (unsigned)percent);
+    publishOtaProgressMqtt(stBuf, stageStr, (int)percent, sub);
+  } else if (stage == deskflow::ota::Stage::verifying) {
+    drawOtaProgressScreen(tr("Đang kiểm tra toàn vẹn...", "Verifying firmware..."),
+                          "SHA-256 & image header", 100, COL_AMBER);
+    publishOtaProgressMqtt("verifying_sha256", stageStr, 100, "verifying_sha256");
+  } else if (stage == deskflow::ota::Stage::installing) {
+    drawOtaProgressScreen(tr("Đang cài đặt vào phân vùng mới...", "Installing to OTA slot..."),
+                          tr("Giữ nguyên dữ liệu & Wi-Fi", "Preserving settings & Wi-Fi"), 100, COL_GREEN);
+    publishOtaProgressMqtt("installing", stageStr, 100, "activating_slot");
+  }
+}
+
 void performOtaUpdate(const String& url, const String& ver) {
   // Never trust MQTT-supplied URLs or versions; verify ECDSA P-256 signed manifest
   // from fixed HTTPS origin against the provisioned device trust store.
   (void)url;
   (void)ver;
-  if (mqtt.connected()) {
-    mqtt.publish("deskflow/status_update", "{\"action\":\"ota_progress\",\"status\":\"verifying_manifest\"}");
+  if (WiFi.status() != WL_CONNECTED) {
+    otaLastErrorDetail = "failed:wifi_offline";
+    addLog("OTA", "Blocked OTA: Wi-Fi disconnected");
+    drawOtaProgressScreen(tr("Cập nhật thất bại", "Update failed"), otaLastErrorDetail.c_str(), -1, 0xF800);
+    otaErrorUntil = millis() + 5000UL;
+    lastMenuSignature = "";
+    screenNeedUpdate = true;
+    return;
   }
+
+  stopMorsePlayback();
+  melodyStop();
+  alarmTuneStop();
+  isAlarmActive = false;
+  stopBuzzer();
+
+  drawOtaProgressScreen(tr("Đang kiểm tra bản cập nhật...", "Checking for updates..."), "esp32-classic", -1, COL_CYAN);
+  publishOtaProgressMqtt("verifying_manifest", "checking", 0, "esp32-classic");
+
   const char* statusCode = "failed:verification_unavailable";
   const deskflow::ota::Result res = deskflow::ota::executeSignedHttpsOta(
       deskflow::ota::Target::classic,
       "esp32-classic",
       DESKFLOW_FW_VERSION,
       deskflow::ota::kDeskFlowOtaBaselineSecurityVersion,
-      statusCode);
+      statusCode,
+      &onOtaStageProgress,
+      nullptr);
   addLog("OTA", String("Signed OTA result: ") + statusCode);
-  if (mqtt.connected()) {
-    String payload = String("{\"action\":\"ota_progress\",\"status\":\"") + statusCode + "\"}";
-    mqtt.publish("deskflow/status_update", payload.c_str());
-  }
   if (res == deskflow::ota::Result::ok) {
-    if (mqtt.connected()) {
-      mqtt.publish("deskflow/status_update", "{\"action\":\"ota_progress\",\"status\":\"rebooting\"}");
-      mqtt.loop();
-    }
-    delay(250);
+    drawOtaProgressScreen(tr("Cập nhật thành công!", "Update successful!"),
+                          tr("Đang khởi động lại...", "Restarting..."), 100, COL_GREEN);
+    publishOtaProgressMqtt("rebooting", "rebooting", 100, "applied");
+    delay(450);
     ESP.restart();
     return;
   }
+  otaLastErrorDetail = String(statusCode);
+  publishOtaProgressMqtt(statusCode, "failed", 0, statusCode);
+  drawOtaProgressScreen(tr("Cập nhật thất bại", "Update failed"), statusCode, -1, 0xF800);
   otaErrorUntil = millis() + 5000UL;
   lastMenuSignature = "";
   screenNeedUpdate = true;
@@ -2672,9 +2795,9 @@ void drawPhysicalScreen() {
   if (!tft) return;
 
   if (otaErrorUntil && (long)(otaErrorUntil - millis()) > 0 && !isAlarmActive) {
-    tft->fillScreen(COL_BG);
-    printCenteredText("OTA BLOCKED", 120, 2, 0xF800, COL_BG);
-    printCenteredText("Verification unavailable", 155, 1, COL_WHITE, COL_BG);
+    drawOtaProgressScreen(tr("Cập nhật thất bại", "Update failed"),
+                          otaLastErrorDetail.length() > 0 ? otaLastErrorDetail.c_str() : "failed:unknown",
+                          -1, 0xF800);
     return;
   }
 
@@ -3286,15 +3409,14 @@ void drawDonateView(bool viewChanged) {
     drawUtf8Text(176, 28, "CACHE", 1, COL_AMBER, COL_BG, 56);
   }
 
-  int cardBottomY = 236;
+  int cardBottomY = 224;
   if (donateConfigured && donateQrSize >= 21 && donateQrBits.length() > 0) {
-    int cell = max(2, min(5, 224 / (donateQrSize + 8)));
+    int cell = max(2, min(5, 184 / (donateQrSize + 8)));
     int quietPx = 4 * cell;
     int qrPx = donateQrSize * cell;
     int cardW = qrPx + quietPx * 2;
     int cardX = (240 - cardW) / 2;
-    int cardY = 44;
-    if (cardW > 196) cardY = 42;
+    int cardY = 42;
     cardBottomY = cardY + cardW;
 
     tft->fillRect(cardX, cardY, cardW, cardW, 0xFFFF);
@@ -3313,29 +3435,25 @@ void drawDonateView(bool viewChanged) {
       }
     }
   } else {
-    tft->fillRoundRect(16, 54, 208, 164, 10, COL_CARD);
-    tft->drawRoundRect(16, 54, 208, 164, 10, COL_BORDER);
-    printCenteredText(tr("Chưa có mã VietQR", "VietQR Unavailable"), 116, 1, COL_AMBER, COL_CARD);
-    printCenteredText(tr("Kết nối Wi-Fi để đồng bộ", "Connect Wi-Fi to sync"), 138, 1, COL_MUTED, COL_CARD);
-    cardBottomY = 224;
+    tft->fillRoundRect(16, 52, 208, 156, 10, COL_CARD);
+    tft->drawRoundRect(16, 52, 208, 156, 10, COL_BORDER);
+    printCenteredText(tr("Chưa có mã VietQR", "VietQR Unavailable"), 112, 1, COL_AMBER, COL_CARD);
+    printCenteredText(tr("Kết nối Wi-Fi để đồng bộ", "Connect Wi-Fi to sync"), 134, 1, COL_MUTED, COL_CARD);
+    cardBottomY = 212;
   }
 
-  int infoY = min(246, cardBottomY + 6);
-  if (donateBank.length() > 0 || donateReference.length() > 0) {
-    String refLine = donateBank;
-    if (donateReference.length() > 0) {
-      if (refLine.length() > 0) refLine += " • ";
-      refLine += donateReference;
-    }
-    printCenteredText(refLine, infoY, 1, COL_WHITE, COL_BG);
-    infoY += 16;
+  int infoY = min(230, cardBottomY + 6);
+  if (donateBank.length() > 0) {
+    drawCenteredFitText(donateBank, infoY, COL_WHITE, COL_BG, &infoY);
   }
-  printCenteredText(tr("Quét VietQR • Nhập số tiền tùy ý", "Scan VietQR • Enter any amount"), infoY, 1, COL_CYAN, COL_BG);
-  infoY += 16;
+  if (donateReference.length() > 0) {
+    drawCenteredFitText(donateReference, infoY, COL_AMBER, COL_BG, &infoY);
+  }
+  drawCenteredFitText(tr("Quét VietQR • Nhập số tiền tùy ý", "Scan VietQR • Enter any amount"), infoY, COL_CYAN, COL_BG, &infoY);
 
   String statsLine = String(tr("Đã nhận: ", "Confirmed: ")) + formatVndDots(donateConfirmedAmount) +
                      (stationEnglish ? " VND (" : " đ (") + String(donateConfirmedCount) + ")";
-  printCenteredText(statsLine, min(302, infoY), 1, COL_GREEN, COL_BG);
+  drawCenteredFitText(statsLine, min(282, infoY), COL_GREEN, COL_BG);
 }
 
 void saveNetworkToArray(String ssid, String pass) {
@@ -5158,6 +5276,10 @@ void triggerPairCodeRequestFromMenu() {
 }
 
 void triggerSelfOtaFromMenu() {
+  if (WiFi.status() == WL_CONNECTED) {
+    drawOtaProgressScreen(tr("Đang kiểm tra bản mới...", "Checking GitHub release..."), "esp32-classic", -1, COL_CYAN);
+    deskflow::ota::requestBackendOtaRefresh("esp32-classic");
+  }
   performOtaUpdate("", "");
 }
 
@@ -6172,7 +6294,7 @@ void loop() {
     if (deskflow::ota::parseVersion(DESKFLOW_FW_VERSION, runningVer)) {
       deskflow::ota::NvsVersionState::seedIfMissing({runningVer, deskflow::ota::kDeskFlowOtaBaselineSecurityVersion});
     }
-    if (!deskflow::ota::confirmBoot(hwTft != nullptr)) {
+    if (!deskflow::ota::confirmBoot(hwTft != nullptr && apStorageReady)) {
       addLog("OTA", "Boot confirmation failed");
     }
   }

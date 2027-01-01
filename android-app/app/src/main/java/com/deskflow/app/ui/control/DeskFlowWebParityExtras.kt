@@ -376,10 +376,70 @@ fun OtaFirmwareCard(
 ) {
     var otaStatus by remember { mutableStateOf<OtaStatusDto?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var polling by remember { mutableStateOf(false) }
+    var showConfirm by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         val r = repository.getOtaStatus()
         if (r is ApiResult.Success) otaStatus = r.data.data
+    }
+
+    LaunchedEffect(polling) {
+        if (!polling) return@LaunchedEffect
+        repeat(45) {
+            kotlinx.coroutines.delay(1500)
+            val r = repository.getOtaStatus()
+            if (r is ApiResult.Success) {
+                otaStatus = r.data.data
+                val st = r.data.data?.stationProgressStage
+                if (st == "rebooting" || st == "failed") {
+                    polling = false
+                    return@LaunchedEffect
+                }
+            }
+        }
+        polling = false
+    }
+
+    if (showConfirm) {
+        AlertDialog(
+            onDismissRequest = { showConfirm = false },
+            title = { Text(AppStrings.t("Xác nhận cập nhật OTA")) },
+            text = {
+                val ver = otaStatus?.latestVersion ?: otaStatus?.version ?: ""
+                val variant = otaStatus?.detectedHardware?.firmwareVariant ?: otaStatus?.firmwareVariant ?: ""
+                Text(
+                    AppStrings.tpl(
+                        "Nạp không dây bản v$ver ($variant) lên ESP32? Wi-Fi, cấu hình và dữ liệu NVS sẽ được giữ nguyên."
+                    )
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showConfirm = false
+                    busy = true
+                    coroutineScope.launch {
+                        val r = repository.flashOta()
+                        busy = false
+                        if (r is ApiResult.Success) {
+                            polling = true
+                            val st = repository.getOtaStatus()
+                            if (st is ApiResult.Success) otaStatus = st.data.data
+                            onFeedback(AppStrings.t("Đã gửi lệnh cập nhật OTA không dây!"))
+                        } else if (r is ApiResult.Error) {
+                            onFeedback(r.message)
+                        }
+                    }
+                }) {
+                    Text(AppStrings.t("Cài đặt ngay"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirm = false }) {
+                    Text(AppStrings.t("Hủy"))
+                }
+            }
+        )
     }
 
     ElevatedCard(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
@@ -394,29 +454,65 @@ fun OtaFirmwareCard(
                     Text(AppStrings.t("Cập nhật Firmware OTA không dây"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
                 Text(
-                    text = "ESP32: v${otaStatus?.stationFwVersion ?: "--"}",
+                    text = "v${otaStatus?.stationFwVersion ?: "--"}",
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = FontFamily.Monospace
                 )
             }
 
+            val variantText = otaStatus?.detectedHardware?.firmwareVariant ?: otaStatus?.firmwareVariant ?: "--"
+            val availVer = otaStatus?.latestVersion ?: otaStatus?.version
             Text(
-                text = if (otaStatus?.hasFirmware == true) {
-                    "Server cache: v${otaStatus?.version} (${(otaStatus?.sizeBytes ?: 0) / 1024} KB)"
+                text = "Variant: $variantText • " + if (!availVer.isNullOrBlank()) {
+                    "Available: v$availVer" + (if (otaStatus?.hasSignedManifest == true) " (ECDSA)" else "")
                 } else {
-                    AppStrings.t("Chưa có firmware cache trên server")
+                    AppStrings.t("Chưa kiểm tra bản mới")
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            if (!otaStatus?.stationProgress.isNullOrBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "${otaStatus?.stationProgressStage ?: "OTA"}: ${otaStatus?.stationProgressDetail ?: otaStatus?.stationProgress}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    otaStatus?.stationProgressPercent?.let { pct ->
+                        LinearProgressIndicator(
+                            progress = { (pct.coerceIn(0, 100)) / 100f },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+
+            if (!otaStatus?.releaseNotes.isNullOrBlank()) {
+                Text(
+                    text = otaStatus!!.releaseNotes!!.take(260),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 4
+                )
+            }
+
+            if (!otaStatus?.compatibilityError.isNullOrBlank()) {
+                Text(
+                    text = otaStatus!!.compatibilityError!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
+                OutlinedButton(
                     enabled = !busy,
                     onClick = {
                         busy = true
                         coroutineScope.launch {
-                            val r = repository.checkAndPullOta(autoPull = true, autoFlash = true, force = false)
+                            val r = repository.checkAndPullOta(autoPull = true, autoFlash = false, force = false)
                             busy = false
                             when (r) {
                                 is ApiResult.Success -> {
@@ -424,32 +520,24 @@ fun OtaFirmwareCard(
                                     val st = repository.getOtaStatus()
                                     if (st is ApiResult.Success) otaStatus = st.data.data
                                     onFeedback(
-                                        when {
-                                            d.flashed -> AppStrings.tpl("Đã pull ${d.tagName} & đang nạp OTA ESP32!")
-                                            d.pulled -> AppStrings.tpl("Đã tải ${d.tagName} về Server!")
-                                            else -> AppStrings.tpl("ESP32 đang mới nhất (${d.tagName})")
-                                        }
+                                        if (d.updateAvailable) AppStrings.tpl("Có bản mới ${d.tagName} (${d.firmwareVariant ?: ""}) sẵn sàng cài!")
+                                        else AppStrings.tpl("ESP32 đang ở bản mới nhất (${d.tagName})")
                                     )
                                 }
                                 is ApiResult.Error -> onFeedback(r.message)
                             }
                         }
                     },
-                    modifier = Modifier.weight(1.4f)
-                ) {
-                    Text(if (busy) AppStrings.t("Đang Pull...") else AppStrings.t("Check & Pull + Flash"))
-                }
-                OutlinedButton(
-                    enabled = !busy && otaStatus?.hasFirmware == true,
-                    onClick = {
-                        coroutineScope.launch {
-                            val r = repository.flashOta()
-                            onFeedback(if (r is ApiResult.Success) AppStrings.t("Đã gửi lệnh Flash OTA!") else AppStrings.t("Lỗi Flash OTA"))
-                        }
-                    },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(AppStrings.t("Flash .bin"))
+                    Text(if (busy) AppStrings.t("Đang kiểm tra...") else AppStrings.t("Kiểm tra bản mới"))
+                }
+                Button(
+                    enabled = !busy && otaStatus?.hasFirmware == true && otaStatus?.cachedBinaryCompatible != false,
+                    onClick = { showConfirm = true },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(AppStrings.t("Cài đặt OTA"))
                 }
             }
         }

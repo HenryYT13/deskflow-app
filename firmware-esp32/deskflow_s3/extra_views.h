@@ -362,7 +362,8 @@ inline void captureAndUploadScreenshot() {
         WiFiClientSecure client;
         HTTPClient http;
         if (deskflow::station::beginHttps(http, client, deskflow::station::HttpsRoute::screenshot)) {
-          http.setTimeout(15000);
+          client.setTimeout(4);
+          http.setTimeout(4000);
           http.addHeader("Content-Type", "application/octet-stream");
           int code = http.POST(rleBuf, rleLen);
           addLog("SHOT", "S3 1-pass PSRAM shot " + String(rleLen) + "B -> HTTP " + String(code));
@@ -418,7 +419,8 @@ inline void captureAndUploadScreenshot() {
     WiFiClientSecure client;
     HTTPClient http;
     if (deskflow::station::beginHttps(http, client, deskflow::station::HttpsRoute::screenshot)) {
-      http.setTimeout(15000);
+      client.setTimeout(4);
+      http.setTimeout(4000);
       http.addHeader("Content-Type", "application/octet-stream");
       int code = http.POST(rle.data(), rle.size());
       addLog("SHOT", "Uploaded " + String(rle.size()) + "B 240x320 -> HTTP " + String(code));

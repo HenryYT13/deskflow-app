@@ -1139,3 +1139,27 @@ class DeskFlowApiClient:
         if res.ok:
             self._sync_calendar_from_payload(res.data)
         return res
+
+    # --- ESP32 Wireless OTA Firmware Management ---
+    def get_ota_status(self) -> ApiResult:
+        return self.request("GET", "/api/app/control/ota/status", timeout=10.0)
+
+    def check_ota_update(
+        self,
+        auto_pull: bool = True,
+        auto_flash: bool = False,
+        force: bool = False,
+        variant: Optional[str] = None,
+    ) -> ApiResult:
+        payload: Dict[str, Any] = {
+            "auto_pull": bool(auto_pull),
+            "auto_flash": bool(auto_flash),
+            "force": bool(force),
+        }
+        if variant:
+            payload["variant"] = variant
+        return self.request("POST", "/api/app/control/ota/check-update", payload=payload, timeout=30.0)
+
+    def flash_ota_firmware(self, variant: Optional[str] = None) -> ApiResult:
+        payload: Dict[str, Any] = {"variant": variant} if variant else {}
+        return self.request("POST", "/api/app/control/ota/flash", payload=payload, timeout=15.0)

@@ -122,6 +122,21 @@ int df_raop_format_dacp_request(char *out,
 #define DF_RTP_MAX_MISSING_WAIT 38
 #define DF_RTP_RESEND_RETRY_MS  120
 #define DF_RTP_STALL_TIMEOUT_MS 15000
+#define DF_LOCK_TIMEOUT_MS      250
+#define DF_DACP_MDNS_TIMEOUT_MS 1000
+
+static bool df_sem_take_bounded(SemaphoreHandle_t sem,
+                                uint32_t timeout_ms,
+                                volatile uint32_t *timeout_counter) {
+  if (!sem) return false;
+  if (xSemaphoreTake(sem, pdMS_TO_TICKS(timeout_ms)) == pdTRUE) {
+    return true;
+  }
+  if (timeout_counter) {
+    (*timeout_counter)++;
+  }
+  return false;
+}
 
 // Standard widely-published AirPort Express 2048-bit RSA interoperability key
 // used by independent AirPlay 1 (RAOP) receivers (Shairport, Squeezelite-ESP32).
@@ -181,6 +196,7 @@ typedef struct {
   volatile bool flushed;
   TaskHandle_t task;
   SemaphoreHandle_t lock;
+  volatile uint32_t lock_timeouts;
 
   struct in_addr peer;
   int sock_data;
@@ -381,7 +397,7 @@ static void df_rtp_put_packet(df_rtp_session_t *rtp,
                               const uint8_t *payload,
                               int len) {
   if (!rtp || !rtp->lock) return;
-  xSemaphoreTake(rtp->lock, portMAX_DELAY);
+  if (!df_sem_take_bounded(rtp->lock, DF_LOCK_TIMEOUT_MS, &rtp->lock_timeouts)) return;
 
   if (rtp->has_flush_seq && df_seq_lt(seqno, rtp->flush_seq)) {
     xSemaphoreGive(rtp->lock);
@@ -513,9 +529,10 @@ static void df_rtp_task(void *arg) {
         }
       }
     } else if (rtp->playing) {
-      xSemaphoreTake(rtp->lock, portMAX_DELAY);
-      df_rtp_drain_locked(rtp);
-      xSemaphoreGive(rtp->lock);
+      if (df_sem_take_bounded(rtp->lock, DF_LOCK_TIMEOUT_MS, &rtp->lock_timeouts)) {
+        df_rtp_drain_locked(rtp);
+        xSemaphoreGive(rtp->lock);
+      }
 
       if (now - rtp->last_pkt_ms >= DF_RTP_STALL_TIMEOUT_MS) {
         rtp->playing = false;
@@ -672,7 +689,7 @@ static df_rtp_session_t *df_rtp_start(struct in_addr peer,
 
 static void df_rtp_flush(df_rtp_session_t *rtp, bool has_seq, uint16_t seqno) {
   if (!rtp || !rtp->lock) return;
-  xSemaphoreTake(rtp->lock, portMAX_DELAY);
+  if (!df_sem_take_bounded(rtp->lock, DF_LOCK_TIMEOUT_MS, &rtp->lock_timeouts)) return;
   for (uint32_t i = 0; i < rtp->slot_count; ++i) {
     rtp->slots[i].ready = 0;
   }
@@ -688,12 +705,17 @@ static void df_rtp_flush(df_rtp_session_t *rtp, bool has_seq, uint16_t seqno) {
 static void df_rtp_stop(df_rtp_session_t *rtp) {
   if (!rtp) return;
   rtp->running = false;
-  for (int i = 0; i < 40 && rtp->task != NULL; ++i) {
+  for (int i = 0; i < 100 && rtp->task != NULL; ++i) {
     vTaskDelay(pdMS_TO_TICKS(10));
   }
   if (rtp->sock_data >= 0) close(rtp->sock_data);
   if (rtp->sock_ctrl >= 0) close(rtp->sock_ctrl);
   if (rtp->sock_time >= 0) close(rtp->sock_time);
+  if (rtp->task != NULL) {
+    // Do not free rtp/lock while df_ap_rtp is still exiting to prevent UAF.
+    ESP_LOGW(DF_RAOP_TAG, "RTP task did not exit within 1000ms; deferring cleanup");
+    return;
+  }
   if (rtp->owns_jitter_buf && rtp->ext_jitter_buf) free(rtp->ext_jitter_buf);
   if (rtp->alac) alac_free(rtp->alac);
   if (rtp->decrypt_buf) free(rtp->decrypt_buf);
@@ -736,6 +758,7 @@ struct df_raop_ctx {
   TaskHandle_t dacp_task;
   QueueHandle_t dacp_queue;
   SemaphoreHandle_t lock;
+  volatile uint32_t lock_timeouts;
 
   void *user_ctx;
   df_raop_event_cb_t event_cb;
@@ -856,10 +879,11 @@ static const char *df_hdr_find(const df_rtsp_hdr_t *hdrs, int count, const char 
   return NULL;
 }
 
-static bool df_recv_exact(int sock, uint8_t *buf, size_t len, int timeout_ms) {
+static bool df_recv_exact(df_raop_ctx_t *ctx, int sock, uint8_t *buf, size_t len, int timeout_ms) {
   size_t got = 0;
   uint32_t start = df_now_ms();
   while (got < len) {
+    if (ctx && (!ctx->running || ctx->abort_session)) return false;
     fd_set rfds;
     FD_ZERO(&rfds);
     FD_SET(sock, &rfds);
@@ -877,21 +901,22 @@ static bool df_recv_exact(int sock, uint8_t *buf, size_t len, int timeout_ms) {
   return true;
 }
 
-static bool df_drain_exact(int sock, size_t len, int timeout_ms) {
+static bool df_drain_exact(df_raop_ctx_t *ctx, int sock, size_t len, int timeout_ms) {
   uint8_t discard[512];
   size_t rem = len;
   while (rem > 0) {
     size_t chunk = (rem > sizeof(discard)) ? sizeof(discard) : rem;
-    if (!df_recv_exact(sock, discard, chunk, timeout_ms)) return false;
+    if (!df_recv_exact(ctx, sock, discard, chunk, timeout_ms)) return false;
     rem -= chunk;
   }
   return true;
 }
 
-static int df_recv_line(int sock, char *line, size_t cap, int timeout_ms) {
+static int df_recv_line(df_raop_ctx_t *ctx, int sock, char *line, size_t cap, int timeout_ms) {
   size_t pos = 0;
   uint32_t start = df_now_ms();
   while (pos + 1 < cap) {
+    if (ctx && (!ctx->running || ctx->abort_session)) return -1;
     fd_set rfds;
     FD_ZERO(&rfds);
     FD_SET(sock, &rfds);
@@ -932,7 +957,7 @@ static bool df_extract_sdp_value(const char *sdp, const char *key, char *out, si
 
 static bool df_rtsp_handle_request(df_raop_ctx_t *ctx, int sock, struct in_addr peer) {
   char *line = ctx->line_buf;
-  int l = df_recv_line(sock, line, sizeof(ctx->line_buf), 5000);
+  int l = df_recv_line(ctx, sock, line, sizeof(ctx->line_buf), 5000);
   if (l <= 0) return false;
 
   char method[24] = {0};
@@ -941,7 +966,7 @@ static bool df_rtsp_handle_request(df_raop_ctx_t *ctx, int sock, struct in_addr 
   df_rtsp_hdr_t *hdrs = ctx->hdrs;
   int hcount = 0;
   while (true) {
-    l = df_recv_line(sock, line, sizeof(ctx->line_buf), 5000);
+    l = df_recv_line(ctx, sock, line, sizeof(ctx->line_buf), 5000);
     if (l < 0) return false;
     if (l == 0) break;  // End of headers
     char *colon = strchr(line, ':');
@@ -971,13 +996,13 @@ static bool df_rtsp_handle_request(df_raop_ctx_t *ctx, int sock, struct in_addr 
   if (content_len > 0) {
     if (is_image || content_len > DF_RTSP_MAX_BODY) {
       // Drain large artwork payloads without spiking internal SRAM
-      if (!df_drain_exact(sock, content_len, 8000)) return false;
+      if (!df_drain_exact(ctx, sock, content_len, 8000)) return false;
     } else {
       body = (uint8_t *)malloc(content_len + 1);
       if (!body) {
-        if (!df_drain_exact(sock, content_len, 8000)) return false;
+        if (!df_drain_exact(ctx, sock, content_len, 8000)) return false;
       } else {
-        if (!df_recv_exact(sock, body, content_len, 5000)) {
+        if (!df_recv_exact(ctx, sock, body, content_len, 5000)) {
           free(body);
           return false;
         }
@@ -1000,23 +1025,24 @@ static bool df_rtsp_handle_request(df_raop_ctx_t *ctx, int sock, struct in_addr 
   const char *active_rem_hdr = df_hdr_find(hdrs, hcount, "Active-Remote");
   if (dacp_id_hdr || active_rem_hdr) {
     bool should_discover = false;
-    xSemaphoreTake(ctx->lock, portMAX_DELAY);
-    if (dacp_id_hdr && dacp_id_hdr[0] &&
-        strcasecmp(ctx->dacp_id, dacp_id_hdr) != 0) {
-      strncpy(ctx->dacp_id, dacp_id_hdr, sizeof(ctx->dacp_id) - 1);
-      ctx->dacp_id[sizeof(ctx->dacp_id) - 1] = '\0';
-      ctx->dacp_discovered = false;
-      ctx->dacp_port = 0;
-      should_discover = true;
+    if (df_sem_take_bounded(ctx->lock, DF_LOCK_TIMEOUT_MS, &ctx->lock_timeouts)) {
+      if (dacp_id_hdr && dacp_id_hdr[0] &&
+          strcasecmp(ctx->dacp_id, dacp_id_hdr) != 0) {
+        strncpy(ctx->dacp_id, dacp_id_hdr, sizeof(ctx->dacp_id) - 1);
+        ctx->dacp_id[sizeof(ctx->dacp_id) - 1] = '\0';
+        ctx->dacp_discovered = false;
+        ctx->dacp_port = 0;
+        should_discover = true;
+      }
+      if (active_rem_hdr && active_rem_hdr[0]) {
+        strncpy(ctx->active_remote, active_rem_hdr, sizeof(ctx->active_remote) - 1);
+        ctx->active_remote[sizeof(ctx->active_remote) - 1] = '\0';
+      }
+      if (ctx->dacp_id[0] && ctx->active_remote[0] && !ctx->dacp_discovered) {
+        should_discover = true;
+      }
+      xSemaphoreGive(ctx->lock);
     }
-    if (active_rem_hdr && active_rem_hdr[0]) {
-      strncpy(ctx->active_remote, active_rem_hdr, sizeof(ctx->active_remote) - 1);
-      ctx->active_remote[sizeof(ctx->active_remote) - 1] = '\0';
-    }
-    if (ctx->dacp_id[0] && ctx->active_remote[0] && !ctx->dacp_discovered) {
-      should_discover = true;
-    }
-    xSemaphoreGive(ctx->lock);
 
     if (should_discover && ctx->dacp_queue) {
       df_dacp_msg_t msg = {DF_DACP_MSG_DISCOVER, DF_DACP_PLAYPAUSE};
@@ -1091,9 +1117,14 @@ static bool df_rtsp_handle_request(df_raop_ctx_t *ctx, int sock, struct in_addr 
       if (p) tport = (uint16_t)atoi(p + 12);
     }
 
-    if (ctx->rtp) {
-      df_rtp_stop(ctx->rtp);
-      ctx->rtp = NULL;
+    {
+      df_rtp_session_t *old_rtp = NULL;
+      if (df_sem_take_bounded(ctx->lock, DF_LOCK_TIMEOUT_MS, &ctx->lock_timeouts)) {
+        old_rtp = ctx->rtp;
+        ctx->rtp = NULL;
+        xSemaphoreGive(ctx->lock);
+      }
+      if (old_rtp) df_rtp_stop(old_rtp);
     }
 
     uint8_t *jbuf = NULL;
@@ -1109,7 +1140,7 @@ static bool df_rtsp_handle_request(df_raop_ctx_t *ctx, int sock, struct in_addr 
     }
 
     if (ok) {
-      ctx->rtp = df_rtp_start(peer,
+      df_rtp_session_t *new_rtp = df_rtp_start(peer,
                               (ctx->has_aes_key && ctx->has_aes_iv) ? ctx->aes_key : NULL,
                               (ctx->has_aes_key && ctx->has_aes_iv) ? ctx->aes_iv : NULL,
                               ctx->fmtp,
@@ -1121,11 +1152,17 @@ static bool df_rtsp_handle_request(df_raop_ctx_t *ctx, int sock, struct in_addr 
                               ctx->user_ctx,
                               ctx->event_cb,
                               ctx->pcm_cb);
-      if (ctx->rtp) {
+      if (new_rtp) {
+        if (df_sem_take_bounded(ctx->lock, DF_LOCK_TIMEOUT_MS, &ctx->lock_timeouts)) {
+          ctx->rtp = new_rtp;
+          xSemaphoreGive(ctx->lock);
+        } else {
+          ctx->rtp = new_rtp;
+        }
         rpos += snprintf(resp + rpos, resp_cap - (size_t)rpos,
                          "Transport: RTP/AVP/UDP;unicast;mode=record;control_port=%u;timing_port=%u;server_port=%u\r\n"
                          "Session: 1\r\n",
-                         ctx->rtp->lport_ctrl, ctx->rtp->lport_time, ctx->rtp->lport_data);
+                         new_rtp->lport_ctrl, new_rtp->lport_time, new_rtp->lport_data);
       } else {
         ok = false;
       }
@@ -1166,9 +1203,17 @@ static bool df_rtsp_handle_request(df_raop_ctx_t *ctx, int sock, struct in_addr 
       ctx->event_cb(ctx->user_ctx, &evt);
     }
   } else if (strcasecmp(method, "TEARDOWN") == 0) {
-    if (ctx->rtp) {
-      df_rtp_stop(ctx->rtp);
+    df_rtp_session_t *old_rtp = NULL;
+    if (df_sem_take_bounded(ctx->lock, DF_LOCK_TIMEOUT_MS, &ctx->lock_timeouts)) {
+      old_rtp = ctx->rtp;
       ctx->rtp = NULL;
+      xSemaphoreGive(ctx->lock);
+    } else {
+      old_rtp = ctx->rtp;
+      ctx->rtp = NULL;
+    }
+    if (old_rtp) {
+      df_rtp_stop(old_rtp);
     }
     close_after = true;
   } else if (strcasecmp(method, "SET_PARAMETER") == 0 && body && content_len > 0) {
@@ -1282,7 +1327,9 @@ static bool df_dacp_discover_blocking(df_raop_ctx_t *ctx) {
   struct in_addr fallback_peer;
   memset(&fallback_peer, 0, sizeof(fallback_peer));
 
-  xSemaphoreTake(ctx->lock, portMAX_DELAY);
+  if (!df_sem_take_bounded(ctx->lock, DF_LOCK_TIMEOUT_MS, &ctx->lock_timeouts)) {
+    return false;
+  }
   if (!ctx->session_active || !ctx->dacp_id[0]) {
     xSemaphoreGive(ctx->lock);
     return false;
@@ -1292,7 +1339,7 @@ static bool df_dacp_discover_blocking(df_raop_ctx_t *ctx) {
   xSemaphoreGive(ctx->lock);
 
   mdns_result_t *results = NULL;
-  esp_err_t err = mdns_query_ptr("_dacp", "_tcp", 1800, 16, &results);
+  esp_err_t err = mdns_query_ptr("_dacp", "_tcp", DF_DACP_MDNS_TIMEOUT_MS, 16, &results);
   if (err != ESP_OK || results == NULL) {
     if (results) mdns_query_results_free(results);
     return false;
@@ -1319,13 +1366,14 @@ static bool df_dacp_discover_blocking(df_raop_ctx_t *ctx) {
   mdns_query_results_free(results);
 
   if (found && found_port > 0 && found_host.s_addr != 0) {
-    xSemaphoreTake(ctx->lock, portMAX_DELAY);
-    if (ctx->session_active && strcasecmp(ctx->dacp_id, target_id) == 0) {
-      ctx->dacp_host = found_host;
-      ctx->dacp_port = found_port;
-      ctx->dacp_discovered = true;
+    if (df_sem_take_bounded(ctx->lock, DF_LOCK_TIMEOUT_MS, &ctx->lock_timeouts)) {
+      if (ctx->session_active && strcasecmp(ctx->dacp_id, target_id) == 0) {
+        ctx->dacp_host = found_host;
+        ctx->dacp_port = found_port;
+        ctx->dacp_discovered = true;
+      }
+      xSemaphoreGive(ctx->lock);
     }
-    xSemaphoreGive(ctx->lock);
     char ip_str[20] = {0};
     inet_ntoa_r(found_host, ip_str, sizeof(ip_str));
     ESP_LOGI(DF_RAOP_TAG, "[DACP] Discovered %s at %s:%u", target_id, ip_str, (unsigned)found_port);
@@ -1420,7 +1468,9 @@ static void df_dacp_task(void *arg) {
     bool has_id = false;
     bool active = false;
 
-    xSemaphoreTake(ctx->lock, portMAX_DELAY);
+    if (!df_sem_take_bounded(ctx->lock, DF_LOCK_TIMEOUT_MS, &ctx->lock_timeouts)) {
+      continue;
+    }
     active = ctx->session_active;
     has_id = (ctx->dacp_id[0] != '\0' && ctx->active_remote[0] != '\0');
     host = ctx->dacp_host;
@@ -1430,19 +1480,21 @@ static void df_dacp_task(void *arg) {
     xSemaphoreGive(ctx->lock);
 
     if (!active || !has_id) {
-      xSemaphoreTake(ctx->lock, portMAX_DELAY);
-      ctx->dacp_cmds_failed++;
-      xSemaphoreGive(ctx->lock);
+      if (df_sem_take_bounded(ctx->lock, DF_LOCK_TIMEOUT_MS, &ctx->lock_timeouts)) {
+        ctx->dacp_cmds_failed++;
+        xSemaphoreGive(ctx->lock);
+      }
       ESP_LOGW(DF_RAOP_TAG, "[DACP] cmd=%s skipped (client did not provide DACP-ID/Active-Remote)", cmd_name);
       continue;
     }
 
     if (port == 0) {
       if (df_dacp_discover_blocking(ctx)) {
-        xSemaphoreTake(ctx->lock, portMAX_DELAY);
-        host = ctx->dacp_host;
-        port = ctx->dacp_discovered ? ctx->dacp_port : 0;
-        xSemaphoreGive(ctx->lock);
+        if (df_sem_take_bounded(ctx->lock, DF_LOCK_TIMEOUT_MS, &ctx->lock_timeouts)) {
+          host = ctx->dacp_host;
+          port = ctx->dacp_discovered ? ctx->dacp_port : 0;
+          xSemaphoreGive(ctx->lock);
+        }
       }
     }
 
@@ -1452,15 +1504,17 @@ static void df_dacp_task(void *arg) {
       ok = df_dacp_execute_http(host, port, active_remote, cmd_name, &err_no);
       // If peer rotated ephemeral DACP port (ECONNREFUSED), re-discover once and retry.
       if (!ok && err_no == ECONNREFUSED) {
-        xSemaphoreTake(ctx->lock, portMAX_DELAY);
-        ctx->dacp_discovered = false;
-        ctx->dacp_port = 0;
-        xSemaphoreGive(ctx->lock);
-        if (df_dacp_discover_blocking(ctx)) {
-          xSemaphoreTake(ctx->lock, portMAX_DELAY);
-          host = ctx->dacp_host;
-          port = ctx->dacp_discovered ? ctx->dacp_port : 0;
+        if (df_sem_take_bounded(ctx->lock, DF_LOCK_TIMEOUT_MS, &ctx->lock_timeouts)) {
+          ctx->dacp_discovered = false;
+          ctx->dacp_port = 0;
           xSemaphoreGive(ctx->lock);
+        }
+        if (df_dacp_discover_blocking(ctx)) {
+          if (df_sem_take_bounded(ctx->lock, DF_LOCK_TIMEOUT_MS, &ctx->lock_timeouts)) {
+            host = ctx->dacp_host;
+            port = ctx->dacp_discovered ? ctx->dacp_port : 0;
+            xSemaphoreGive(ctx->lock);
+          }
           if (port > 0) {
             ok = df_dacp_execute_http(host, port, active_remote, cmd_name, &err_no);
           }
@@ -1468,10 +1522,11 @@ static void df_dacp_task(void *arg) {
       }
     }
 
-    xSemaphoreTake(ctx->lock, portMAX_DELAY);
-    if (ok) ctx->dacp_cmds_ok++;
-    else ctx->dacp_cmds_failed++;
-    xSemaphoreGive(ctx->lock);
+    if (df_sem_take_bounded(ctx->lock, DF_LOCK_TIMEOUT_MS, &ctx->lock_timeouts)) {
+      if (ok) ctx->dacp_cmds_ok++;
+      else ctx->dacp_cmds_failed++;
+      xSemaphoreGive(ctx->lock);
+    }
     ESP_LOGI(DF_RAOP_TAG, "[DACP] cmd=%s port=%u ok=%d err=%d", cmd_name, (unsigned)port, ok ? 1 : 0, err_no);
   }
 
@@ -1499,19 +1554,27 @@ static void df_rtsp_task(void *arg) {
       client_sock = accept(ctx->listen_sock, (struct sockaddr *)&paddr, &plen);
       if (client_sock < 0) continue;
 
+      // Bound RTSP socket send/recv so half-open clients can never wedge df_ap_rtsp
+      struct timeval sock_tv;
+      sock_tv.tv_sec = 2;
+      sock_tv.tv_usec = 0;
+      setsockopt(client_sock, SOL_SOCKET, SO_RCVTIMEO, &sock_tv, sizeof(sock_tv));
+      setsockopt(client_sock, SOL_SOCKET, SO_SNDTIMEO, &sock_tv, sizeof(sock_tv));
+
       peer = paddr.sin_addr;
       ctx->abort_session = false;
       ctx->last_volume_db = -12.0f;
 
-      xSemaphoreTake(ctx->lock, portMAX_DELAY);
-      ctx->session_active = true;
-      ctx->session_peer = peer;
-      ctx->dacp_id[0] = '\0';
-      ctx->active_remote[0] = '\0';
-      ctx->dacp_host = peer;
-      ctx->dacp_port = 0;
-      ctx->dacp_discovered = false;
-      xSemaphoreGive(ctx->lock);
+      if (df_sem_take_bounded(ctx->lock, DF_LOCK_TIMEOUT_MS, &ctx->lock_timeouts)) {
+        ctx->session_active = true;
+        ctx->session_peer = peer;
+        ctx->dacp_id[0] = '\0';
+        ctx->active_remote[0] = '\0';
+        ctx->dacp_host = peer;
+        ctx->dacp_port = 0;
+        ctx->dacp_discovered = false;
+        xSemaphoreGive(ctx->lock);
+      }
 
       char ip_str[20] = {0};
       inet_ntoa_r(peer, ip_str, sizeof(ip_str));
@@ -1554,18 +1617,25 @@ static void df_rtsp_task(void *arg) {
     continue;
 
   cleanup_client:
-    xSemaphoreTake(ctx->lock, portMAX_DELAY);
-    ctx->session_active = false;
-    ctx->dacp_id[0] = '\0';
-    ctx->active_remote[0] = '\0';
-    ctx->dacp_port = 0;
-    ctx->dacp_discovered = false;
-    xSemaphoreGive(ctx->lock);
-    if (ctx->dacp_queue) xQueueReset(ctx->dacp_queue);
-
-    if (ctx->rtp) {
-      df_rtp_stop(ctx->rtp);
-      ctx->rtp = NULL;
+    {
+      df_rtp_session_t *old_rtp = NULL;
+      if (df_sem_take_bounded(ctx->lock, DF_LOCK_TIMEOUT_MS, &ctx->lock_timeouts)) {
+        ctx->session_active = false;
+        ctx->dacp_id[0] = '\0';
+        ctx->active_remote[0] = '\0';
+        ctx->dacp_port = 0;
+        ctx->dacp_discovered = false;
+        old_rtp = ctx->rtp;
+        ctx->rtp = NULL;
+        xSemaphoreGive(ctx->lock);
+      } else {
+        old_rtp = ctx->rtp;
+        ctx->rtp = NULL;
+      }
+      if (ctx->dacp_queue) xQueueReset(ctx->dacp_queue);
+      if (old_rtp) {
+        df_rtp_stop(old_rtp);
+      }
     }
     if (client_sock >= 0) {
       close(client_sock);
@@ -1579,9 +1649,19 @@ static void df_rtsp_task(void *arg) {
     }
   }
 
-  if (ctx->rtp) {
-    df_rtp_stop(ctx->rtp);
-    ctx->rtp = NULL;
+  {
+    df_rtp_session_t *old_rtp = NULL;
+    if (df_sem_take_bounded(ctx->lock, DF_LOCK_TIMEOUT_MS, &ctx->lock_timeouts)) {
+      old_rtp = ctx->rtp;
+      ctx->rtp = NULL;
+      xSemaphoreGive(ctx->lock);
+    } else {
+      old_rtp = ctx->rtp;
+      ctx->rtp = NULL;
+    }
+    if (old_rtp) {
+      df_rtp_stop(old_rtp);
+    }
   }
   if (client_sock >= 0) {
     close(client_sock);
@@ -1661,12 +1741,9 @@ void df_raop_stop(df_raop_ctx_t *ctx) {
   if (!ctx) return;
   ctx->running = false;
   ctx->abort_session = true;
-  for (int i = 0; i < 40 && (ctx->rtsp_task != NULL || ctx->dacp_task != NULL); ++i) {
+  // Wait cooperatively past DF_DACP_MDNS_TIMEOUT_MS + RTSP select tick so tasks exit cleanly
+  for (int i = 0; i < 150 && (ctx->rtsp_task != NULL || ctx->dacp_task != NULL); ++i) {
     vTaskDelay(pdMS_TO_TICKS(15));
-  }
-  if (ctx->dacp_queue) {
-    vQueueDelete(ctx->dacp_queue);
-    ctx->dacp_queue = NULL;
   }
   if (ctx->mdns_registered) {
     mdns_service_remove("_raop", "_tcp");
@@ -1675,6 +1752,14 @@ void df_raop_stop(df_raop_ctx_t *ctx) {
   if (ctx->listen_sock >= 0) {
     close(ctx->listen_sock);
     ctx->listen_sock = -1;
+  }
+  if (ctx->rtsp_task != NULL || ctx->dacp_task != NULL) {
+    ESP_LOGW(DF_RAOP_TAG, "RAOP tasks still exiting on stop; deferring ctx free to avoid UAF");
+    return;
+  }
+  if (ctx->dacp_queue) {
+    vQueueDelete(ctx->dacp_queue);
+    ctx->dacp_queue = NULL;
   }
   if (ctx->lock) {
     vSemaphoreDelete(ctx->lock);
@@ -1698,7 +1783,7 @@ void df_raop_disconnect_session(df_raop_ctx_t *ctx) {
 bool df_raop_send_dacp(df_raop_ctx_t *ctx, df_raop_dacp_cmd_t cmd) {
   if (!ctx || !ctx->running || !ctx->dacp_queue || !ctx->lock) return false;
   bool can_send = false;
-  xSemaphoreTake(ctx->lock, portMAX_DELAY);
+  if (!df_sem_take_bounded(ctx->lock, DF_LOCK_TIMEOUT_MS, &ctx->lock_timeouts)) return false;
   can_send = ctx->session_active && (ctx->dacp_id[0] != '\0') && (ctx->active_remote[0] != '\0');
   xSemaphoreGive(ctx->lock);
   if (!can_send) return false;
@@ -1710,25 +1795,56 @@ bool df_raop_send_dacp(df_raop_ctx_t *ctx, df_raop_dacp_cmd_t cmd) {
 bool df_raop_get_dacp_status(const df_raop_ctx_t *ctx, df_raop_dacp_status_t *out_status) {
   if (!ctx || !out_status || !ctx->lock) return false;
   memset(out_status, 0, sizeof(*out_status));
-  xSemaphoreTake(ctx->lock, portMAX_DELAY);
+  df_raop_ctx_t *mctx = (df_raop_ctx_t *)ctx;
+  if (!df_sem_take_bounded(mctx->lock, DF_LOCK_TIMEOUT_MS, &mctx->lock_timeouts)) return false;
   out_status->has_headers = (ctx->dacp_id[0] != '\0' && ctx->active_remote[0] != '\0');
   out_status->discovered = ctx->dacp_discovered;
   out_status->port = ctx->dacp_port;
   out_status->cmds_sent = ctx->dacp_cmds_sent;
   out_status->cmds_ok = ctx->dacp_cmds_ok;
   out_status->cmds_failed = ctx->dacp_cmds_failed;
-  xSemaphoreGive(ctx->lock);
+  xSemaphoreGive(mctx->lock);
   return true;
 }
 
 bool df_raop_get_stats(const df_raop_ctx_t *ctx, df_raop_stats_t *out_stats) {
-  if (!ctx || !out_stats) return false;
+  if (!ctx || !out_stats || !ctx->lock) return false;
   memset(out_stats, 0, sizeof(*out_stats));
+  df_raop_ctx_t *mctx = (df_raop_ctx_t *)ctx;
+  if (!df_sem_take_bounded(mctx->lock, DF_LOCK_TIMEOUT_MS, &mctx->lock_timeouts)) return false;
+  bool got = false;
   if (ctx->rtp) {
     *out_stats = ctx->rtp->stats;
-    return true;
+    got = true;
   }
-  return false;
+  xSemaphoreGive(mctx->lock);
+  return got;
+}
+
+bool df_raop_get_runtime_diag(const df_raop_ctx_t *ctx, df_raop_runtime_diag_t *out_diag) {
+  if (!ctx || !out_diag || !ctx->lock) return false;
+  memset(out_diag, 0, sizeof(*out_diag));
+  df_raop_ctx_t *mctx = (df_raop_ctx_t *)ctx;
+  if (!df_sem_take_bounded(mctx->lock, DF_LOCK_TIMEOUT_MS, &mctx->lock_timeouts)) {
+    out_diag->lock_timeouts = ctx->lock_timeouts;
+    return false;
+  }
+  uint32_t to = ctx->lock_timeouts;
+  if (ctx->rtsp_task != NULL) {
+    out_diag->rtsp_stack_hwm_bytes = (uint32_t)uxTaskGetStackHighWaterMark(ctx->rtsp_task) * sizeof(StackType_t);
+  }
+  if (ctx->dacp_task != NULL) {
+    out_diag->dacp_stack_hwm_bytes = (uint32_t)uxTaskGetStackHighWaterMark(ctx->dacp_task) * sizeof(StackType_t);
+  }
+  if (ctx->rtp != NULL) {
+    to += ctx->rtp->lock_timeouts;
+    if (ctx->rtp->task != NULL) {
+      out_diag->rtp_stack_hwm_bytes = (uint32_t)uxTaskGetStackHighWaterMark(ctx->rtp->task) * sizeof(StackType_t);
+    }
+  }
+  out_diag->lock_timeouts = to;
+  xSemaphoreGive(mctx->lock);
+  return true;
 }
 
 bool df_raop_is_mdns_registered(const df_raop_ctx_t *ctx) {

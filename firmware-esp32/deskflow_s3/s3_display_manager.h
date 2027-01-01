@@ -53,6 +53,8 @@ struct S3DisplayFlushStats {
   uint32_t lastDirtyRows = 0;
   uint32_t lastDirtyPixels = 0;
   uint32_t lastFlushMs = 0;
+  uint32_t maxFlushMs = 0;
+  uint32_t spiLockTimeouts = 0;
 };
 
 /**

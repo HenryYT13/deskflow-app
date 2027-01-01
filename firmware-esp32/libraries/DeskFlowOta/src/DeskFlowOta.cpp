@@ -207,7 +207,12 @@ bool parseVersion(std::string_view text, Version& output) {
 
 Result install(std::string_view wire, Target target, Version running,
                uint32_t now, const Key* keys, size_t keyCount,
-               Download& download, Slot& slot, VersionState& state) {
+               Download& download, Slot& slot, VersionState& state,
+               ProgressCallback progress, void* progressCtx) {
+  auto emit = [&](Stage st, uint8_t pct) {
+    if (progress) progress(st, pct, progressCtx);
+  };
+  emit(Stage::checking, 0);
   Manifest manifest;
   if (!parse(wire, manifest)) return Result::malformed;
   if (!keys) return Result::unknownKey;
@@ -230,6 +235,7 @@ Result install(std::string_view wire, Target target, Version running,
       manifest.floor.security <= floor.security) return Result::version;
   if (manifest.size > slot.capacity()) return Result::capacity;
   if (!download.open(manifest.size)) return Result::contentLength;
+  emit(Stage::downloading, 0);
 
   std::array<uint8_t, 1024> buffer;
   // Read the complete fixed header before any erase or write.
@@ -248,6 +254,7 @@ Result install(std::string_view wire, Target target, Version running,
   if (!hash.update(buffer.data(), received)) return Result::hash;
   if (!slot.write(buffer.data(), received)) return Result::flash;
 
+  uint8_t lastPct = 0;
   while (received < manifest.size) {
     const size_t wanted = std::min<size_t>(buffer.size(), manifest.size - received);
     const int count = download.read(buffer.data(), wanted);
@@ -255,8 +262,14 @@ Result install(std::string_view wire, Target target, Version running,
     if (!hash.update(buffer.data(), count)) return Result::hash;
     if (!slot.write(buffer.data(), count)) return Result::flash;
     received += count;
+    const uint8_t pct = static_cast<uint8_t>((static_cast<uint64_t>(received) * 100ULL) / manifest.size);
+    if (pct >= lastPct + 5 || (pct == 100 && lastPct != 100)) {
+      lastPct = pct;
+      emit(Stage::downloading, pct);
+    }
   }
   if (download.read(buffer.data(), 1) != 0) return Result::download;
+  emit(Stage::verifying, 100);
   Digest digest;
   if (!hash.finish(digest)) return Result::hash;
   // Accumulate differences across the entire digest before branching.
@@ -264,6 +277,7 @@ Result install(std::string_view wire, Target target, Version running,
   for (size_t i = 0; i < digest.size(); ++i) difference = difference | (digest[i] ^ manifest.digest[i]);
   if (difference != 0) return Result::hash;
   if (!transaction.finish()) return Result::image;
+  emit(Stage::installing, 100);
   if (!state.commit(manifest.floor)) return Result::state;
   return slot.activate() ? Result::ok : Result::activation;
 }

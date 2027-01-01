@@ -868,6 +868,10 @@ private struct SettingsTab: View {
     @State private var supportStats: DonationStatistics?
     @State private var isLoadingSupport = true
     @State private var supportError: String?
+    @State private var otaStatus: OtaStatus?
+    @State private var otaBusy = false
+    @State private var otaMessage: String?
+    @State private var showOtaConfirm = false
 
     private var appVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "4.0.4"
@@ -894,6 +898,24 @@ private struct SettingsTab: View {
             if !silent { supportError = error.localizedDescription }
         }
         if !silent { isLoadingSupport = false }
+    }
+
+    private func loadOtaStatus() async {
+        if let st = try? await model.client.getOtaStatus() {
+            otaStatus = st
+        }
+    }
+
+    private func pollOtaProgress() async {
+        for _ in 0..<45 {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if let st = try? await model.client.getOtaStatus() {
+                otaStatus = st
+                if st.stationProgressStage == "rebooting" || st.stationProgressStage == "failed" {
+                    break
+                }
+            }
+        }
     }
 
     var body: some View {
@@ -983,6 +1005,96 @@ private struct SettingsTab: View {
                         )
                         .font(.caption)
                     }
+                }
+
+                Section(model.tr("Cập nhật Firmware ESP32 (OTA)", "ESP32 Firmware Update (OTA)")) {
+                    LabeledContent(
+                        model.tr("Phiên bản hiện tại", "Installed Version"),
+                        value: "v\(otaStatus?.stationFwVersion ?? "--")"
+                    )
+                    if let avail = otaStatus?.latestVersion ?? otaStatus?.version, !avail.isEmpty {
+                        LabeledContent(
+                            model.tr("Bản mới nhất", "Available Version"),
+                            value: "v\(avail)" + (otaStatus?.hasSignedManifest == true ? " (ECDSA)" : "")
+                        )
+                    }
+                    if let variant = otaStatus?.detectedHardware?.firmwareVariant ?? otaStatus?.firmwareVariant, !variant.isEmpty {
+                        LabeledContent(model.tr("Biến thể phần cứng", "Hardware Variant"), value: variant)
+                    }
+                    if let progress = otaStatus?.stationProgress, !progress.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("\(otaStatus?.stationProgressStage ?? "OTA"): \(otaStatus?.stationProgressDetail ?? progress)")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.cyan)
+                            if let pct = otaStatus?.stationProgressPercent {
+                                ProgressView(value: Double(max(0, min(100, pct))), total: 100.0)
+                            }
+                        }
+                    }
+                    if let notes = otaStatus?.releaseNotes, !notes.isEmpty {
+                        Text(String(notes.prefix(260)))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let err = otaStatus?.compatibilityError, !err.isEmpty {
+                        Text(err).font(.caption).foregroundStyle(.red)
+                    }
+                    if let otaMessage, !otaMessage.isEmpty {
+                        Text(otaMessage).font(.caption).foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Button(model.tr(otaBusy ? "Đang kiểm tra…" : "Kiểm tra bản mới", otaBusy ? "Checking…" : "Check Updates")) {
+                            Task {
+                                otaBusy = true
+                                otaMessage = nil
+                                do {
+                                    let res = try await model.client.checkOtaUpdate(autoPull: true, autoFlash: false)
+                                    await loadOtaStatus()
+                                    if res.updateAvailable == true {
+                                        otaMessage = model.tr("Có bản mới v\(res.latestVersion ?? "") sẵn sàng cài đặt!", "Update v\(res.latestVersion ?? "") is ready to install!")
+                                    } else {
+                                        otaMessage = model.tr("ESP32 đang ở bản mới nhất.", "ESP32 is up to date.")
+                                    }
+                                } catch {
+                                    otaMessage = error.localizedDescription
+                                }
+                                otaBusy = false
+                            }
+                        }
+                        .disabled(otaBusy || !model.client.isPaired)
+                        Spacer()
+                        Button(model.tr("Cài đặt OTA", "Install Update")) {
+                            showOtaConfirm = true
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(otaBusy || !model.client.isPaired || otaStatus?.hasFirmware != true || otaStatus?.cachedBinaryCompatible == false)
+                    }
+                }
+                .task {
+                    if model.client.isPaired {
+                        await loadOtaStatus()
+                    }
+                }
+                .alert(model.tr("Xác nhận cập nhật OTA", "Confirm Wireless OTA Update"), isPresented: $showOtaConfirm) {
+                    Button(model.tr("Hủy", "Cancel"), role: .cancel) {}
+                    Button(model.tr("Cài đặt ngay", "Install Now")) {
+                        Task {
+                            otaBusy = true
+                            do {
+                                _ = try await model.client.flashOta()
+                                otaMessage = model.tr("Đã gửi lệnh cập nhật không dây tới ESP32!", "Wireless OTA command sent to ESP32!")
+                                await loadOtaStatus()
+                                otaBusy = false
+                                await pollOtaProgress()
+                            } catch {
+                                otaMessage = error.localizedDescription
+                                otaBusy = false
+                            }
+                        }
+                    }
+                } message: {
+                    let v = otaStatus?.latestVersion ?? otaStatus?.version ?? ""
+                    Text(model.tr("Cập nhật không dây ESP32 lên v\(v)? Toàn bộ Wi-Fi và cấu hình NVS sẽ được giữ nguyên.", "Install v\(v) wirelessly onto ESP32? All Wi-Fi credentials and NVS settings will be preserved."))
                 }
 
                 Section("Notifications & Siri Shortcuts") {

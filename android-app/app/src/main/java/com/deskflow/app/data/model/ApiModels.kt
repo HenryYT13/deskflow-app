@@ -847,13 +847,32 @@ data class EnabledToggleRequest(
 )
 
 @Serializable
+data class OtaHardwareDto(
+    @SerialName("firmware_variant") val firmwareVariant: String = "",
+    @SerialName("target_mcu") val targetMcu: String = "",
+    @SerialName("partition_layout") val partitionLayout: String = ""
+)
+
+@Serializable
 data class OtaStatusDto(
     @SerialName("has_firmware") val hasFirmware: Boolean = false,
     @SerialName("version") val version: String? = null,
+    @SerialName("latest_version") val latestVersion: String? = null,
+    @SerialName("update_available") val updateAvailable: Boolean = false,
+    @SerialName("release_notes") val releaseNotes: String? = null,
+    @SerialName("release_url") val releaseUrl: String? = null,
+    @SerialName("firmware_variant") val firmwareVariant: String? = null,
+    @SerialName("has_signed_manifest") val hasSignedManifest: Boolean = false,
+    @SerialName("cached_binary_compatible") val cachedBinaryCompatible: Boolean = true,
+    @SerialName("compatibility_error") val compatibilityError: String? = null,
     @SerialName("size_bytes") val sizeBytes: Long = 0L,
     @SerialName("station_fw_version") val stationFwVersion: String = "2.2.1",
     @SerialName("station_online") val stationOnline: Boolean = false,
-    @SerialName("station_progress") val stationProgress: String? = null
+    @SerialName("station_progress") val stationProgress: String? = null,
+    @SerialName("station_progress_stage") val stationProgressStage: String? = null,
+    @SerialName("station_progress_percent") val stationProgressPercent: Int? = null,
+    @SerialName("station_progress_detail") val stationProgressDetail: String? = null,
+    @SerialName("detected_hardware") val detectedHardware: OtaHardwareDto? = null
 )
 
 @Serializable
@@ -865,7 +884,7 @@ data class OtaStatusResponse(
 @Serializable
 data class OtaCheckUpdateRequest(
     @SerialName("auto_pull") val autoPull: Boolean = true,
-    @SerialName("auto_flash") val autoFlash: Boolean = true,
+    @SerialName("auto_flash") val autoFlash: Boolean = false,
     @SerialName("force") val force: Boolean = false
 )
 
@@ -876,6 +895,8 @@ data class OtaCheckUpdateResponse(
     @SerialName("current_esp_version") val currentEspVersion: String = "",
     @SerialName("tag_name") val tagName: String = "",
     @SerialName("asset_name") val assetName: String? = null,
+    @SerialName("firmware_variant") val firmwareVariant: String? = null,
+    @SerialName("release_notes") val releaseNotes: String? = null,
     @SerialName("update_available") val updateAvailable: Boolean = false,
     @SerialName("pulled") val pulled: Boolean = false,
     @SerialName("flashed") val flashed: Boolean = false
