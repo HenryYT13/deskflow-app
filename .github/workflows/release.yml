@@ -32,19 +32,60 @@ jobs:
           echo "$VERSION" > VERSION
           python3 scripts/sync_version.py "$VERSION"
           echo "DESKFLOW_VERSION=$VERSION" >> "$GITHUB_ENV"
-      - working-directory: android-app
-        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+      - name: Prepare Android release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing required Android signing secret: $name"
+              exit 1
+            fi
+          done
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/deskflow-release.keystore"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/deskflow-release.keystore" >> "$GITHUB_ENV"
+      - name: Build signed Android release
+        working-directory: android-app
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
+      - name: Verify Android release APK
+        run: |
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          APK=android-app/app/build/outputs/apk/release/app-release.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/apk-signature.txt"
+          APK_CERT="$(grep 'Signer #1 certificate SHA-256 digest:' "$RUNNER_TEMP/apk-signature.txt" | cut -d: -f2 | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+          DEBUG_CERT="$(keytool -exportcert -keystore android-app/app/debug.keystore -storepass android -alias androiddebugkey | openssl dgst -sha256 | cut -d' ' -f2)"
+          if [ -z "$APK_CERT" ] || [ "$APK_CERT" = "$DEBUG_CERT" ]; then
+            echo '::error::Android release APK is signed with the debug certificate or its certificate could not be read.'
+            exit 1
+          fi
+          if "$BUILD_TOOLS/aapt" dump badging "$APK" | grep -q '^application-debuggable'; then
+            echo '::error::Android release APK is debuggable.'
+            exit 1
+          fi
       - run: |
           VERSION="$DESKFLOW_VERSION"
-          cp android-app/app/build/outputs/apk/debug/*.apk "DeskFlow-${VERSION}-android.apk"
+          cp android-app/app/build/outputs/apk/release/app-release.apk "DeskFlow-${VERSION}-android.apk"
           cp "DeskFlow-${VERSION}-android.apk" DeskFlow-android.apk
+      - name: Remove Android signing keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/deskflow-release.keystore"
       - name: Upload Android APK to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           for i in 1 2 3; do
-            gh release upload "$GITHUB_REF_NAME" DeskFlow-*.apk --clobber && break || sleep 5
+            gh release upload "$GITHUB_REF_NAME" DeskFlow-*.apk --clobber && break
+            if [ "$i" -eq 3 ]; then exit 1; fi
+            sleep 5
           done
       - uses: actions/upload-artifact@v4
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -73,7 +114,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for i in 1 2 3; do
-            gh release upload "$GITHUB_REF_NAME" artifacts/linux/* --clobber && break || sleep 5
+            gh release upload "$GITHUB_REF_NAME" artifacts/linux/* --clobber && break
+            if [ "$i" -eq 3 ]; then exit 1; fi
+            sleep 5
           done
       - uses: actions/upload-artifact@v4
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -95,6 +138,10 @@ jobs:
       - name: Build and Package Windows Installer (.exe & .zip)
         shell: pwsh
         run: |
+          $ver = (Get-Content VERSION -Raw).Trim()
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $ver = $env:GITHUB_REF_NAME.Substring(1) }
+          python scripts/sync_version.py $ver
+          if ($LASTEXITCODE -ne 0) { throw "Version synchronization failed" }
           $dist = Join-Path (Get-Location) "win\dist"
           $appOut = Join-Path $dist "DeskFlow-win-x64"
           & msbuild win\DeskFlow\DeskFlow.csproj -restore -t:Publish -p:Configuration=Release -p:Platform=x64 -p:RuntimeIdentifier=win-x64 -p:SelfContained=true -p:PublishDir=$appOut
@@ -124,10 +171,6 @@ jobs:
                   Write-Host "Bundled VC++ runtime DLL: $dll"
               }
           }
-
-          $tag = $env:GITHUB_REF_NAME
-          if (-not $tag) { $tag = "2.0.3" }
-          $ver = $tag -replace '^v', ''
 
           Compress-Archive -Path "$appOut\*" -DestinationPath (Join-Path $dist "DeskFlow-$ver-win-x64.zip")
 
@@ -193,7 +236,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for i in 1 2 3; do
-            gh release upload "$GITHUB_REF_NAME" macos/dist/*.dmg macos/dist/*.zip macos/dist/SHA256SUMS-macOS.txt --clobber && break || sleep 5
+            gh release upload "$GITHUB_REF_NAME" macos/dist/*.dmg macos/dist/*.zip macos/dist/SHA256SUMS-macOS.txt --clobber && break
+            if [ "$i" -eq 3 ]; then exit 1; fi
+            sleep 5
           done
       - uses: actions/upload-artifact@v4
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -206,36 +251,88 @@ jobs:
             macos/dist/SHA256SUMS-macOS.txt
 
   firmware:
-    needs: [prepare_release]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: arduino/setup-arduino-cli@v2
-      - name: Install ESP32 core and libraries
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Check source and host OTA behavior
+        run: |
+          node firmware-esp32/tests/test_ota_disabled.js
+          node firmware-esp32/tests/test_wifi_portal.js
+          bash firmware-esp32/tests/test_secure_ota.sh
+      - uses: arduino/setup-arduino-cli@b3cda96fddef6af6c56b4c5efb5c47e2357935db
+        with:
+          version: '1.4.1'
+      - name: Install pinned ESP32 toolchain and libraries
         run: |
           arduino-cli config init --overwrite
           arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core update-index
-          arduino-cli core install esp32:esp32
-          arduino-cli lib install "Adafruit GFX Library" "Adafruit ST7735 and ST7789 Library" "Adafruit NeoPixel" "PubSubClient" "ArduinoJson"
-      - name: Compile ESP32 station firmware
+          arduino-cli core install esp32:esp32@3.3.12
+          arduino-cli lib install --no-deps "Adafruit BusIO@1.17.4" "Adafruit GFX Library@1.13.0" "Adafruit ST7735 and ST7789 Library@1.12.0" "Adafruit NeoPixel@1.15.5" "PubSubClient@2.8" "ArduinoJson@7.4.3"
+      - name: Compile both station targets
         run: |
-          python3 scripts/sync_version.py
-          mkdir -p artifacts/firmware
-          arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=min_spiffs firmware-esp32/khkt --output-dir artifacts/firmware
-      - name: Upload ESP32 Firmware to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            python3 scripts/sync_version.py "${GITHUB_REF_NAME#v}"
+          else
+            python3 scripts/sync_version.py
+          fi
+          mkdir -p artifacts/firmware-inputs
+          ./firmware-esp32/scripts/build_classic.sh "$RUNNER_TEMP/classic"
+          ./firmware-esp32/scripts/build_s3.sh "$RUNNER_TEMP/s3"
+          cp "$RUNNER_TEMP/classic/khkt.ino.bin" artifacts/firmware-inputs/esp32-classic.bin
+          cp "$RUNNER_TEMP/s3/deskflow_s3.ino.bin" artifacts/firmware-inputs/esp32-s3.bin
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: firmware-unsigned-build-inputs
+          path: artifacts/firmware-inputs
+          if-no-files-found: error
+
+  firmware_sign:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [prepare_release, firmware]
+    runs-on: ubuntu-latest
+    environment: firmware-production
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      OTA_KMS_KEY_ARN: ${{ vars.OTA_KMS_KEY_ARN }}
+      OTA_KEY_ID: ${{ vars.OTA_KEY_ID }}
+      OTA_SECURITY_VERSION: ${{ vars.OTA_SECURITY_VERSION }}
+      OTA_SIGNING_ROLE_ARN: ${{ vars.OTA_SIGNING_ROLE_ARN }}
+      OTA_AWS_REGION: ${{ vars.OTA_AWS_REGION }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Require production signing configuration
+        run: |
+          for name in OTA_KMS_KEY_ARN OTA_KEY_ID OTA_SECURITY_VERSION OTA_SIGNING_ROLE_ARN OTA_AWS_REGION; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing firmware-production variable: $name"
+              exit 1
+            fi
+          done
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: firmware-unsigned-build-inputs
+          path: firmware-release
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ env.OTA_SIGNING_ROLE_ARN }}
+          aws-region: ${{ env.OTA_AWS_REGION }}
+      - name: Verify both signatures before packaging
+        run: |
+          version="$(python3 -c 'import sys; from scripts.sync_version import parse_version; print(parse_version(sys.argv[1])[0])' "${GITHUB_REF_NAME#v}")"
+          for target in esp32-classic esp32-s3; do
+            python3 firmware-esp32/scripts/sign_ota.py --image "firmware-release/$target.bin" \
+              --target "$target" --version "$version" --security-version "$OTA_SECURITY_VERSION" \
+              --key-arn "$OTA_KMS_KEY_ARN" --key-id "$OTA_KEY_ID" \
+              --output "firmware-release/$target.manifest"
+          done
+          (cd firmware-release && sha256sum -- *.bin > SHA256SUMS.txt)
+          (cd firmware-release && zip -X "../DeskFlow-${version}-signed-firmware.zip" -- *.bin *.manifest SHA256SUMS.txt)
+      - name: Publish signed firmware bundle
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          for i in 1 2 3; do
-            gh release upload "$GITHUB_REF_NAME" artifacts/firmware/*.bin artifacts/firmware/*.elf --clobber && break || sleep 5
-          done
-      - uses: actions/upload-artifact@v4
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        continue-on-error: true
-        with:
-          name: firmware
-          path: |
-            artifacts/firmware/*.bin
-            artifacts/firmware/*.elf
+        run: gh release upload "$GITHUB_REF_NAME" DeskFlow-*-signed-firmware.zip
