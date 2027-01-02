@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
+#include <DeskFlowPeriodicTable.h>
 #include "clock_styles.h"
 #include "memory_manager.h"
 #include "s3_display_manager.h"
@@ -16,24 +17,98 @@ extern void drawUtf8Text(int x, int y, const String& text, int size, uint16_t fg
 extern void triggerBuzz(unsigned long durationMs, bool force);
 extern const char* tr(const char* vi, const char* en);
 extern String getFormattedRealTime(bool withAmPm);
+extern bool stationEnglish;
 
 // Quick Formulas & Periodic Table State
-int formulaTab = 0; // 0 = Formulas, 1 = Periodic Table
+int formulaTab = 0; // 0 = Formulas, 1 = Periodic Table (118 elements)
 int formulaIdx = 0;
+
+inline int periodicCellX(uint8_t col) { return 3 + static_cast<int>(col) * 13; }
+inline int periodicCellY(uint8_t row) { return (row < 7) ? (43 + static_cast<int>(row) * 13) : (138 + static_cast<int>(row - 7) * 13); }
+
+inline void drawPeriodicTableCell(const deskflow::chemistry::PeriodicElement& e, bool selected) {
+  const int x = periodicCellX(e.col);
+  const int y = periodicCellY(e.row);
+  const uint16_t col = deskflow::chemistry::categoryColor565(e.cat);
+  if (selected) {
+    tft->fillRect(x, y, 12, 12, 0xFFFF);
+    tft->drawRect(x, y, 12, 12, COL_AMBER);
+    tft->fillRect(x + 3, y + 3, 6, 6, col);
+  } else {
+    tft->fillRect(x, y, 12, 12, col);
+    tft->drawRect(x, y, 12, 12, COL_BG);
+  }
+}
+
+inline void drawPeriodicDetailCard(const deskflow::chemistry::PeriodicElement& e) {
+  const uint16_t catCol = deskflow::chemistry::categoryColor565(e.cat);
+  char massBuf[16];
+  deskflow::chemistry::formatAtomicMass(e, massBuf, sizeof(massBuf));
+
+  // Header counter update
+  tft->fillRect(172, 27, 64, 14, COL_BG);
+  char idxBuf[16];
+  snprintf(idxBuf, sizeof(idxBuf), "%u/118", static_cast<unsigned>(e.z));
+  drawUtf8Text(176, 29, String(idxBuf), 1, COL_AMBER, COL_BG, 60);
+
+  // Bottom inspector card (y = 170..268)
+  tft->fillRoundRect(8, 170, 224, 98, 8, COL_CARD);
+  tft->drawRoundRect(8, 170, 224, 98, 8, catCol);
+
+  // Left element badge tile
+  tft->fillRoundRect(16, 178, 70, 82, 6, catCol);
+  tft->setTextSize(1);
+  tft->setTextColor(0x0000, catCol);
+  tft->setCursor(21, 182);
+  tft->print(static_cast<int>(e.z));
+
+  tft->setTextSize(3);
+  const int symLen = strlen(e.sym);
+  const int symW = symLen * 18;
+  tft->setCursor(16 + (70 - symW) / 2, 198);
+  tft->print(e.sym);
+
+  tft->setTextSize(1);
+  const int massW = strlen(massBuf) * 6;
+  tft->setCursor(16 + (70 - massW) / 2, 244);
+  tft->print(massBuf);
+
+  // Right details
+  drawUtf8Text(94, 178, String(e.name), 1, COL_WHITE, COL_CARD, 132);
+  drawUtf8Text(94, 198, String(deskflow::chemistry::categoryName(e.cat, stationEnglish)), 1, catCol, COL_CARD, 132);
+
+  char gpBuf[40];
+  if (e.group > 0) {
+    snprintf(gpBuf, sizeof(gpBuf), stationEnglish ? "Grp %u  |  Per %u" : "Nhóm %u • Chu kỳ %u",
+             static_cast<unsigned>(e.group), static_cast<unsigned>(e.period));
+  } else {
+    snprintf(gpBuf, sizeof(gpBuf), stationEnglish ? "f-block | Per %u" : "Khối f • Chu kỳ %u",
+             static_cast<unsigned>(e.period));
+  }
+  drawUtf8Text(94, 218, String(gpBuf), 1, COL_CYAN, COL_CARD, 132);
+
+  char metaBuf[44];
+  snprintf(metaBuf, sizeof(metaBuf), "M=%s u • %s",
+           massBuf, deskflow::chemistry::phaseName(e.phase, stationEnglish));
+  drawUtf8Text(94, 238, String(metaBuf), 1, COL_GREEN, COL_CARD, 132);
+}
 
 inline void drawFormulasView(bool viewChanged) {
   static int lastTab = -1, lastIdx = -1;
   if (viewChanged) { lastTab = -1; lastIdx = -1; }
   if (!viewChanged && lastTab == formulaTab && lastIdx == formulaIdx) return;
-  lastTab = formulaTab; lastIdx = formulaIdx;
 
-  tft->fillRect(0, 26, 240, 268, COL_BG);
-  printCenteredText(formulaTab == 0 ? tr("CÔNG THỨC NHANH", "QUICK FORMULAS") : tr("BẢNG TUẦN HOÀN", "PERIODIC TABLE"), 32, 1, COL_CYAN, COL_BG);
-
-  tft->fillRoundRect(14, 52, 212, 206, 10, COL_CARD);
-  tft->drawRoundRect(14, 52, 212, 206, 10, COL_BORDER);
+  const bool sameTabStep = (!viewChanged && lastTab == formulaTab && lastIdx >= 0);
+  const int prevIdx = lastIdx;
+  lastTab = formulaTab;
+  lastIdx = formulaIdx;
 
   if (formulaTab == 0) {
+    tft->fillRect(0, 26, 240, 268, COL_BG);
+    printCenteredText(tr("CÔNG THỨC NHANH", "QUICK FORMULAS"), 32, 1, COL_CYAN, COL_BG);
+    tft->fillRoundRect(14, 52, 212, 206, 10, COL_CARD);
+    tft->drawRoundRect(14, 52, 212, 206, 10, COL_BORDER);
+
     struct FItem { const char* subj; const char* title; const char* f1; const char* f2; };
     static const FItem ITEMS[8] = {
       {"Toán học", "Phương trình bậc 2", "delta = b^2 - 4ac", "x = (-b +- sqrt(d))/(2a)"},
@@ -45,38 +120,44 @@ inline void drawFormulasView(bool viewChanged) {
       {"Hóa học", "Số mol & Nồng độ", "n = m/M = V(dkc)/24.79", "CM = n / V   |  C% = mct/mdd"},
       {"Hóa học", "Tỉ khối & Khí lí tưởng", "d(A/B) = M_A / M_B", "p * V = n * R * T"},
     };
-    const FItem& it = ITEMS[formulaIdx % 8];
+    const int fIdx = ((formulaIdx % 8) + 8) % 8;
+    const FItem& it = ITEMS[fIdx];
     tft->fillRoundRect(24, 64, 78, 18, 4, COL_CYAN);
     drawUtf8Text(30, 68, it.subj, 1, COL_BG, COL_CYAN, 70);
-    drawUtf8Text(150, 68, String((formulaIdx % 8) + 1) + "/8", 1, COL_MUTED, COL_CARD, 60);
+    drawUtf8Text(150, 68, String(fIdx + 1) + "/8", 1, COL_MUTED, COL_CARD, 60);
     drawUtf8Text(24, 94, it.title, 1, COL_AMBER, COL_CARD, 192);
     tft->drawFastHLine(24, 114, 192, COL_BORDER);
     printCenteredText(it.f1, 134, 1, COL_WHITE, COL_CARD);
     printCenteredText(it.f2, 166, 1, COL_GREEN, COL_CARD);
-  } else {
-    struct Elem { uint8_t z; const char* sym; const char* name; const char* mass; const char* val; };
-    static const Elem ELS[12] = {
-      {1, "H", "Hydro", "1.0", "Hoa tri: I"},
-      {6, "C", "Cacbon", "12.0", "Hoa tri: II, IV"},
-      {7, "N", "Nito", "14.0", "Hoa tri: III, V"},
-      {8, "O", "Oxi", "16.0", "Hoa tri: II"},
-      {11, "Na", "Natri", "23.0", "Hoa tri: I"},
-      {12, "Mg", "Magie", "24.0", "Hoa tri: II"},
-      {13, "Al", "Nhom", "27.0", "Hoa tri: III"},
-      {16, "S", "Luu huynh", "32.0", "Hoa tri: II, IV, VI"},
-      {17, "Cl", "Clo", "35.5", "Hoa tri: I"},
-      {20, "Ca", "Canxi", "40.0", "Hoa tri: II"},
-      {26, "Fe", "Sat", "56.0", "Hoa tri: II, III"},
-      {29, "Cu", "Dong", "64.0", "Hoa tri: I, II"},
-    };
-    const Elem& e = ELS[formulaIdx % 12];
-    drawUtf8Text(24, 66, "Z = " + String(e.z), 1, COL_MUTED, COL_CARD, 80);
-    drawUtf8Text(155, 66, String((formulaIdx % 12) + 1) + "/12", 1, COL_MUTED, COL_CARD, 60);
-    printCenteredText(e.sym, 96, 4, COL_AMBER, COL_CARD);
-    printCenteredText(e.name, 152, 2, COL_WHITE, COL_CARD);
-    printCenteredText(String("M = ") + e.mass + " g/mol  |  " + e.val, 192, 1, COL_GREEN, COL_CARD);
+    printCenteredText(tr("<< / >> Đổi mục  |  PLAY Đổi tab", "<< / >> Item  |  PLAY Tab"), 272, 1, COL_MUTED, COL_BG);
+    return;
   }
-  printCenteredText(tr("<< / >> Đổi mục  |  PLAY Đổi tab", "<< / >> Item  |  PLAY Tab"), 272, 1, COL_MUTED, COL_BG);
+
+  // Tab 1: Full 118-element Periodic Table (18 columns x 9 rows) + Live Element Inspector
+  const int curIdx = ((formulaIdx % deskflow::chemistry::kElementCount) + deskflow::chemistry::kElementCount) %
+                     deskflow::chemistry::kElementCount;
+  if (!sameTabStep) {
+    tft->fillRect(0, 26, 240, 268, COL_BG);
+    drawUtf8Text(8, 29, tr("BẢNG TUẦN HOÀN 118", "PERIODIC TABLE 118"), 1, COL_CYAN, COL_BG, 164);
+
+    // Draw all 118 elements in the standard 18x9 periodic table layout
+    for (int i = 0; i < deskflow::chemistry::kElementCount; ++i) {
+      drawPeriodicTableCell(deskflow::chemistry::kPeriodicElements[i], i == curIdx);
+    }
+    // f-block link markers at (row=5, col=2) and (row=6, col=2)
+    tft->drawRect(periodicCellX(2) + 1, periodicCellY(5) + 1, 10, 10, deskflow::chemistry::categoryColor565(deskflow::chemistry::CAT_LANTHANIDE));
+    tft->drawRect(periodicCellX(2) + 1, periodicCellY(6) + 1, 10, 10, deskflow::chemistry::categoryColor565(deskflow::chemistry::CAT_ACTINIDE));
+
+    printCenteredText(tr("<< / >> Nguyên tố  |  PLAY Tab", "<< / >> Element  |  PLAY Tab"), 274, 1, COL_MUTED, COL_BG);
+  } else {
+    const int oldIdx = ((prevIdx % deskflow::chemistry::kElementCount) + deskflow::chemistry::kElementCount) %
+                       deskflow::chemistry::kElementCount;
+    if (oldIdx != curIdx) {
+      drawPeriodicTableCell(deskflow::chemistry::kPeriodicElements[oldIdx], false);
+      drawPeriodicTableCell(deskflow::chemistry::kPeriodicElements[curIdx], true);
+    }
+  }
+  drawPeriodicDetailCard(deskflow::chemistry::kPeriodicElements[curIdx]);
 }
 
 // Matrix Digital Rain Screensaver Clock

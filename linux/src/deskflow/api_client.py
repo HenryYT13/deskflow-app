@@ -90,7 +90,7 @@ class DeskFlowApiClient:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "User-Agent": "DeskFlow-Linux-GTK4/4.0.8",
+            "User-Agent": "DeskFlow-Linux-GTK4/4.0.12",
         }
         token = self.config_store.config.device_token
         if authenticated and token:
@@ -320,7 +320,7 @@ class DeskFlowApiClient:
                 "code": clean_code,
                 "device_name": name,
                 "platform": "linux",
-                "client_version": "4.0.8",
+                "client_version": "4.0.12",
             },
             authenticated=False,
         )

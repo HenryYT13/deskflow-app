@@ -17,7 +17,7 @@
 #include <mbedtls/base64.h>
 #include <esp_ota_ops.h>
 
-#define DESKFLOW_FW_VERSION "4.0.8"
+#define DESKFLOW_FW_VERSION "4.0.12"
 
 // Centralized GPIO & expansion feature flags (SDCard & I2S Audio disabled by default)
 #include "hardware_config.h"
@@ -6162,7 +6162,8 @@ void handleHardwareButtons() {
           if (swLapCount < 4) swLaps[swLapCount++] = swRunning ? (swElapsedMs + (millis() - swStartMs)) : swElapsedMs;
           screenNeedUpdate = true;
         } else if (srvStats.activeView == "formulas") {
-          formulaIdx++;
+          const int count = (formulaTab == 0) ? 8 : deskflow::chemistry::kElementCount;
+          formulaIdx = (formulaIdx + 1) % count;
           screenNeedUpdate = true;
           triggerBuzz(20);
         } else if (srvStats.activeView == "donate") {
@@ -6244,7 +6245,8 @@ void handleHardwareButtons() {
           swRunning = false; swElapsedMs = 0; swLapCount = 0;
           screenNeedUpdate = true;
         } else if (srvStats.activeView == "formulas") {
-          formulaIdx = (formulaIdx + 11) % 12;
+          const int count = (formulaTab == 0) ? 8 : deskflow::chemistry::kElementCount;
+          formulaIdx = (formulaIdx - 1 + count) % count;
           screenNeedUpdate = true;
           triggerBuzz(20);
         } else {
