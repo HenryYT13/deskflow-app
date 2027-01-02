@@ -5,9 +5,13 @@
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <ctime>
 #include <esp_rom_crc.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <memory>
 #include <nvs.h>
 #include <sdkconfig.h>
 #include <string>
@@ -134,31 +138,32 @@ class FixedOriginHttpsDownload final : public Download {
 
 bool fetchSignedManifest(const char* variant, std::string& outManifest) {
   outManifest.clear();
-  WiFiClientSecure client;
-  client.useBuiltinCACertBundle();
-  client.setHandshakeTimeout(8);
-  client.setTimeout(10);
-  HTTPClient http;
-  http.setConnectTimeout(8000);
-  http.setTimeout(10000);
-  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  auto client = std::make_unique<WiFiClientSecure>();
+  auto http = std::make_unique<HTTPClient>();
+  if (!client || !http) return false;
+  client->useBuiltinCACertBundle();
+  client->setHandshakeTimeout(8);
+  client->setTimeout(10);
+  http->setConnectTimeout(8000);
+  http->setTimeout(10000);
+  http->setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
   const String url = String(fixedOtaOrigin) + "/api/app/control/ota/manifest?variant=" + String(variant);
-  if (!http.begin(client, url)) return false;
-  http.addHeader("Accept", "text/plain");
-  http.addHeader("Accept-Encoding", "identity");
-  const int code = http.GET();
+  if (!http->begin(*client, url)) return false;
+  http->addHeader("Accept", "text/plain");
+  http->addHeader("Accept-Encoding", "identity");
+  const int code = http->GET();
   if (code != 200) {
-    http.end();
+    http->end();
     return false;
   }
-  const int len = http.getSize();
+  const int len = http->getSize();
   if (len <= 0 || static_cast<size_t>(len) > manifestLimit) {
-    http.end();
+    http->end();
     return false;
   }
-  NetworkClient* stream = http.getStreamPtr();
+  NetworkClient* stream = http->getStreamPtr();
   if (!stream) {
-    http.end();
+    http->end();
     return false;
   }
   outManifest.resize(static_cast<size_t>(len));
@@ -171,16 +176,105 @@ bool fetchSignedManifest(const char* variant, std::string& outManifest) {
       if (n <= 0) break;
       got += static_cast<size_t>(n);
     } else {
-      if (!http.connected() || millis() >= deadline) break;
+      if (!http->connected() || millis() >= deadline) break;
       delay(2);
     }
   }
-  http.end();
+  http->end();
   if (got != static_cast<size_t>(len)) {
     outManifest.clear();
     return false;
   }
   return true;
+}
+
+struct OtaWorkerCtx {
+  Target target = Target::s3;
+  const char* variant = nullptr;
+  Version running{};
+  uint32_t baselineSecurityVersion = 1;
+  uint32_t epoch = 0;
+  std::atomic<uint32_t> packedProgress{0};
+  std::atomic<bool> progressDirty{false};
+  std::atomic<bool> done{false};
+  Result result = Result::state;
+  const char* status = "failed:verification_unavailable";
+};
+
+void otaWorkerProgress(Stage stage, uint8_t percent, void* ctxPtr) {
+  auto* ctx = static_cast<OtaWorkerCtx*>(ctxPtr);
+  if (!ctx) return;
+  const uint32_t packed = (static_cast<uint32_t>(static_cast<uint8_t>(stage)) << 8) |
+                          static_cast<uint32_t>(percent);
+  ctx->packedProgress.store(packed, std::memory_order_relaxed);
+  ctx->progressDirty.store(true, std::memory_order_release);
+}
+
+void otaWorkerTaskFn(void* arg) {
+  auto* ctx = static_cast<OtaWorkerCtx*>(arg);
+  if (ctx) {
+    NvsVersionState::seedIfMissing({ctx->running, ctx->baselineSecurityVersion});
+    std::string manifestWire;
+    if (!fetchSignedManifest(ctx->variant, manifestWire)) {
+      ctx->status = "failed:manifest_unavailable";
+      ctx->result = Result::download;
+    } else {
+      auto download = std::make_unique<FixedOriginHttpsDownload>(ctx->variant);
+      EspSlot slot;
+      NvsVersionState state;
+      if (!download) {
+        ctx->status = "failed:out_of_memory";
+        ctx->result = Result::download;
+      } else {
+        ctx->result = install(
+            manifestWire,
+            ctx->target,
+            ctx->running,
+            ctx->epoch,
+            kDeskFlowOtaTrustedKeys,
+            kDeskFlowOtaTrustedKeyCount,
+            *download,
+            slot,
+            state,
+            &otaWorkerProgress,
+            ctx);
+        ctx->status = resultStatusCode(ctx->result);
+      }
+    }
+    ctx->done.store(true, std::memory_order_release);
+  }
+  vTaskDelete(nullptr);
+}
+
+struct OtaRefreshCtx {
+  const char* variant = nullptr;
+  std::atomic<bool> done{false};
+  bool ok = false;
+};
+
+void otaRefreshTaskFn(void* arg) {
+  auto* ctx = static_cast<OtaRefreshCtx*>(arg);
+  if (ctx) {
+    auto client = std::make_unique<WiFiClientSecure>();
+    auto http = std::make_unique<HTTPClient>();
+    if (client && http) {
+      client->useBuiltinCACertBundle();
+      client->setHandshakeTimeout(8);
+      client->setTimeout(12);
+      http->setConnectTimeout(8000);
+      http->setTimeout(15000);
+      http->setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+      const String url = String(fixedOtaOrigin) + "/api/app/station/ota-trigger?variant=" + String(ctx->variant);
+      if (http->begin(*client, url)) {
+        http->addHeader("Accept", "application/json");
+        const int code = http->POST("");
+        http->end();
+        ctx->ok = (code >= 200 && code < 300);
+      }
+    }
+    ctx->done.store(true, std::memory_order_release);
+  }
+  vTaskDelete(nullptr);
 }
 #endif
 
@@ -316,20 +410,18 @@ bool requestBackendOtaRefresh(const char* variant) {
   return false;
 #else
   if (!isValidVariantToken(variant)) return false;
-  WiFiClientSecure client;
-  client.useBuiltinCACertBundle();
-  client.setHandshakeTimeout(8);
-  client.setTimeout(12);
-  HTTPClient http;
-  http.setConnectTimeout(8000);
-  http.setTimeout(15000);
-  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
-  const String url = String(fixedOtaOrigin) + "/api/app/station/ota-trigger?variant=" + String(variant);
-  if (!http.begin(client, url)) return false;
-  http.addHeader("Accept", "application/json");
-  const int code = http.POST("");
-  http.end();
-  return code >= 200 && code < 300;
+  auto ctx = std::make_unique<OtaRefreshCtx>();
+  if (!ctx) return false;
+  ctx->variant = variant;
+  constexpr uint32_t kRefreshStackBytes = 12288;
+  TaskHandle_t taskHandle = nullptr;
+  if (xTaskCreate(&otaRefreshTaskFn, "df_ota_ref", kRefreshStackBytes, ctx.get(), 1, &taskHandle) != pdPASS) {
+    return false;
+  }
+  while (!ctx->done.load(std::memory_order_acquire)) {
+    delay(20);
+  }
+  return ctx->ok;
 #endif
 }
 
@@ -364,31 +456,54 @@ Result executeSignedHttpsOta(Target target,
     return Result::time;
   }
 
-  NvsVersionState::seedIfMissing({running, baselineSecurityVersion});
+  // Run HTTPS TLS handshakes, ECDSA P-256 verification, and flash writes on a
+  // dedicated worker task with a 16 KB stack so loopTask (8 KB stack) never
+  // overflows during mbedTLS handshake or signature verification.
+  auto ctx = std::make_unique<OtaWorkerCtx>();
+  if (!ctx) {
+    outStatus = "failed:out_of_memory";
+    return Result::download;
+  }
+  ctx->target = target;
+  ctx->variant = variant;
+  ctx->running = running;
+  ctx->baselineSecurityVersion = baselineSecurityVersion;
+  ctx->epoch = static_cast<uint32_t>(epoch);
 
-  std::string manifestWire;
-  if (!fetchSignedManifest(variant, manifestWire)) {
-    outStatus = "failed:manifest_unavailable";
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+  constexpr uint32_t kOtaWorkerStackBytes = 16384;
+#else
+  constexpr uint32_t kOtaWorkerStackBytes = 12288;
+#endif
+  TaskHandle_t taskHandle = nullptr;
+  if (xTaskCreate(&otaWorkerTaskFn, "df_ota_work", kOtaWorkerStackBytes, ctx.get(), 2, &taskHandle) != pdPASS) {
+    outStatus = "failed:ota_task_alloc";
     return Result::download;
   }
 
-  FixedOriginHttpsDownload download(variant);
-  EspSlot slot;
-  NvsVersionState state;
-  const Result res = install(
-      manifestWire,
-      target,
-      running,
-      static_cast<uint32_t>(epoch),
-      kDeskFlowOtaTrustedKeys,
-      kDeskFlowOtaTrustedKeyCount,
-      download,
-      slot,
-      state,
-      progress,
-      progressCtx);
-  outStatus = resultStatusCode(res);
-  return res;
+  uint32_t lastDispatched = 0xFFFFFFFFu;
+  while (!ctx->done.load(std::memory_order_acquire)) {
+    if (ctx->progressDirty.exchange(false, std::memory_order_acq_rel)) {
+      const uint32_t packed = ctx->packedProgress.load(std::memory_order_relaxed);
+      if (packed != lastDispatched && progress) {
+        lastDispatched = packed;
+        const Stage st = static_cast<Stage>((packed >> 8) & 0xFFu);
+        const uint8_t pct = static_cast<uint8_t>(packed & 0xFFu);
+        progress(st, pct, progressCtx);
+      }
+    }
+    delay(25);
+  }
+  if (ctx->progressDirty.exchange(false, std::memory_order_acq_rel)) {
+    const uint32_t packed = ctx->packedProgress.load(std::memory_order_relaxed);
+    if (packed != lastDispatched && progress) {
+      const Stage st = static_cast<Stage>((packed >> 8) & 0xFFu);
+      const uint8_t pct = static_cast<uint8_t>(packed & 0xFFu);
+      progress(st, pct, progressCtx);
+    }
+  }
+  outStatus = ctx->status;
+  return ctx->result;
 #endif
 }
 

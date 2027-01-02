@@ -17,7 +17,7 @@
 #include <mbedtls/base64.h>
 #include <esp_ota_ops.h>
 
-#define DESKFLOW_FW_VERSION "4.0.12"
+#define DESKFLOW_FW_VERSION "4.0.13"
 
 // Centralized GPIO & expansion feature flags (SDCard & I2S Audio disabled by default)
 #include "hardware_config.h"

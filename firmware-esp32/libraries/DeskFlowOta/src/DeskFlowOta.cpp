@@ -4,6 +4,7 @@
 #include <array>
 #include <cstring>
 #include <tuple>
+#include <vector>
 
 #ifdef ARDUINO_ARCH_ESP32
 #include <mbedtls/pk.h>
@@ -237,7 +238,7 @@ Result install(std::string_view wire, Target target, Version running,
   if (!download.open(manifest.size)) return Result::contentLength;
   emit(Stage::downloading, 0);
 
-  std::array<uint8_t, 1024> buffer;
+  std::vector<uint8_t> buffer(1024);
   // Read the complete fixed header before any erase or write.
   constexpr size_t headerSize = 36;
   size_t received = 0;

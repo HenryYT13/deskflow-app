@@ -18,7 +18,7 @@ struct DeskFlowApp: App {
     init() {
         let args = CommandLine.arguments
         if args.contains("--version") {
-            print("Deskflow macOS (Swift + SwiftUI) v4.0.12")
+            print("Deskflow macOS (Swift + SwiftUI) v4.0.13")
             exit(0)
         }
         if args.contains("--run-tests") {
