@@ -12,7 +12,7 @@ public enum DeskFlowAPIError: Error, Equatable, Sendable {
 }
 
 private let deskFlowDefaultBaseURL = URL(string: "https://df.api.thetechdude.io.vn")!
-private let deskFlowClientVersion = "4.0.16"
+private let deskFlowClientVersion = "4.0.17"
 
 @MainActor
 public final class DeskFlowAPIClient: ObservableObject {
@@ -574,7 +574,7 @@ public final class DeskFlowAPIClient: ObservableObject {
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("DeskFlow-iOS-SwiftUI/4.0.16", forHTTPHeaderField: "User-Agent")
+        request.setValue("DeskFlow-iOS-SwiftUI/4.0.17", forHTTPHeaderField: "User-Agent")
         if authenticated, let token = tokenStore.read(), !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
