@@ -26,6 +26,23 @@ SUBJECT_ORDER = [
 ]
 SUBJECT_TO_ID = {full: idx for idx, (full, _, _) in enumerate(SUBJECT_ORDER)}
 
+SUPERSCRIPT_MAP = {
+    "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4",
+    "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9",
+    "⁺": "+", "⁻": "-", "⁽": "(", "⁾": ")",
+    "ⁿ": "n", "ᵃ": "a", "ᵏ": "k", "ᵐ": "m", "ᵖ": "p", "ˣ": "x", "ʸ": "y", "ⁱ": "i",
+}
+
+SUBSCRIPT_MAP = {
+    "₀": "0", "₁": "1", "₂": "2", "₃": "3", "₄": "4",
+    "₅": "5", "₆": "6", "₇": "7", "₈": "8", "₉": "9",
+    "₊": "+", "₋": "-", "₍": "(", "₎": ")",
+    "ₓ": "x", "ₖ": "k", "ₙ": "n", "ᵢ": "i", "ᵧ": "y", "ₐ": "a", "ₑ": "e", "ₒ": "o",
+}
+
+SUP_RE = re.compile("[" + "".join(re.escape(k) for k in SUPERSCRIPT_MAP) + "]+")
+SUB_RE = re.compile("[" + "".join(re.escape(k) for k in SUBSCRIPT_MAP) + "]+")
+
 MATH_REPLACEMENTS = {
     "ℕ": "N",
     "ℤ": "Z",
@@ -71,34 +88,6 @@ MATH_REPLACEMENTS = {
     "µ": "u",
     "½": "1/2",
     "⅓": "1/3",
-    "⁰": "^0",
-    "¹": "^1",
-    "²": "^2",
-    "³": "^3",
-    "⁴": "^4",
-    "⁵": "^5",
-    "⁶": "^6",
-    "⁷": "^7",
-    "⁸": "^8",
-    "⁹": "^9",
-    "⁺": "+",
-    "⁻": "-",
-    "ⁿ": "^n",
-    "ᵃ": "^a",
-    "ᵏ": "^k",
-    "ᵐ": "^m",
-    "ᵖ": "^p",
-    "₀": "_0",
-    "₁": "_1",
-    "₂": "_2",
-    "₃": "_3",
-    "₄": "_4",
-    "₅": "_5",
-    "ₓ": "_x",
-    "ₖ": "_k",
-    "ₙ": "_n",
-    "ᵢ": "_i",
-    "ᵧ": "_y",
     "ᑫ": "q",
     "\u0304": "",
 }
@@ -106,6 +95,23 @@ MATH_REPLACEMENTS = {
 
 def sanitize_for_st7789(text: str) -> str:
     s = str(text or "").strip()
+    # Group contiguous Unicode superscript/subscript runs into clean ^(expr) / _(expr)
+    s = SUP_RE.sub(
+        lambda m: (
+            "^" + "".join(SUPERSCRIPT_MAP[c] for c in m.group(0))
+            if len(m.group(0)) == 1
+            else "^(" + "".join(SUPERSCRIPT_MAP[c] for c in m.group(0)) + ")"
+        ),
+        s,
+    )
+    s = SUB_RE.sub(
+        lambda m: (
+            "_" + "".join(SUBSCRIPT_MAP[c] for c in m.group(0))
+            if len(m.group(0)) == 1
+            else "_(" + "".join(SUBSCRIPT_MAP[c] for c in m.group(0)) + ")"
+        ),
+        s,
+    )
     for src, dst in MATH_REPLACEMENTS.items():
         s = s.replace(src, dst)
     s = re.sub(r"\s+", " ", s).strip()

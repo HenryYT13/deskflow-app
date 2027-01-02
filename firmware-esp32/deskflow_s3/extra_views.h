@@ -51,6 +51,64 @@ int formulaItemIdx = 0;
 int periodicElementIdx = 0;
 uint32_t formulaStateVersion = 1;
 
+inline String sanitizeLatexForTft(const char* raw) {
+  if (!raw || !raw[0]) return String("");
+  String s(raw);
+  s.trim();
+  const bool isExcel = s.startsWith("=") || s.indexOf("$A") >= 0 || s.indexOf("$B") >= 0 ||
+                       s.indexOf("$C") >= 0 || s.indexOf("$D") >= 0 || s.indexOf("$E") >= 0 ||
+                       s.indexOf("$F") >= 0;
+  if (!isExcel) {
+    s.replace("$$", "");
+    s.replace("$", "");
+  }
+  s.replace("\\(", "");
+  s.replace("\\)", "");
+  s.replace("\\[", "");
+  s.replace("\\]", "");
+  s.replace("\\Delta", "Delta");
+  s.replace("\\delta", "delta");
+  s.replace("\\pi", "pi");
+  s.replace("\\alpha", "alpha");
+  s.replace("\\beta", "beta");
+  s.replace("\\lambda", "lambda");
+  s.replace("\\omega", "omega");
+  s.replace("\\pm", "+-");
+  s.replace("\\mp", "-+");
+  s.replace("\\cdot", "*");
+  s.replace("\\times", "*");
+  s.replace("\\div", "/");
+  s.replace("\\leq", "<=");
+  s.replace("\\le", "<=");
+  s.replace("\\geq", ">=");
+  s.replace("\\ge", ">=");
+  s.replace("\\neq", "!=");
+  s.replace("\\approx", "~=");
+  s.replace("\\Rightarrow", "=>");
+  s.replace("\\Leftrightarrow", "<=>");
+  s.replace("\\to", "->");
+  s.replace("\\in", " thuoc ");
+  s.replace("\\sqrt{", "sqrt(");
+  s.replace("\\sqrt", "sqrt");
+  // Convert simple \frac{a}{b} -> (a)/(b)
+  int fPos = s.indexOf("\\frac{");
+  while (fPos >= 0) {
+    int aEnd = s.indexOf("}{", fPos + 6);
+    if (aEnd < 0) break;
+    int bEnd = s.indexOf("}", aEnd + 2);
+    if (bEnd < 0) break;
+    String num = s.substring(fPos + 6, aEnd);
+    String den = s.substring(aEnd + 2, bEnd);
+    s = s.substring(0, fPos) + "(" + num + ")/(" + den + ")" + s.substring(bEnd + 1);
+    fPos = s.indexOf("\\frac{");
+  }
+  s.replace("^{", "^(");
+  s.replace("_{", "_(");
+  s.replace("}", ")");
+  s.replace("{", "(");
+  return s;
+}
+
 inline void syncCustomFormulasFromJson(JsonArrayConst arr) {
   int count = 0;
   for (JsonVariantConst v : arr) {
@@ -60,10 +118,12 @@ inline void syncCustomFormulasFromJson(JsonArrayConst arr) {
     const char* f = v["f"] | (v["formula"] | "");
     const char* n = v["n"] | (v["note"] | "");
     if (!t[0] && !f[0]) continue;
+    String fClean = sanitizeLatexForTft(f);
+    String nClean = sanitizeLatexForTft(n);
     strlcpy(customFormulas[count].subject, s, sizeof(customFormulas[count].subject));
     strlcpy(customFormulas[count].title, t, sizeof(customFormulas[count].title));
-    strlcpy(customFormulas[count].formula, f, sizeof(customFormulas[count].formula));
-    strlcpy(customFormulas[count].note, n, sizeof(customFormulas[count].note));
+    strlcpy(customFormulas[count].formula, fClean.c_str(), sizeof(customFormulas[count].formula));
+    strlcpy(customFormulas[count].note, nClean.c_str(), sizeof(customFormulas[count].note));
     count++;
   }
   customFormulaCount = count;
