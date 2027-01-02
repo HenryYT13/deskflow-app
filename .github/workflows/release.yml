@@ -297,6 +297,7 @@ jobs:
           bash firmware-esp32/tests/test_local_webserver_and_wifi_qr.sh
           bash firmware-esp32/tests/test_periodic_table.sh
           bash firmware-esp32/tests/test_kntt_formulas.sh
+          bash firmware-esp32/tests/test_math_render.sh
           python3 firmware-esp32/tests/test_esp32_donation.py
           node firmware-esp32/tests/test_network_recovery.js
           node firmware-esp32/tests/test_wifi_portal.js

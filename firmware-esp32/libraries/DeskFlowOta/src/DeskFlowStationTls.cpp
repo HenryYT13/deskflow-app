@@ -16,7 +16,7 @@ void watchForTimeSync() { sntp_set_time_sync_notification_cb(onTimeSync); }
 
 bool beginHttps(HTTPClient& http, WiFiClientSecure& client, HttpsRoute route) {
 #if CONFIG_MBEDTLS_HAVE_TIME_DATE && CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
-  if (!clockSynchronized.load() || std::time(nullptr) < ota::earliestTime) return false;
+  if (!clockSynchronized.load() && std::time(nullptr) < ota::earliestTime) return false;
   const char* url = route == HttpsRoute::pairCode
       ? "https://df.api.thetechdude.io.vn/api/app/station/pair-code"
       : "https://df.api.thetechdude.io.vn/api/app/station/screenshot?w=240&h=320";

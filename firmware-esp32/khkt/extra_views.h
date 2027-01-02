@@ -6,6 +6,7 @@
 #include <WiFiClientSecure.h>
 #include <DeskFlowPeriodicTable.h>
 #include <DeskFlowKnttFormulas.h>
+#include <DeskFlowMathRender.h>
 #include "clock_styles.h"
 
 extern Adafruit_ST7789* hwTft;
@@ -48,63 +49,6 @@ int formulaItemIdx = 0;
 int periodicElementIdx = 0;
 uint32_t formulaStateVersion = 1;
 
-inline String sanitizeLatexForTft(const char* raw) {
-  if (!raw || !raw[0]) return String("");
-  String s(raw);
-  s.trim();
-  const bool isExcel = s.startsWith("=") || s.indexOf("$A") >= 0 || s.indexOf("$B") >= 0 ||
-                       s.indexOf("$C") >= 0 || s.indexOf("$D") >= 0 || s.indexOf("$E") >= 0 ||
-                       s.indexOf("$F") >= 0;
-  if (!isExcel) {
-    s.replace("$$", "");
-    s.replace("$", "");
-  }
-  s.replace("\\(", "");
-  s.replace("\\)", "");
-  s.replace("\\[", "");
-  s.replace("\\]", "");
-  s.replace("\\Delta", "Delta");
-  s.replace("\\delta", "delta");
-  s.replace("\\pi", "pi");
-  s.replace("\\alpha", "alpha");
-  s.replace("\\beta", "beta");
-  s.replace("\\lambda", "lambda");
-  s.replace("\\omega", "omega");
-  s.replace("\\pm", "+-");
-  s.replace("\\mp", "-+");
-  s.replace("\\cdot", "*");
-  s.replace("\\times", "*");
-  s.replace("\\div", "/");
-  s.replace("\\leq", "<=");
-  s.replace("\\le", "<=");
-  s.replace("\\geq", ">=");
-  s.replace("\\ge", ">=");
-  s.replace("\\neq", "!=");
-  s.replace("\\approx", "~=");
-  s.replace("\\Rightarrow", "=>");
-  s.replace("\\Leftrightarrow", "<=>");
-  s.replace("\\to", "->");
-  s.replace("\\in", " thuoc ");
-  s.replace("\\sqrt{", "sqrt(");
-  s.replace("\\sqrt", "sqrt");
-  int fPos = s.indexOf("\\frac{");
-  while (fPos >= 0) {
-    int aEnd = s.indexOf("}{", fPos + 6);
-    if (aEnd < 0) break;
-    int bEnd = s.indexOf("}", aEnd + 2);
-    if (bEnd < 0) break;
-    String num = s.substring(fPos + 6, aEnd);
-    String den = s.substring(aEnd + 2, bEnd);
-    s = s.substring(0, fPos) + "(" + num + ")/(" + den + ")" + s.substring(bEnd + 1);
-    fPos = s.indexOf("\\frac{");
-  }
-  s.replace("^{", "^(");
-  s.replace("_{", "_(");
-  s.replace("}", ")");
-  s.replace("{", "(");
-  return s;
-}
-
 inline void syncCustomFormulasFromJson(JsonArrayConst arr) {
   int count = 0;
   for (JsonVariantConst v : arr) {
@@ -114,12 +58,10 @@ inline void syncCustomFormulasFromJson(JsonArrayConst arr) {
     const char* f = v["f"] | (v["formula"] | "");
     const char* n = v["n"] | (v["note"] | "");
     if (!t[0] && !f[0]) continue;
-    String fClean = sanitizeLatexForTft(f);
-    String nClean = sanitizeLatexForTft(n);
     strlcpy(customFormulas[count].subject, s, sizeof(customFormulas[count].subject));
     strlcpy(customFormulas[count].title, t, sizeof(customFormulas[count].title));
-    strlcpy(customFormulas[count].formula, fClean.c_str(), sizeof(customFormulas[count].formula));
-    strlcpy(customFormulas[count].note, nClean.c_str(), sizeof(customFormulas[count].note));
+    strlcpy(customFormulas[count].formula, f, sizeof(customFormulas[count].formula));
+    strlcpy(customFormulas[count].note, n, sizeof(customFormulas[count].note));
     count++;
   }
   customFormulaCount = count;
@@ -242,6 +184,39 @@ inline void handleFormulasPlay() {
       break;
   }
   formulaStateVersion++;
+}
+
+inline int drawMathTextWrapped(int x, int y, const char* text, int maxW, int maxLines, int lineH, uint16_t fg, uint16_t bg) {
+  if (!tft || !text || !text[0] || maxLines <= 0) return y;
+  auto measureBase = [](uint16_t cp) -> int {
+    const VnGlyph* g = vnFindGlyph(vnFont12, cp);
+    if (!g) g = vnFindGlyph(vnFont12, '?');
+    return g ? static_cast<int>(pgm_read_byte(&g->xAdv)) : 6;
+  };
+  auto drawBase = [](int gx, int gy, uint16_t cp, uint16_t cfg, uint16_t cbg) -> int {
+    char u8[4] = {0, 0, 0, 0};
+    if (cp < 0x80) {
+      u8[0] = static_cast<char>(cp);
+    } else if (cp < 0x800) {
+      u8[0] = static_cast<char>(0xC0 | (cp >> 6));
+      u8[1] = static_cast<char>(0x80 | (cp & 0x3F));
+    } else {
+      u8[0] = static_cast<char>(0xE0 | (cp >> 12));
+      u8[1] = static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+      u8[2] = static_cast<char>(0x80 | (cp & 0x3F));
+    }
+    int yAdj = max(0, gy - 5);
+    vnDrawText(tft, vnFont12, gx, yAdj, u8, cfg, cbg);
+    const VnGlyph* g = vnFindGlyph(vnFont12, cp);
+    if (!g) g = vnFindGlyph(vnFont12, '?');
+    return g ? static_cast<int>(pgm_read_byte(&g->xAdv)) : 6;
+  };
+  auto drawPx = [](int px, int py, uint16_t col) { tft->drawPixel(px, py, col); };
+  auto drawHL = [](int px, int py, int w, uint16_t col) { tft->drawFastHLine(px, py, w, col); };
+  auto drawLn = [](int x0, int y0, int x1, int y1, uint16_t col) { tft->drawLine(x0, y0, x1, y1, col); };
+  return deskflow::math::drawMathWrapped(
+      x, y, text, maxW, maxLines, lineH, fg, bg,
+      measureBase, drawBase, drawPx, drawHL, drawLn);
 }
 
 inline int drawWrappedUtf8(int x, int y, const char* text, int maxW, int maxLines, int lineH, uint16_t fg, uint16_t bg) {
@@ -526,11 +501,11 @@ inline void drawFormulasView(bool viewChanged) {
       drawUtf8Text(16, 56, chLine, 1, COL_MUTED, COL_CARD, 208);
       int nextY = drawWrappedUtf8(16, 74, item->title, 208, 2, 16, COL_AMBER, COL_CARD);
       tft->drawFastHLine(16, nextY + 2, 208, COL_BORDER);
-      nextY += 8;
-      nextY = drawWrappedUtf8(16, nextY, item->formula, 208, 5, 17, COL_WHITE, COL_CARD);
+      nextY += 10;
+      nextY = drawMathTextWrapped(16, nextY, item->formula, 208, 5, 20, COL_WHITE, COL_CARD);
       if (item->note && item->note[0] != '\0' && nextY < 246) {
-        int remLines = max(1, (256 - nextY) / 15);
-        drawWrappedUtf8(16, nextY + 4, item->note, 208, min(3, remLines), 15, COL_GREEN, COL_CARD);
+        int remLines = max(1, (256 - nextY) / 16);
+        drawMathTextWrapped(16, nextY + 4, item->note, 208, min(3, remLines), 16, COL_GREEN, COL_CARD);
       }
     }
     printCenteredText(tr("<< / >> Đổi CT  |  PLAY Quay lại", "<< / >> Next/Prev  |  PLAY Back"), 272, 1, COL_MUTED, COL_BG);
@@ -561,11 +536,11 @@ inline void drawFormulasView(bool viewChanged) {
   drawUtf8Text(16, 56, String(cf.subject), 1, COL_CYAN, COL_CARD, 208);
   int nextY = drawWrappedUtf8(16, 74, cf.title, 208, 2, 16, COL_AMBER, COL_CARD);
   tft->drawFastHLine(16, nextY + 2, 208, COL_BORDER);
-  nextY += 8;
-  nextY = drawWrappedUtf8(16, nextY, cf.formula, 208, 5, 17, COL_WHITE, COL_CARD);
+  nextY += 10;
+  nextY = drawMathTextWrapped(16, nextY, cf.formula, 208, 5, 20, COL_WHITE, COL_CARD);
   if (cf.note[0] != '\0' && nextY < 246) {
-    int remLines = max(1, (256 - nextY) / 15);
-    drawWrappedUtf8(16, nextY + 4, cf.note, 208, min(3, remLines), 15, COL_GREEN, COL_CARD);
+    int remLines = max(1, (256 - nextY) / 16);
+    drawMathTextWrapped(16, nextY + 4, cf.note, 208, min(3, remLines), 16, COL_GREEN, COL_CARD);
   }
   printCenteredText(tr("<< / >> Đổi CT  |  PLAY Quay lại", "<< / >> Next/Prev  |  PLAY Back"), 272, 1, COL_MUTED, COL_BG);
 }

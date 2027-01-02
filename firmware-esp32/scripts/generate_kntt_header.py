@@ -44,48 +44,11 @@ SUP_RE = re.compile("[" + "".join(re.escape(k) for k in SUPERSCRIPT_MAP) + "]+")
 SUB_RE = re.compile("[" + "".join(re.escape(k) for k in SUBSCRIPT_MAP) + "]+")
 
 MATH_REPLACEMENTS = {
-    "ℕ": "N",
-    "ℤ": "Z",
-    "ℚ": "Q",
-    "ℝ": "R",
-    "≤": "<=",
-    "≥": ">=",
-    "≠": "!=",
-    "≈": "~=",
-    "∼": "~",
-    "±": "+-",
-    "∓": "-+",
-    "×": "*",
-    "·": "*",
-    "−": "-",
     "–": "-",
     "—": "-",
     "…": "...",
-    "→": "->",
-    "←": "<-",
-    "⇒": "=>",
-    "⇔": "<=>",
-    "∈": " thuoc ",
-    "∪": " U ",
-    "√": "sqrt",
-    "∛": "cbrt",
-    "∠": "goc ",
-    "∥": "//",
-    "⟂": " vuong ",
-    "⋮": " chia het ",
-    "⌀": "d=",
-    "⌊": "floor(",
-    "⌋": ")",
-    "°": " deg",
     "′": "'",
     "″": "\"",
-    "π": "pi",
-    "Δ": "Delta",
-    "Σ": "Sum",
-    "α": "alpha",
-    "β": "beta",
-    "ξ": "xi",
-    "µ": "u",
     "½": "1/2",
     "⅓": "1/3",
     "ᑫ": "q",
@@ -94,8 +57,10 @@ MATH_REPLACEMENTS = {
 
 
 def sanitize_for_st7789(text: str) -> str:
+    """Keep canonical UTF-8 math symbols (≤≥≠≈±×·−→⇒⇔∈√∛∠∥⟂⋮°πΔΣαβℕℤℚℝ)
+    for DeskFlowMathRender.h while grouping contiguous Unicode superscript/subscript
+    runs into clean ^(expr) / _(expr) syntax."""
     s = str(text or "").strip()
-    # Group contiguous Unicode superscript/subscript runs into clean ^(expr) / _(expr)
     s = SUP_RE.sub(
         lambda m: (
             "^" + "".join(SUPERSCRIPT_MAP[c] for c in m.group(0))

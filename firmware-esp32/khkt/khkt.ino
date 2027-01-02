@@ -17,7 +17,7 @@
 #include <mbedtls/base64.h>
 #include <esp_ota_ops.h>
 
-#define DESKFLOW_FW_VERSION "4.0.15"
+#define DESKFLOW_FW_VERSION "4.0.16"
 
 // Centralized GPIO & expansion feature flags (SDCard & I2S Audio disabled by default)
 #include "hardware_config.h"
@@ -2262,7 +2262,11 @@ void drawNotesView() {
 
     tft->drawFastHLine(24, 126, 192, COL_BORDER);
 
-    printBigWrappedCenteredText(note.content, 185, 1, COL_WHITE, 26, 16, COL_CARD);
+    if (note.content.indexOf('$') >= 0 || note.content.indexOf('\\') >= 0 || note.content.indexOf('^') >= 0) {
+      drawMathTextWrapped(22, 140, note.content.c_str(), 196, 6, 20, COL_WHITE, COL_CARD);
+    } else {
+      printBigWrappedCenteredText(note.content, 185, 1, COL_WHITE, 26, 16, COL_CARD);
+    }
   }
 
   printCenteredText("< PREV               NEXT >", 280, 1, COL_MUTED, COL_BG);

@@ -17,7 +17,7 @@
 #include <mbedtls/base64.h>
 #include <esp_ota_ops.h>
 
-#define DESKFLOW_FW_VERSION "4.0.15"
+#define DESKFLOW_FW_VERSION "4.0.16"
 
 // Centralized ESP32-S3 GPIO, memory & expansion flags
 #include "s3_hardware_config.h"
@@ -2586,7 +2586,11 @@ void drawNotesView() {
 
     tft->drawFastHLine(24, 126, 192, COL_BORDER);
 
-    printBigWrappedCenteredText(note.content, 185, 1, COL_WHITE, 26, 16, COL_CARD);
+    if (note.content.indexOf('$') >= 0 || note.content.indexOf('\\') >= 0 || note.content.indexOf('^') >= 0) {
+      drawMathTextWrapped(22, 140, note.content.c_str(), 196, 6, 20, COL_WHITE, COL_CARD);
+    } else {
+      printBigWrappedCenteredText(note.content, 185, 1, COL_WHITE, 26, 16, COL_CARD);
+    }
   }
 
   printCenteredText("< PREV               NEXT >", 280, 1, COL_MUTED, COL_BG);
@@ -7346,6 +7350,44 @@ void setup() {
   server.on("/api/config_broker", handleConfigBroker);
   server.on("/api/status", handleApiStatus);
   server.on("/api/memory", handleApiMemory);
+  server.on("/api/screenshot.bmp", HTTP_GET, []() {
+    if (!s3Display.isDoubleBuffered() || !s3Display.canvas() || !s3Display.canvas()->buffer()) {
+      server.send(503, "text/plain", "Framebuffer unavailable");
+      return;
+    }
+    const uint16_t* fb = s3Display.canvas()->buffer();
+    constexpr uint32_t W = 240, H = 320;
+    constexpr uint32_t rowBytes = W * 3;
+    constexpr uint32_t imgBytes = rowBytes * H;
+    constexpr uint32_t fileBytes = 54 + imgBytes;
+    uint8_t hdr[54] = {
+      'B','M',
+      (uint8_t)(fileBytes & 0xFF), (uint8_t)((fileBytes >> 8) & 0xFF), (uint8_t)((fileBytes >> 16) & 0xFF), (uint8_t)((fileBytes >> 24) & 0xFF),
+      0,0,0,0, 54,0,0,0,
+      40,0,0,0,
+      (uint8_t)(W & 0xFF), (uint8_t)((W >> 8) & 0xFF), 0,0,
+      (uint8_t)(H & 0xFF), (uint8_t)((H >> 8) & 0xFF), 0,0,
+      1,0, 24,0, 0,0,0,0,
+      (uint8_t)(imgBytes & 0xFF), (uint8_t)((imgBytes >> 8) & 0xFF), (uint8_t)((imgBytes >> 16) & 0xFF), (uint8_t)((imgBytes >> 24) & 0xFF),
+      0x13,0x0B,0,0, 0x13,0x0B,0,0, 0,0,0,0, 0,0,0,0
+    };
+    server.setContentLength(fileBytes);
+    server.send(200, "image/bmp", "");
+    WiFiClient cli = server.client();
+    cli.write(hdr, sizeof(hdr));
+    uint8_t rowBuf[rowBytes];
+    for (int y = H - 1; y >= 0; --y) {
+      const uint16_t* src = fb + y * W;
+      for (uint32_t x = 0; x < W; ++x) {
+        uint16_t c = src[x];
+        rowBuf[x * 3 + 0] = (uint8_t)((c & 0x1F) * 255 / 31);         // B
+        rowBuf[x * 3 + 1] = (uint8_t)(((c >> 5) & 0x3F) * 255 / 63);  // G
+        rowBuf[x * 3 + 2] = (uint8_t)(((c >> 11) & 0x1F) * 255 / 31); // R
+      }
+      cli.write(rowBuf, rowBytes);
+      if ((y & 15) == 0) yield();
+    }
+  });
   server.on("/api/action", handleApiAction);
   server.on("/api/logs", handleApiLogs);
   server.on("/api/clear_logs", handleClearLogs);
