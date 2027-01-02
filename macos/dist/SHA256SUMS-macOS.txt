@@ -1,2 +1,0 @@
-ddc3b80b52884968ec8a1b1ae120d351e3d800d19ec1c33aa247bbc0fc8190ed  DeskFlow-4.0.8-macOS.dmg
-d7b8fb4f392443c63ade82ab35e6416a155fca3b116a55626a342e9b60b74a22  DeskFlow-4.0.8-macOS.zip

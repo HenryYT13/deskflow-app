@@ -10,3 +10,4 @@ win/Tests/bin/
 win/Tests/obj/
 
 macos/.build/
+macos/dist/
