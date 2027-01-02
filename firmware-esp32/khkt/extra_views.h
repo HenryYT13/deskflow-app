@@ -186,14 +186,9 @@ inline void handleFormulasPlay() {
   formulaStateVersion++;
 }
 
-inline int drawMathTextWrapped(int x, int y, const char* text, int maxW, int maxLines, int lineH, uint16_t fg, uint16_t bg) {
+inline int drawMathTextWrapped(int x, int y, const char* text, int maxW, int maxLines, int lineH, uint16_t fg, uint16_t bg, bool largeFont = false) {
   if (!tft || !text || !text[0] || maxLines <= 0) return y;
-  auto measureBase = [](uint16_t cp) -> int {
-    const VnGlyph* g = vnFindGlyph(vnFont12, cp);
-    if (!g) g = vnFindGlyph(vnFont12, '?');
-    return g ? static_cast<int>(pgm_read_byte(&g->xAdv)) : 6;
-  };
-  auto drawBase = [](int gx, int gy, uint16_t cp, uint16_t cfg, uint16_t cbg) -> int {
+  auto drawSingleGlyph = [](const VnFont& font, int gx, int gy, int yShift, uint16_t cp, uint16_t cfg, uint16_t cbg) -> int {
     char u8[4] = {0, 0, 0, 0};
     if (cp < 0x80) {
       u8[0] = static_cast<char>(cp);
@@ -205,18 +200,73 @@ inline int drawMathTextWrapped(int x, int y, const char* text, int maxW, int max
       u8[1] = static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
       u8[2] = static_cast<char>(0x80 | (cp & 0x3F));
     }
-    int yAdj = max(0, gy - 5);
-    vnDrawText(tft, vnFont12, gx, yAdj, u8, cfg, cbg);
+    vnDrawText(tft, font, gx, max(0, gy - yShift), u8, cfg, cbg);
+    const VnGlyph* g = vnFindGlyph(font, cp);
+    if (!g) g = vnFindGlyph(font, '?');
+    return g ? static_cast<int>(pgm_read_byte(&g->xAdv)) : 6;
+  };
+  auto measurePx12 = [](uint16_t cp) -> int {
     const VnGlyph* g = vnFindGlyph(vnFont12, cp);
     if (!g) g = vnFindGlyph(vnFont12, '?');
     return g ? static_cast<int>(pgm_read_byte(&g->xAdv)) : 6;
+  };
+  auto drawPx12 = [](int gx, int gy, uint16_t cp, uint16_t cfg, uint16_t cbg) -> int {
+    char u8[4] = {0, 0, 0, 0};
+    if (cp < 0x80) u8[0] = static_cast<char>(cp);
+    else if (cp < 0x800) { u8[0] = static_cast<char>(0xC0 | (cp >> 6)); u8[1] = static_cast<char>(0x80 | (cp & 0x3F)); }
+    else { u8[0] = static_cast<char>(0xE0 | (cp >> 12)); u8[1] = static_cast<char>(0x80 | ((cp >> 6) & 0x3F)); u8[2] = static_cast<char>(0x80 | (cp & 0x3F)); }
+    vnDrawText(tft, vnFont12, gx, max(0, gy - 5), u8, cfg, cbg);
+    const VnGlyph* g = vnFindGlyph(vnFont12, cp);
+    if (!g) g = vnFindGlyph(vnFont12, '?');
+    return g ? static_cast<int>(pgm_read_byte(&g->xAdv)) : 6;
+  };
+  auto measureBase = [largeFont](uint16_t cp) -> int {
+    const VnFont& f = largeFont ? vnFont17 : vnFont12;
+    const VnGlyph* g = vnFindGlyph(f, cp);
+    if (!g) g = vnFindGlyph(f, '?');
+    return g ? static_cast<int>(pgm_read_byte(&g->xAdv)) : (largeFont ? 9 : 6);
+  };
+  auto drawBase = [largeFont, drawSingleGlyph](int gx, int gy, uint16_t cp, uint16_t cfg, uint16_t cbg) -> int {
+    return drawSingleGlyph(largeFont ? vnFont17 : vnFont12, gx, gy, largeFont ? 7 : 5, cp, cfg, cbg);
   };
   auto drawPx = [](int px, int py, uint16_t col) { tft->drawPixel(px, py, col); };
   auto drawHL = [](int px, int py, int w, uint16_t col) { tft->drawFastHLine(px, py, w, col); };
   auto drawLn = [](int x0, int y0, int x1, int y1, uint16_t col) { tft->drawLine(x0, y0, x1, y1, col); };
   return deskflow::math::drawMathWrapped(
       x, y, text, maxW, maxLines, lineH, fg, bg,
-      measureBase, drawBase, drawPx, drawHL, drawLn);
+      measureBase, drawBase, drawPx, drawHL, drawLn,
+      largeFont, largeFont ? +measurePx12 : nullptr, largeFont ? +drawPx12 : nullptr);
+}
+
+inline int drawAutoSizedMathFormula(int x, int y, const char* text, int maxW, int availH, uint16_t fg, uint16_t bg) {
+  if (!tft || !text || !text[0]) return y;
+  auto measure17 = [](uint16_t cp) -> int {
+    const VnGlyph* g = vnFindGlyph(vnFont17, cp);
+    if (!g) g = vnFindGlyph(vnFont17, '?');
+    return g ? static_cast<int>(pgm_read_byte(&g->xAdv)) : 9;
+  };
+  auto measure12 = [](uint16_t cp) -> int {
+    const VnGlyph* g = vnFindGlyph(vnFont12, cp);
+    if (!g) g = vnFindGlyph(vnFont12, '?');
+    return g ? static_cast<int>(pgm_read_byte(&g->xAdv)) : 6;
+  };
+  auto nopDraw = [](int, int, uint16_t, uint16_t, uint16_t) -> int { return 0; };
+  auto nopPx = [](int, int, uint16_t) {};
+  auto nopHL = [](int, int, int, uint16_t) {};
+  auto nopLn = [](int, int, int, int, uint16_t) {};
+
+  const int maxLargeLines = max(1, availH / 26);
+  int lines17 = 0;
+  deskflow::math::drawMathWrapped(
+      x, y, text, maxW, maxLargeLines, 26, fg, bg,
+      measure17, nopDraw, nopPx, nopHL, nopLn,
+      true, +measure12, nullptr, false, &lines17);
+
+  if (lines17 <= maxLargeLines) {
+    return drawMathTextWrapped(x, y, text, maxW, maxLargeLines, 26, fg, bg, true);
+  }
+  const int maxSmallLines = max(1, availH / 19);
+  return drawMathTextWrapped(x, y, text, maxW, maxSmallLines, 19, fg, bg, false);
 }
 
 inline int drawWrappedUtf8(int x, int y, const char* text, int maxW, int maxLines, int lineH, uint16_t fg, uint16_t bg) {
@@ -499,13 +549,21 @@ inline void drawFormulasView(bool viewChanged) {
     if (item) {
       String chLine = (item->volume > 0 ? (String("T") + String(item->volume) + " • ") : String("")) + String(item->chapter);
       drawUtf8Text(16, 56, chLine, 1, COL_MUTED, COL_CARD, 208);
-      int nextY = drawWrappedUtf8(16, 74, item->title, 208, 2, 16, COL_AMBER, COL_CARD);
+      int nextY = 74;
+      if (vnTextWidth(vnFont17, item->title) <= 208) {
+        drawUtf8Text(16, nextY + 2, item->title, 2, COL_AMBER, COL_CARD, 208);
+        nextY += 23;
+      } else {
+        nextY = drawWrappedUtf8(16, nextY, item->title, 208, 2, 16, COL_AMBER, COL_CARD);
+      }
       tft->drawFastHLine(16, nextY + 2, 208, COL_BORDER);
-      nextY += 10;
-      nextY = drawMathTextWrapped(16, nextY, item->formula, 208, 5, 20, COL_WHITE, COL_CARD);
-      if (item->note && item->note[0] != '\0' && nextY < 246) {
+      nextY += 12;
+      const bool hasNote = (item->note && item->note[0] != '\0');
+      const int formulaBudgetH = hasNote ? max(78, 212 - nextY) : max(104, 256 - nextY);
+      nextY = drawAutoSizedMathFormula(16, nextY, item->formula, 208, formulaBudgetH, COL_WHITE, COL_CARD);
+      if (hasNote && nextY < 246) {
         int remLines = max(1, (256 - nextY) / 16);
-        drawMathTextWrapped(16, nextY + 4, item->note, 208, min(3, remLines), 16, COL_GREEN, COL_CARD);
+        drawMathTextWrapped(16, nextY + 4, item->note, 208, min(3, remLines), 16, COL_GREEN, COL_CARD, false);
       }
     }
     printCenteredText(tr("<< / >> Đổi CT  |  PLAY Quay lại", "<< / >> Next/Prev  |  PLAY Back"), 272, 1, COL_MUTED, COL_BG);
@@ -534,13 +592,21 @@ inline void drawFormulasView(bool viewChanged) {
   tft->fillRoundRect(8, 48, 224, 214, 10, COL_CARD);
   tft->drawRoundRect(8, 48, 224, 214, 10, COL_AMBER);
   drawUtf8Text(16, 56, String(cf.subject), 1, COL_CYAN, COL_CARD, 208);
-  int nextY = drawWrappedUtf8(16, 74, cf.title, 208, 2, 16, COL_AMBER, COL_CARD);
+  int nextY = 74;
+  if (vnTextWidth(vnFont17, cf.title) <= 208) {
+    drawUtf8Text(16, nextY + 2, cf.title, 2, COL_AMBER, COL_CARD, 208);
+    nextY += 23;
+  } else {
+    nextY = drawWrappedUtf8(16, nextY, cf.title, 208, 2, 16, COL_AMBER, COL_CARD);
+  }
   tft->drawFastHLine(16, nextY + 2, 208, COL_BORDER);
-  nextY += 10;
-  nextY = drawMathTextWrapped(16, nextY, cf.formula, 208, 5, 20, COL_WHITE, COL_CARD);
-  if (cf.note[0] != '\0' && nextY < 246) {
+  nextY += 12;
+  const bool hasNote = (cf.note[0] != '\0');
+  const int formulaBudgetH = hasNote ? max(78, 212 - nextY) : max(104, 256 - nextY);
+  nextY = drawAutoSizedMathFormula(16, nextY, cf.formula, 208, formulaBudgetH, COL_WHITE, COL_CARD);
+  if (hasNote && nextY < 246) {
     int remLines = max(1, (256 - nextY) / 16);
-    drawMathTextWrapped(16, nextY + 4, cf.note, 208, min(3, remLines), 16, COL_GREEN, COL_CARD);
+    drawMathTextWrapped(16, nextY + 4, cf.note, 208, min(3, remLines), 16, COL_GREEN, COL_CARD, false);
   }
   printCenteredText(tr("<< / >> Đổi CT  |  PLAY Quay lại", "<< / >> Next/Prev  |  PLAY Back"), 272, 1, COL_MUTED, COL_BG);
 }

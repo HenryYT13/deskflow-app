@@ -568,20 +568,48 @@ inline int renderMiniMathSpan(const char* text, int len, int x, int y, bool doDr
 }
 
 // Generic TFT Math Line Measurer & Drawer.
-// Callbacks:
-//  - measureBaseChar(uint16_t cp) -> int width
-//  - drawBaseChar(int x, int y, uint16_t cp, uint16_t fg, uint16_t bg) -> int width
-//  - drawPixel(int x, int y, uint16_t col)
-//  - drawHLine(int x, int y, int w, uint16_t col)
-//  - drawLine(int x0, int y0, int x1, int y1, uint16_t col)
+// Supports both compact mode (largeMode=false, base vnFont12 + 3x5 scripts)
+// and large mode (largeMode=true, base vnFont17 + anti-aliased vnFont12 scripts).
 template <typename MeasureBaseFn, typename DrawBaseFn, typename DrawPxFn, typename DrawHLineFn, typename DrawLineFn>
 inline int renderMathSpan(const char* text, int len, int x, int y, bool doDraw,
                           uint16_t fg, uint16_t bg,
                           MeasureBaseFn&& measureBase, DrawBaseFn&& drawBase,
-                          DrawPxFn&& drawPx, DrawHLineFn&& drawHLine, DrawLineFn&& drawLine) {
+                          DrawPxFn&& drawPx, DrawHLineFn&& drawHLine, DrawLineFn&& drawLine,
+                          bool largeMode = false,
+                          int (*measureScript)(uint16_t) = nullptr,
+                          int (*drawScript)(int, int, uint16_t, uint16_t, uint16_t) = nullptr) {
   const char* p = text;
   const char* end = text + len;
   int cx = x;
+  const bool useFontScript = (largeMode && measureScript != nullptr && drawScript != nullptr);
+
+  auto measureSubSupStr = [&](const char* s, int slen) -> int {
+    if (!useFontScript) return measureMiniStr(s, slen);
+    const char* q = s;
+    const char* qe = s + slen;
+    int w = 0;
+    while (q < qe && *q) {
+      uint16_t cp = decodeUtf8(q);
+      if (q > qe) q = qe;
+      if (cp) w += measureScript(cp);
+    }
+    return w;
+  };
+
+  auto drawSubSupStr = [&](int sx, int sy, const char* s, int slen) {
+    if (!useFontScript) {
+      drawMiniStr(drawPx, sx, sy, s, slen, fg);
+      return;
+    }
+    const char* q = s;
+    const char* qe = s + slen;
+    int scx = sx;
+    while (q < qe && *q) {
+      uint16_t cp = decodeUtf8(q);
+      if (q > qe) q = qe;
+      if (cp) scx += drawScript(scx, sy, cp, fg, bg);
+    }
+  };
 
   while (p < end && *p) {
     // 1. Stacked \frac{num}{den}
@@ -594,13 +622,15 @@ inline int renderMathSpan(const char* text, int len, int x, int y, bool doDraw,
         if (afterD && afterD <= end) {
           const int nw = renderMiniMathSpan(nStart, nLen, 0, 0, false, fg, drawPx, drawHLine, drawLine);
           const int dw = renderMiniMathSpan(dStart, dLen, 0, 0, false, fg, drawPx, drawHLine, drawLine);
-          const int fw = ((nw > dw) ? nw : dw) + 4;
+          const int fw = ((nw > dw) ? nw : dw) + 6;
+          const int barY = largeMode ? (y + 6) : (y + 4);
           if (doDraw) {
-            renderMiniMathSpan(nStart, nLen, cx + (fw - nw) / 2, y - 3, true, fg, drawPx, drawHLine, drawLine);
-            drawHLine(cx + 1, y + 4, fw - 2, fg);
-            renderMiniMathSpan(dStart, dLen, cx + (fw - dw) / 2, y + 6, true, fg, drawPx, drawHLine, drawLine);
+            renderMiniMathSpan(nStart, nLen, cx + (fw - nw) / 2, barY - 7, true, fg, drawPx, drawHLine, drawLine);
+            drawHLine(cx + 1, barY, fw - 2, fg);
+            if (largeMode) drawHLine(cx + 1, barY + 1, fw - 2, fg);
+            renderMiniMathSpan(dStart, dLen, cx + (fw - dw) / 2, barY + (largeMode ? 3 : 2), true, fg, drawPx, drawHLine, drawLine);
           }
-          cx += fw + 1;
+          cx += fw + 2;
           p = afterD;
           continue;
         }
@@ -623,7 +653,6 @@ inline int renderMathSpan(const char* text, int len, int x, int y, bool doDraw,
       } else if (q < end) {
         radInner = q;
         const char* r = q;
-        // Consume single symbol or alphanumeric token (including UTF-8 symbol like Δ)
         if (static_cast<uint8_t>(*r) >= 0x80) {
           decodeUtf8(r);
         } else {
@@ -643,21 +672,30 @@ inline int renderMathSpan(const char* text, int len, int x, int y, bool doDraw,
       }
     }
     if (radAfter && radInner && radLen > 0) {
-      const int hookW = isCubeRoot ? 9 : 7;
+      const int hookW = largeMode ? (isCubeRoot ? 12 : 9) : (isCubeRoot ? 9 : 7);
       const int innerW = renderMathSpan(radInner, radLen, cx + hookW, y, false,
-                                        fg, bg, measureBase, drawBase, drawPx, drawHLine, drawLine);
+                                        fg, bg, measureBase, drawBase, drawPx, drawHLine, drawLine,
+                                        largeMode, measureScript, drawScript);
       if (doDraw) {
         int hx = cx;
         if (isCubeRoot) {
           drawMiniStr(drawPx, hx, y - 4, "3", 1, fg);
-          hx += 2;
+          hx += 3;
         }
-        // Crisp radical hook + vinculum overbar
-        drawLine(hx, y + 4, hx + 2, y + 8, fg);
-        drawLine(hx + 2, y + 8, hx + 5, y - 2, fg);
-        drawHLine(hx + 5, y - 2, innerW + 2, fg);
+        if (largeMode) {
+          drawLine(hx, y + 6, hx + 2, y + 12, fg);
+          drawLine(hx + 1, y + 6, hx + 3, y + 12, fg);
+          drawLine(hx + 2, y + 12, hx + 6, y - 2, fg);
+          drawLine(hx + 3, y + 12, hx + 7, y - 2, fg);
+          drawHLine(hx + 6, y - 2, innerW + 3, fg);
+        } else {
+          drawLine(hx, y + 4, hx + 2, y + 8, fg);
+          drawLine(hx + 2, y + 8, hx + 5, y - 2, fg);
+          drawHLine(hx + 5, y - 2, innerW + 2, fg);
+        }
         renderMathSpan(radInner, radLen, cx + hookW, y, true,
-                       fg, bg, measureBase, drawBase, drawPx, drawHLine, drawLine);
+                       fg, bg, measureBase, drawBase, drawPx, drawHLine, drawLine,
+                       largeMode, measureScript, drawScript);
       }
       cx += hookW + innerW + 2;
       p = radAfter;
@@ -673,7 +711,7 @@ inline int renderMathSpan(const char* text, int len, int x, int y, bool doDraw,
         if (*q == '_' && !subS) {
           const char* s0 = nullptr; int sl = 0;
           const char* nextQ = parseScriptArg(q + 1, true, s0, sl);
-          if (sl > 0 && isPureMiniAscii(s0, sl)) {
+          if (sl > 0 && (useFontScript || isPureMiniAscii(s0, sl))) {
             subS = s0; subL = sl; q = nextQ;
           } else {
             break;
@@ -681,7 +719,7 @@ inline int renderMathSpan(const char* text, int len, int x, int y, bool doDraw,
         } else if (*q == '^' && !supS) {
           const char* s0 = nullptr; int sl = 0;
           const char* nextQ = parseScriptArg(q + 1, false, s0, sl);
-          if (sl > 0 && isPureMiniAscii(s0, sl)) {
+          if (sl > 0 && (useFontScript || isPureMiniAscii(s0, sl))) {
             supS = s0; supL = sl; q = nextQ;
           } else {
             break;
@@ -691,14 +729,14 @@ inline int renderMathSpan(const char* text, int len, int x, int y, bool doDraw,
         }
       }
       if (subS || supS) {
-        const int sw1 = subS ? measureMiniStr(subS, subL) : 0;
-        const int sw2 = supS ? measureMiniStr(supS, supL) : 0;
+        const int sw1 = subS ? measureSubSupStr(subS, subL) : 0;
+        const int sw2 = supS ? measureSubSupStr(supS, supL) : 0;
         const int maxW = (sw1 > sw2) ? sw1 : sw2;
         if (doDraw) {
-          if (supS) drawMiniStr(drawPx, cx, y - 3, supS, supL, fg);
-          if (subS) drawMiniStr(drawPx, cx, y + 6, subS, subL, fg);
+          if (supS) drawSubSupStr(cx, y - 3, supS, supL);
+          if (subS) drawSubSupStr(cx, useFontScript ? (y + 7) : (largeMode ? (y + 9) : (y + 6)), subS, subL);
         }
-        cx += maxW;
+        cx += maxW + (useFontScript ? 1 : 0);
         p = q;
         continue;
       }
@@ -712,10 +750,17 @@ inline int renderMathSpan(const char* text, int len, int x, int y, bool doDraw,
 
     const MathSymGlyph* sym = findMathSymGlyph(cp);
     if (sym) {
-      if (doDraw) drawMathSymBitmap(drawPx, cx, y, *sym, fg);
-      cx += sym->adv;
+      if (doDraw) {
+        const int sy = largeMode ? (y + 2) : y;
+        drawMathSymBitmap(drawPx, cx, sy, *sym, fg);
+        if (largeMode) {
+          // Subtle bold stroke (+1px horizontal) so 1-bit symbols visually match vnFont17 weight
+          drawMathSymBitmap(drawPx, cx + 1, sy, *sym, fg);
+        }
+      }
+      cx += sym->adv + (largeMode ? 2 : 0);
     } else if (cp == ' ') {
-      cx += 4;
+      cx += largeMode ? 5 : 4;
     } else {
       (void)prevP;
       if (doDraw) cx += drawBase(cx, y, cp, fg, bg);
@@ -726,18 +771,28 @@ inline int renderMathSpan(const char* text, int len, int x, int y, bool doDraw,
 }
 
 // Word-wrapped multi-line math renderer!
-// Returns final Y position below the last drawn line.
+// When doDraw=false, only counts lines (returns endY = y + lines * lineH) for auto-sizing.
 template <typename MeasureBaseFn, typename DrawBaseFn, typename DrawPxFn, typename DrawHLineFn, typename DrawLineFn>
 inline int drawMathWrapped(int x, int y, const char* rawText, int maxW, int maxLines, int lineH,
                            uint16_t fg, uint16_t bg,
                            MeasureBaseFn&& measureBase, DrawBaseFn&& drawBase,
-                           DrawPxFn&& drawPx, DrawHLineFn&& drawHLine, DrawLineFn&& drawLine) {
-  if (!rawText || !rawText[0] || maxLines <= 0) return y;
+                           DrawPxFn&& drawPx, DrawHLineFn&& drawHLine, DrawLineFn&& drawLine,
+                           bool largeMode = false,
+                           int (*measureScript)(uint16_t) = nullptr,
+                           int (*drawScript)(int, int, uint16_t, uint16_t, uint16_t) = nullptr,
+                           bool doDraw = true,
+                           int* outTotalLines = nullptr) {
+  if (!rawText || !rawText[0] || maxLines <= 0) {
+    if (outTotalLines) *outTotalLines = 0;
+    return y;
+  }
   char clean[320];
   const int totalLen = preprocessLatex(rawText, clean, sizeof(clean));
-  if (totalLen <= 0) return y;
+  if (totalLen <= 0) {
+    if (outTotalLines) *outTotalLines = 0;
+    return y;
+  }
 
-  // Tokenize by spaces (preserving brace/paren groups so \frac{a + b}{c} stays intact)
   int pos = 0;
   int linesDrawn = 0;
   int curY = y;
@@ -751,7 +806,6 @@ inline int drawMathWrapped(int x, int y, const char* rawText, int maxW, int maxL
     int scan = pos;
 
     while (scan < totalLen) {
-      // Find end of next whitespace-delimited atom (not breaking inside {...} or (...))
       int atomEnd = scan;
       int braceDepth = 0;
       while (atomEnd < totalLen) {
@@ -763,14 +817,14 @@ inline int drawMathWrapped(int x, int y, const char* rawText, int maxW, int maxL
       }
       int candLen = atomEnd - lineStart;
       int w = renderMathSpan(clean + lineStart, candLen, x, curY, false,
-                             fg, bg, measureBase, drawBase, drawPx, drawHLine, drawLine);
+                             fg, bg, measureBase, drawBase, drawPx, drawHLine, drawLine,
+                             largeMode, measureScript, drawScript);
       if (w <= maxW) {
         lineEnd = atomEnd;
         scan = atomEnd;
         while (scan < totalLen && clean[scan] == ' ') ++scan;
       } else {
         if (lineEnd == lineStart) {
-          // Single long atom wider than maxW (e.g., long formula without spaces): split cleanly at safe char boundary
           int best = lineStart;
           int p2 = lineStart;
           while (p2 < atomEnd) {
@@ -788,7 +842,6 @@ inline int drawMathWrapped(int x, int y, const char* rawText, int maxW, int maxL
               const char* tp = clean + p2;
               decodeUtf8(tp);
               nextP = static_cast<int>(tp - clean);
-              // Keep immediate ^/_ script attached to its base
               while (nextP < atomEnd && (clean[nextP] == '^' || clean[nextP] == '_')) {
                 const char* s0 = nullptr; int sl = 0;
                 const char* afterS = parseScriptArg(clean + nextP + 1, clean[nextP] == '_', s0, sl);
@@ -797,7 +850,8 @@ inline int drawMathWrapped(int x, int y, const char* rawText, int maxW, int maxL
               }
             }
             int cw = renderMathSpan(clean + lineStart, nextP - lineStart, x, curY, false,
-                                    fg, bg, measureBase, drawBase, drawPx, drawHLine, drawLine);
+                                    fg, bg, measureBase, drawBase, drawPx, drawHLine, drawLine,
+                                    largeMode, measureScript, drawScript);
             if (cw > maxW && best > lineStart) break;
             best = nextP;
             p2 = nextP;
@@ -809,11 +863,19 @@ inline int drawMathWrapped(int x, int y, const char* rawText, int maxW, int maxL
       }
     }
 
-    renderMathSpan(clean + lineStart, lineEnd - lineStart, x, curY, true,
-                   fg, bg, measureBase, drawBase, drawPx, drawHLine, drawLine);
+    if (doDraw) {
+      renderMathSpan(clean + lineStart, lineEnd - lineStart, x, curY, true,
+                     fg, bg, measureBase, drawBase, drawPx, drawHLine, drawLine,
+                     largeMode, measureScript, drawScript);
+    }
     curY += lineH;
     ++linesDrawn;
     pos = lineEnd;
+  }
+  if (outTotalLines) {
+    // If leftover text remains beyond maxLines, report > maxLines so caller knows it overflowed
+    while (pos < totalLen && clean[pos] == ' ') ++pos;
+    *outTotalLines = (pos < totalLen) ? (linesDrawn + 1) : linesDrawn;
   }
   return curY;
 }
