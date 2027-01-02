@@ -5,6 +5,7 @@
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <DeskFlowPeriodicTable.h>
+#include <DeskFlowKnttFormulas.h>
 #include "clock_styles.h"
 
 extern Adafruit_ST7789* hwTft;
@@ -16,9 +17,246 @@ extern const char* tr(const char* vi, const char* en);
 extern String getFormattedRealTime(bool withAmPm);
 extern bool stationEnglish;
 
-// Quick Formulas & Periodic Table State
-int formulaTab = 0; // 0 = Formulas, 1 = Periodic Table (118 elements)
-int formulaIdx = 0;
+// Hierarchical Formulas (SGK KNTT 2027 vs Custom) & 118-Element Periodic Table State
+enum FormulaScreenLevel : uint8_t {
+  FLEVEL_ROOT = 0,
+  FLEVEL_BAND = 1,
+  FLEVEL_GRADE = 2,
+  FLEVEL_SUBJECT = 3,
+  FLEVEL_KNTT_VIEW = 4,
+  FLEVEL_CUSTOM_VIEW = 5,
+  FLEVEL_PERIODIC = 6
+};
+
+struct CustomFormulaItem {
+  char subject[24];
+  char title[48];
+  char formula[116];
+  char note[96];
+};
+
+static constexpr int kMaxCustomFormulas = 12;
+CustomFormulaItem customFormulas[kMaxCustomFormulas];
+int customFormulaCount = 0;
+
+FormulaScreenLevel formulaLevel = FLEVEL_ROOT;
+int formulaCursor = 0;
+int formulaSelectedBand = 1; // Default highlight: K6 - K9
+uint8_t formulaSelectedGrade = 8;
+uint8_t formulaSelectedSubjectId = 0;
+int formulaItemIdx = 0;
+int periodicElementIdx = 0;
+uint32_t formulaStateVersion = 1;
+
+inline void syncCustomFormulasFromJson(JsonArrayConst arr) {
+  int count = 0;
+  for (JsonVariantConst v : arr) {
+    if (count >= kMaxCustomFormulas) break;
+    const char* s = v["s"] | (v["subject"] | "Khác");
+    const char* t = v["t"] | (v["title"] | "");
+    const char* f = v["f"] | (v["formula"] | "");
+    const char* n = v["n"] | (v["note"] | "");
+    if (!t[0] && !f[0]) continue;
+    strlcpy(customFormulas[count].subject, s, sizeof(customFormulas[count].subject));
+    strlcpy(customFormulas[count].title, t, sizeof(customFormulas[count].title));
+    strlcpy(customFormulas[count].formula, f, sizeof(customFormulas[count].formula));
+    strlcpy(customFormulas[count].note, n, sizeof(customFormulas[count].note));
+    count++;
+  }
+  customFormulaCount = count;
+  if (customFormulaCount == 0) {
+    formulaItemIdx = 0;
+  } else if (formulaLevel == FLEVEL_CUSTOM_VIEW && formulaItemIdx >= customFormulaCount) {
+    formulaItemIdx = 0;
+  }
+  formulaStateVersion++;
+}
+
+inline int formulaOptionCountForLevel() {
+  switch (formulaLevel) {
+    case FLEVEL_ROOT: return 3;
+    case FLEVEL_BAND: return deskflow::kntt::kBandCount + 1;
+    case FLEVEL_GRADE: {
+      const auto& b = deskflow::kntt::kGradeBands[formulaSelectedBand];
+      return static_cast<int>(b.endGrade - b.startGrade + 1) + 1;
+    }
+    case FLEVEL_SUBJECT: {
+      uint8_t subjIds[deskflow::kntt::kSubjectCount];
+      int nSubj = deskflow::kntt::subjectsForGrade(formulaSelectedGrade, subjIds, deskflow::kntt::kSubjectCount);
+      return (nSubj > 0) ? (nSubj + 1) : 1;
+    }
+    default: return 1;
+  }
+}
+
+inline void handleFormulasNext() {
+  if (formulaLevel == FLEVEL_KNTT_VIEW) {
+    const int n = deskflow::kntt::countForGradeSubject(formulaSelectedGrade, formulaSelectedSubjectId);
+    if (n > 0) formulaItemIdx = (formulaItemIdx + 1) % n;
+  } else if (formulaLevel == FLEVEL_CUSTOM_VIEW) {
+    if (customFormulaCount > 0) formulaItemIdx = (formulaItemIdx + 1) % customFormulaCount;
+  } else if (formulaLevel == FLEVEL_PERIODIC) {
+    periodicElementIdx = (periodicElementIdx + 1) % deskflow::chemistry::kElementCount;
+  } else {
+    const int n = formulaOptionCountForLevel();
+    if (n > 0) formulaCursor = (formulaCursor + 1) % n;
+  }
+  formulaStateVersion++;
+}
+
+inline void handleFormulasPrev() {
+  if (formulaLevel == FLEVEL_KNTT_VIEW) {
+    const int n = deskflow::kntt::countForGradeSubject(formulaSelectedGrade, formulaSelectedSubjectId);
+    if (n > 0) formulaItemIdx = (formulaItemIdx - 1 + n) % n;
+  } else if (formulaLevel == FLEVEL_CUSTOM_VIEW) {
+    if (customFormulaCount > 0) formulaItemIdx = (formulaItemIdx - 1 + customFormulaCount) % customFormulaCount;
+  } else if (formulaLevel == FLEVEL_PERIODIC) {
+    periodicElementIdx = (periodicElementIdx - 1 + deskflow::chemistry::kElementCount) % deskflow::chemistry::kElementCount;
+  } else {
+    const int n = formulaOptionCountForLevel();
+    if (n > 0) formulaCursor = (formulaCursor - 1 + n) % n;
+  }
+  formulaStateVersion++;
+}
+
+inline void handleFormulasPlay() {
+  switch (formulaLevel) {
+    case FLEVEL_ROOT:
+      if (formulaCursor == 0) {
+        formulaLevel = FLEVEL_BAND;
+        formulaCursor = 1; // Highlight K6 - K9 first since it has 435 formulas
+      } else if (formulaCursor == 1) {
+        formulaLevel = FLEVEL_CUSTOM_VIEW;
+        formulaItemIdx = 0;
+      } else {
+        formulaLevel = FLEVEL_PERIODIC;
+      }
+      break;
+    case FLEVEL_BAND:
+      if (formulaCursor >= 0 && formulaCursor < deskflow::kntt::kBandCount) {
+        formulaSelectedBand = formulaCursor;
+        formulaLevel = FLEVEL_GRADE;
+        formulaCursor = 0;
+      } else {
+        formulaLevel = FLEVEL_ROOT;
+        formulaCursor = 0;
+      }
+      break;
+    case FLEVEL_GRADE: {
+      const auto& b = deskflow::kntt::kGradeBands[formulaSelectedBand];
+      const int nGrades = static_cast<int>(b.endGrade - b.startGrade + 1);
+      if (formulaCursor >= 0 && formulaCursor < nGrades) {
+        formulaSelectedGrade = static_cast<uint8_t>(b.startGrade + formulaCursor);
+        formulaLevel = FLEVEL_SUBJECT;
+        formulaCursor = 0;
+      } else {
+        formulaLevel = FLEVEL_BAND;
+        formulaCursor = formulaSelectedBand;
+      }
+      break;
+    }
+    case FLEVEL_SUBJECT: {
+      uint8_t subjIds[deskflow::kntt::kSubjectCount];
+      const int nSubj = deskflow::kntt::subjectsForGrade(formulaSelectedGrade, subjIds, deskflow::kntt::kSubjectCount);
+      if (nSubj > 0 && formulaCursor >= 0 && formulaCursor < nSubj) {
+        formulaSelectedSubjectId = subjIds[formulaCursor];
+        formulaItemIdx = 0;
+        formulaLevel = FLEVEL_KNTT_VIEW;
+      } else {
+        const auto& b = deskflow::kntt::kGradeBands[formulaSelectedBand];
+        formulaLevel = FLEVEL_GRADE;
+        formulaCursor = constrain(static_cast<int>(formulaSelectedGrade) - static_cast<int>(b.startGrade),
+                                  0, static_cast<int>(b.endGrade - b.startGrade));
+      }
+      break;
+    }
+    case FLEVEL_KNTT_VIEW:
+      formulaLevel = FLEVEL_SUBJECT;
+      break;
+    case FLEVEL_CUSTOM_VIEW:
+      formulaLevel = FLEVEL_ROOT;
+      formulaCursor = 1;
+      break;
+    case FLEVEL_PERIODIC:
+      formulaLevel = FLEVEL_ROOT;
+      formulaCursor = 2;
+      break;
+  }
+  formulaStateVersion++;
+}
+
+inline int drawWrappedUtf8(int x, int y, const char* text, int maxW, int maxLines, int lineH, uint16_t fg, uint16_t bg) {
+  if (!text || !text[0] || maxLines <= 0) return y;
+  String src(text);
+  src.trim();
+  int len = src.length();
+  int pos = 0;
+  int linesDrawn = 0;
+
+  while (pos < len && linesDrawn < maxLines) {
+    while (pos < len && src[pos] == ' ') pos++;
+    if (pos >= len) break;
+
+    int lastGoodEnd = pos;
+    int lastSpaceEnd = -1;
+    int i = pos;
+    while (i < len) {
+      uint8_t c = static_cast<uint8_t>(src[i]);
+      int charLen = 1;
+      if ((c & 0xE0) == 0xC0) charLen = 2;
+      else if ((c & 0xF0) == 0xE0) charLen = 3;
+      else if ((c & 0xF8) == 0xF0) charLen = 4;
+      if (i + charLen > len) charLen = len - i;
+
+      String cand = src.substring(pos, i + charLen);
+      if (vnTextWidth(vnFont12, cand.c_str()) > maxW) break;
+      lastGoodEnd = i + charLen;
+      if (src[i] == ' ') lastSpaceEnd = i;
+      i += charLen;
+    }
+
+    int splitEnd = lastGoodEnd;
+    if (lastGoodEnd < len && lastSpaceEnd > pos) {
+      splitEnd = lastSpaceEnd;
+    }
+    if (splitEnd <= pos) {
+      uint8_t c = static_cast<uint8_t>(src[pos]);
+      int charLen = ((c & 0xE0) == 0xC0) ? 2 : (((c & 0xF0) == 0xE0) ? 3 : (((c & 0xF8) == 0xF0) ? 4 : 1));
+      splitEnd = min(len, pos + charLen);
+    }
+
+    String line = src.substring(pos, splitEnd);
+    line.trim();
+    const bool hasMore = (splitEnd < len);
+    if (linesDrawn == maxLines - 1 && hasMore) {
+      drawUtf8Text(x, y, line + "...", 1, fg, bg, maxW);
+    } else {
+      drawUtf8Text(x, y, line, 1, fg, bg, maxW);
+    }
+    y += lineH;
+    linesDrawn++;
+    pos = splitEnd;
+  }
+  return y;
+}
+
+inline void drawFormulaMenuRow(int y, int h, const String& label, const String& badge, bool selected, uint16_t accent) {
+  const uint16_t fillCol = selected ? COL_CARD : COL_BG;
+  const uint16_t borderCol = selected ? accent : COL_BORDER;
+  tft->fillRoundRect(10, y, 220, h, 7, fillCol);
+  tft->drawRoundRect(10, y, 220, h, 7, borderCol);
+  if (selected) {
+    tft->fillRect(10, y + 4, 3, h - 8, accent);
+  }
+  const int textY = y + (h - 10) / 2;
+  int badgeW = 0;
+  if (badge.length() > 0) {
+    badgeW = vnTextWidth(vnFont12, badge.c_str()) + 8;
+    drawUtf8Text(224 - badgeW + 4, textY, badge, 1, selected ? accent : COL_MUTED, fillCol, badgeW);
+  }
+  String left = (selected ? "> " : "  ") + label;
+  drawUtf8Text(16, textY, left, 1, selected ? COL_WHITE : COL_MUTED, fillCol, 202 - badgeW);
+}
 
 inline int periodicCellX(uint8_t col) { return 3 + static_cast<int>(col) * 13; }
 inline int periodicCellY(uint8_t row) { return (row < 7) ? (43 + static_cast<int>(row) * 13) : (138 + static_cast<int>(row - 7) * 13); }
@@ -87,67 +325,190 @@ inline void drawPeriodicDetailCard(const deskflow::chemistry::PeriodicElement& e
 }
 
 inline void drawFormulasView(bool viewChanged) {
-  static int lastTab = -1, lastIdx = -1;
-  if (viewChanged) { lastTab = -1; lastIdx = -1; }
-  if (!viewChanged && lastTab == formulaTab && lastIdx == formulaIdx) return;
+  static uint32_t lastVer = 0;
+  static int lastLevel = -1;
+  static int lastPeriodicIdx = -1;
+  if (viewChanged) {
+    lastVer = 0;
+    lastLevel = -1;
+    lastPeriodicIdx = -1;
+  }
+  if (!viewChanged && lastVer == formulaStateVersion) return;
 
-  const bool sameTabStep = (!viewChanged && lastTab == formulaTab && lastIdx >= 0);
-  const int prevIdx = lastIdx;
-  lastTab = formulaTab;
-  lastIdx = formulaIdx;
+  const bool samePeriodicStep =
+      (!viewChanged && lastLevel == static_cast<int>(FLEVEL_PERIODIC) &&
+       formulaLevel == FLEVEL_PERIODIC && lastPeriodicIdx >= 0);
+  const int prevPeriodicIdx = lastPeriodicIdx;
+  lastVer = formulaStateVersion;
+  lastLevel = static_cast<int>(formulaLevel);
+  lastPeriodicIdx = periodicElementIdx;
 
-  if (formulaTab == 0) {
-    tft->fillRect(0, 26, 240, 268, COL_BG);
-    printCenteredText(tr("CÔNG THỨC NHANH", "QUICK FORMULAS"), 32, 1, COL_CYAN, COL_BG);
-    tft->fillRoundRect(14, 52, 212, 206, 10, COL_CARD);
-    tft->drawRoundRect(14, 52, 212, 206, 10, COL_BORDER);
+  if (formulaLevel == FLEVEL_PERIODIC) {
+    const int curIdx = ((periodicElementIdx % deskflow::chemistry::kElementCount) + deskflow::chemistry::kElementCount) %
+                       deskflow::chemistry::kElementCount;
+    if (!samePeriodicStep) {
+      tft->fillRect(0, 26, 240, 268, COL_BG);
+      drawUtf8Text(8, 29, tr("BẢNG TUẦN HOÀN 118", "PERIODIC TABLE 118"), 1, COL_CYAN, COL_BG, 164);
 
-    struct FItem { const char* subj; const char* title; const char* f1; const char* f2; };
-    static const FItem ITEMS[8] = {
-      {"Toán học", "Phương trình bậc 2", "delta = b^2 - 4ac", "x = (-b +- sqrt(d))/(2a)"},
-      {"Toán học", "Hệ thức Vi-ét", "x1 + x2 = -b / a", "x1 * x2 = c / a"},
-      {"Toán học", "Tam giác vuông", "a^2 + b^2 = c^2", "sin^2(a) + cos^2(a) = 1"},
-      {"Vật lí", "Định luật Ôm & Công suất", "I = U / R   |   P = U * I", "Q = I^2 * R * t"},
-      {"Vật lí", "Cơ năng & Động năng", "Wd = 1/2 m*v^2", "Wt = m*g*h  |  v = v0 + a*t"},
-      {"Vật lí", "Thấu kính & Sóng", "1/f = 1/d + 1/d'", "lambda = v * T = v / f"},
-      {"Hóa học", "Số mol & Nồng độ", "n = m/M = V(dkc)/24.79", "CM = n / V   |  C% = mct/mdd"},
-      {"Hóa học", "Tỉ khối & Khí lí tưởng", "d(A/B) = M_A / M_B", "p * V = n * R * T"},
-    };
-    const int fIdx = ((formulaIdx % 8) + 8) % 8;
-    const FItem& it = ITEMS[fIdx];
-    tft->fillRoundRect(24, 64, 78, 18, 4, COL_CYAN);
-    drawUtf8Text(30, 68, it.subj, 1, COL_BG, COL_CYAN, 70);
-    drawUtf8Text(150, 68, String(fIdx + 1) + "/8", 1, COL_MUTED, COL_CARD, 60);
-    drawUtf8Text(24, 94, it.title, 1, COL_AMBER, COL_CARD, 192);
-    tft->drawFastHLine(24, 114, 192, COL_BORDER);
-    printCenteredText(it.f1, 134, 1, COL_WHITE, COL_CARD);
-    printCenteredText(it.f2, 166, 1, COL_GREEN, COL_CARD);
-    printCenteredText(tr("<< / >> Đổi mục  |  PLAY Đổi tab", "<< / >> Item  |  PLAY Tab"), 272, 1, COL_MUTED, COL_BG);
+      for (int i = 0; i < deskflow::chemistry::kElementCount; ++i) {
+        drawPeriodicTableCell(deskflow::chemistry::kPeriodicElements[i], i == curIdx);
+      }
+      tft->drawRect(periodicCellX(2) + 1, periodicCellY(5) + 1, 10, 10, deskflow::chemistry::categoryColor565(deskflow::chemistry::CAT_LANTHANIDE));
+      tft->drawRect(periodicCellX(2) + 1, periodicCellY(6) + 1, 10, 10, deskflow::chemistry::categoryColor565(deskflow::chemistry::CAT_ACTINIDE));
+
+      printCenteredText(tr("<< / >> Nguyên tố  |  PLAY Quay lại", "<< / >> Element  |  PLAY Back"), 274, 1, COL_MUTED, COL_BG);
+    } else {
+      const int oldIdx = ((prevPeriodicIdx % deskflow::chemistry::kElementCount) + deskflow::chemistry::kElementCount) %
+                         deskflow::chemistry::kElementCount;
+      if (oldIdx != curIdx) {
+        drawPeriodicTableCell(deskflow::chemistry::kPeriodicElements[oldIdx], false);
+        drawPeriodicTableCell(deskflow::chemistry::kPeriodicElements[curIdx], true);
+      }
+    }
+    drawPeriodicDetailCard(deskflow::chemistry::kPeriodicElements[curIdx]);
     return;
   }
 
-  const int curIdx = ((formulaIdx % deskflow::chemistry::kElementCount) + deskflow::chemistry::kElementCount) %
-                     deskflow::chemistry::kElementCount;
-  if (!sameTabStep) {
-    tft->fillRect(0, 26, 240, 268, COL_BG);
-    drawUtf8Text(8, 29, tr("BẢNG TUẦN HOÀN 118", "PERIODIC TABLE 118"), 1, COL_CYAN, COL_BG, 164);
+  tft->fillRect(0, 26, 240, 268, COL_BG);
 
-    for (int i = 0; i < deskflow::chemistry::kElementCount; ++i) {
-      drawPeriodicTableCell(deskflow::chemistry::kPeriodicElements[i], i == curIdx);
-    }
-    tft->drawRect(periodicCellX(2) + 1, periodicCellY(5) + 1, 10, 10, deskflow::chemistry::categoryColor565(deskflow::chemistry::CAT_LANTHANIDE));
-    tft->drawRect(periodicCellX(2) + 1, periodicCellY(6) + 1, 10, 10, deskflow::chemistry::categoryColor565(deskflow::chemistry::CAT_ACTINIDE));
-
-    printCenteredText(tr("<< / >> Nguyên tố  |  PLAY Tab", "<< / >> Element  |  PLAY Tab"), 274, 1, COL_MUTED, COL_BG);
-  } else {
-    const int oldIdx = ((prevIdx % deskflow::chemistry::kElementCount) + deskflow::chemistry::kElementCount) %
-                       deskflow::chemistry::kElementCount;
-    if (oldIdx != curIdx) {
-      drawPeriodicTableCell(deskflow::chemistry::kPeriodicElements[oldIdx], false);
-      drawPeriodicTableCell(deskflow::chemistry::kPeriodicElements[curIdx], true);
-    }
+  if (formulaLevel == FLEVEL_ROOT) {
+    printCenteredText(tr("CÔNG THỨC & BTH", "FORMULAS & PERIODIC"), 32, 1, COL_CYAN, COL_BG);
+    drawFormulaMenuRow(58, 56, tr("Công thức SGK KNTT (2027)", "KNTT 2027 Textbook"),
+                       String(deskflow::kntt::kFormulaCount), formulaCursor == 0, COL_CYAN);
+    drawFormulaMenuRow(124, 56, tr("Công thức Custom", "Custom Formulas"),
+                       String(customFormulaCount), formulaCursor == 1, COL_AMBER);
+    drawFormulaMenuRow(190, 56, tr("Bảng Tuần Hoàn 118", "Periodic Table 118"),
+                       "118", formulaCursor == 2, COL_GREEN);
+    printCenteredText(tr("<< / >> Chọn  |  PLAY Mở", "<< / >> Select  |  PLAY Open"), 272, 1, COL_MUTED, COL_BG);
+    return;
   }
-  drawPeriodicDetailCard(deskflow::chemistry::kPeriodicElements[curIdx]);
+
+  if (formulaLevel == FLEVEL_BAND) {
+    printCenteredText(tr("SGK KNTT (2027) • CẤP HỌC", "KNTT (2027) • GRADE BAND"), 32, 1, COL_CYAN, COL_BG);
+    for (int i = 0; i < deskflow::kntt::kBandCount; ++i) {
+      const auto& b = deskflow::kntt::kGradeBands[i];
+      const int cnt = deskflow::kntt::countForBand(i);
+      String badge = (cnt > 0) ? (String(cnt) + " CT") : tr("Sắp có", "Soon");
+      drawFormulaMenuRow(54 + i * 48, 42, String(b.label) + "  " + (stationEnglish ? b.subtitleEn : b.subtitleVi),
+                         badge, formulaCursor == i, cnt > 0 ? COL_CYAN : COL_AMBER);
+    }
+    drawFormulaMenuRow(54 + deskflow::kntt::kBandCount * 48, 36, tr("<- Quay lại", "<- Back"),
+                       "", formulaCursor == deskflow::kntt::kBandCount, COL_MUTED);
+    printCenteredText(tr("<< / >> Chọn cấp  |  PLAY Mở", "<< / >> Pick band  |  PLAY Open"), 272, 1, COL_MUTED, COL_BG);
+    return;
+  }
+
+  if (formulaLevel == FLEVEL_GRADE) {
+    const auto& b = deskflow::kntt::kGradeBands[formulaSelectedBand];
+    const int nGrades = static_cast<int>(b.endGrade - b.startGrade + 1);
+    printCenteredText(String("SGK KNTT • ") + b.label, 32, 1, COL_CYAN, COL_BG);
+    const int rowStep = (nGrades >= 5) ? 34 : 40;
+    const int rowH = (nGrades >= 5) ? 30 : 35;
+    for (int i = 0; i < nGrades; ++i) {
+      const uint8_t g = static_cast<uint8_t>(b.startGrade + i);
+      const int cnt = deskflow::kntt::countForGrade(g);
+      String label = String(tr("Khối ", "Grade ")) + String(g);
+      String badge = (cnt > 0) ? (String(cnt) + " CT") : tr("Trống", "Empty");
+      drawFormulaMenuRow(52 + i * rowStep, rowH, label, badge, formulaCursor == i, cnt > 0 ? COL_CYAN : COL_AMBER);
+    }
+    drawFormulaMenuRow(52 + nGrades * rowStep, rowH, tr("<- Quay lại", "<- Back"),
+                       "", formulaCursor == nGrades, COL_MUTED);
+    printCenteredText(tr("<< / >> Chọn khối  |  PLAY Mở", "<< / >> Pick grade  |  PLAY Open"), 272, 1, COL_MUTED, COL_BG);
+    return;
+  }
+
+  if (formulaLevel == FLEVEL_SUBJECT) {
+    uint8_t subjIds[deskflow::kntt::kSubjectCount];
+    const int nSubj = deskflow::kntt::subjectsForGrade(formulaSelectedGrade, subjIds, deskflow::kntt::kSubjectCount);
+    printCenteredText(String(tr("SGK KNTT • KHỐI ", "KNTT • GRADE ")) + String(formulaSelectedGrade), 32, 1, COL_CYAN, COL_BG);
+    if (nSubj == 0) {
+      tft->fillRoundRect(12, 62, 216, 166, 10, COL_CARD);
+      tft->drawRoundRect(12, 62, 216, 166, 10, COL_AMBER);
+      printCenteredText(tr("Chưa có dữ liệu SGK", "No textbook data yet"), 102, 1, COL_AMBER, COL_CARD);
+      drawWrappedUtf8(24, 132,
+                      tr("Hiện đã tích hợp đủ K6 - K9 (435 công thức). Dữ liệu K1 - K5 & K10 - K12 sẽ cập nhật sau.",
+                         "K6 - K9 (435 formulas) is ready. K1 - K5 & K10 - K12 data coming soon."),
+                      192, 4, 18, COL_MUTED, COL_CARD);
+      printCenteredText(tr("PLAY: Quay lại chọn khối", "PLAY: Back to grades"), 272, 1, COL_MUTED, COL_BG);
+      return;
+    }
+    const int rowStep = (nSubj >= 5) ? 34 : 40;
+    const int rowH = (nSubj >= 5) ? 30 : 35;
+    for (int i = 0; i < nSubj; ++i) {
+      const uint8_t sid = subjIds[i];
+      const int cnt = deskflow::kntt::countForGradeSubject(formulaSelectedGrade, sid);
+      drawFormulaMenuRow(52 + i * rowStep, rowH, String(deskflow::kntt::subjectShortName(sid)),
+                         String(cnt) + " CT", formulaCursor == i, COL_GREEN);
+    }
+    drawFormulaMenuRow(52 + nSubj * rowStep, rowH, tr("<- Quay lại", "<- Back"),
+                       "", formulaCursor == nSubj, COL_MUTED);
+    printCenteredText(tr("<< / >> Chọn môn  |  PLAY Xem", "<< / >> Pick subject  |  PLAY View"), 272, 1, COL_MUTED, COL_BG);
+    return;
+  }
+
+  if (formulaLevel == FLEVEL_KNTT_VIEW) {
+    const int total = deskflow::kntt::countForGradeSubject(formulaSelectedGrade, formulaSelectedSubjectId);
+    const int cur = (total > 0) ? (((formulaItemIdx % total) + total) % total) : 0;
+    const deskflow::kntt::KnttFormula* item =
+        deskflow::kntt::formulaForGradeSubjectAt(formulaSelectedGrade, formulaSelectedSubjectId, cur);
+
+    String hdr = String("K") + String(formulaSelectedGrade) + " • " +
+                 String(deskflow::kntt::subjectShortName(formulaSelectedSubjectId));
+    drawUtf8Text(10, 30, hdr, 1, COL_CYAN, COL_BG, 155);
+    String cntStr = String(cur + 1) + "/" + String(total);
+    int cntW = vnTextWidth(vnFont12, cntStr.c_str());
+    drawUtf8Text(230 - cntW, 30, cntStr, 1, COL_AMBER, COL_BG, cntW + 4);
+
+    tft->fillRoundRect(8, 48, 224, 214, 10, COL_CARD);
+    tft->drawRoundRect(8, 48, 224, 214, 10, COL_CYAN);
+
+    if (item) {
+      String chLine = (item->volume > 0 ? (String("T") + String(item->volume) + " • ") : String("")) + String(item->chapter);
+      drawUtf8Text(16, 56, chLine, 1, COL_MUTED, COL_CARD, 208);
+      int nextY = drawWrappedUtf8(16, 74, item->title, 208, 2, 16, COL_AMBER, COL_CARD);
+      tft->drawFastHLine(16, nextY + 2, 208, COL_BORDER);
+      nextY += 8;
+      nextY = drawWrappedUtf8(16, nextY, item->formula, 208, 5, 17, COL_WHITE, COL_CARD);
+      if (item->note && item->note[0] != '\0' && nextY < 246) {
+        int remLines = max(1, (256 - nextY) / 15);
+        drawWrappedUtf8(16, nextY + 4, item->note, 208, min(3, remLines), 15, COL_GREEN, COL_CARD);
+      }
+    }
+    printCenteredText(tr("<< / >> Đổi CT  |  PLAY Quay lại", "<< / >> Next/Prev  |  PLAY Back"), 272, 1, COL_MUTED, COL_BG);
+    return;
+  }
+
+  drawUtf8Text(10, 30, tr("CÔNG THỨC CUSTOM", "CUSTOM FORMULAS"), 1, COL_AMBER, COL_BG, 165);
+  if (customFormulaCount == 0) {
+    tft->fillRoundRect(12, 54, 216, 184, 10, COL_CARD);
+    tft->drawRoundRect(12, 54, 216, 184, 10, COL_BORDER);
+    printCenteredText(tr("Chưa có công thức Custom", "No Custom Formulas"), 96, 1, COL_AMBER, COL_CARD);
+    drawWrappedUtf8(24, 128,
+                    tr("Thêm công thức riêng tại Web/App DeskFlow (mục Công thức Custom). Trạm sẽ tự đồng bộ qua MQTT.",
+                       "Add personal formulas in DeskFlow Web/App (Custom tab). Station syncs automatically over MQTT."),
+                    192, 4, 18, COL_MUTED, COL_CARD);
+    printCenteredText(tr("PLAY: Quay lại", "PLAY: Back"), 272, 1, COL_MUTED, COL_BG);
+    return;
+  }
+
+  const int cur = ((formulaItemIdx % customFormulaCount) + customFormulaCount) % customFormulaCount;
+  const CustomFormulaItem& cf = customFormulas[cur];
+  String cntStr = String(cur + 1) + "/" + String(customFormulaCount);
+  int cntW = vnTextWidth(vnFont12, cntStr.c_str());
+  drawUtf8Text(230 - cntW, 30, cntStr, 1, COL_AMBER, COL_BG, cntW + 4);
+
+  tft->fillRoundRect(8, 48, 224, 214, 10, COL_CARD);
+  tft->drawRoundRect(8, 48, 224, 214, 10, COL_AMBER);
+  drawUtf8Text(16, 56, String(cf.subject), 1, COL_CYAN, COL_CARD, 208);
+  int nextY = drawWrappedUtf8(16, 74, cf.title, 208, 2, 16, COL_AMBER, COL_CARD);
+  tft->drawFastHLine(16, nextY + 2, 208, COL_BORDER);
+  nextY += 8;
+  nextY = drawWrappedUtf8(16, nextY, cf.formula, 208, 5, 17, COL_WHITE, COL_CARD);
+  if (cf.note[0] != '\0' && nextY < 246) {
+    int remLines = max(1, (256 - nextY) / 15);
+    drawWrappedUtf8(16, nextY + 4, cf.note, 208, min(3, remLines), 15, COL_GREEN, COL_CARD);
+  }
+  printCenteredText(tr("<< / >> Đổi CT  |  PLAY Quay lại", "<< / >> Next/Prev  |  PLAY Back"), 272, 1, COL_MUTED, COL_BG);
 }
 
 // Matrix Digital Rain Screensaver Clock

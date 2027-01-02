@@ -55,7 +55,7 @@ public static class Program
     {
         if (args.Contains("--version"))
         {
-            Console.WriteLine("DeskFlow Station Windows (C# + WinUI 3) v4.0.13");
+            Console.WriteLine("DeskFlow Station Windows (C# + WinUI 3) v4.0.14");
             Console.Out.Flush();
             return;
         }

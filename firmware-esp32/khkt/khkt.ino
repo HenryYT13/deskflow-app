@@ -17,7 +17,7 @@
 #include <mbedtls/base64.h>
 #include <esp_ota_ops.h>
 
-#define DESKFLOW_FW_VERSION "4.0.13"
+#define DESKFLOW_FW_VERSION "4.0.14"
 
 // Centralized GPIO & expansion feature flags (SDCard & I2S Audio disabled by default)
 #include "hardware_config.h"
@@ -4310,6 +4310,17 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       return;
     }
 
+    if (topicStr == "deskflow/display" && action == "custom_formulas_sync") {
+      if (doc["items"].is<JsonArray>()) {
+        syncCustomFormulasFromJson(doc["items"].as<JsonArrayConst>());
+        addLog("FORMULA", "Synced " + String(customFormulaCount) + " custom formulas");
+        if (!inSettingsMenu && !inViewMenu && srvStats.activeView == "formulas") {
+          screenNeedUpdate = true;
+        }
+      }
+      return;
+    }
+
     if (topicStr == "deskflow/display" && action == "spotify_cover") {
       const int w = doc["w"] | 0;
       const int h = doc["h"] | 0;
@@ -6094,8 +6105,7 @@ void handleHardwareButtons() {
         else { swStartMs = millis(); swRunning = true; }
         screenNeedUpdate = true;
       } else if (srvStats.activeView == "formulas") {
-        formulaTab = 1 - formulaTab;
-        formulaIdx = 0;
+        handleFormulasPlay();
         screenNeedUpdate = true;
         triggerBuzz(30);
       } else {
@@ -6162,8 +6172,7 @@ void handleHardwareButtons() {
           if (swLapCount < 4) swLaps[swLapCount++] = swRunning ? (swElapsedMs + (millis() - swStartMs)) : swElapsedMs;
           screenNeedUpdate = true;
         } else if (srvStats.activeView == "formulas") {
-          const int count = (formulaTab == 0) ? 8 : deskflow::chemistry::kElementCount;
-          formulaIdx = (formulaIdx + 1) % count;
+          handleFormulasNext();
           screenNeedUpdate = true;
           triggerBuzz(20);
         } else if (srvStats.activeView == "donate") {
@@ -6245,8 +6254,7 @@ void handleHardwareButtons() {
           swRunning = false; swElapsedMs = 0; swLapCount = 0;
           screenNeedUpdate = true;
         } else if (srvStats.activeView == "formulas") {
-          const int count = (formulaTab == 0) ? 8 : deskflow::chemistry::kElementCount;
-          formulaIdx = (formulaIdx - 1 + count) % count;
+          handleFormulasPrev();
           screenNeedUpdate = true;
           triggerBuzz(20);
         } else {
